@@ -153,24 +153,180 @@ export const normalizeChecklistDraft = (raw?: string | null): string => {
     .split('\n')
     .map((line) => line.trim())
     .filter(Boolean)
-    .map((line) => line.replace(/^(?:[-*•]\s*|\d+[.)]\s*)/, '').trim())
+    .map((line) => {
+      const checkMatch = line.match(/^(?:[-*•]\s*)?\[([ xX])\]\s*(.*)$/);
+      const isChecked = checkMatch ? checkMatch[1].toLowerCase() === 'x' : false;
+      const body = (checkMatch ? checkMatch[2] : line.replace(/^(?:[-*•]\s*|\d+[.)]\s*|#{1,6}\s+)/, ''))
+        .replace(/\*\*([^*\n]+)\*\*/g, '$1')
+        .replace(/__([^_\n]+)__/g, '$1')
+        .replace(/`([^`\n]+)`/g, '$1')
+        .trim();
+      return body ? `- [${isChecked ? 'x' : ' '}] ${body}` : '';
+    })
     .filter(Boolean);
 
-  return lines.length > 0 ? lines.map((line) => `- [ ] ${line}`).join('\n') : '- [ ] ';
+  return lines.length > 0 ? lines.join('\n') : '- [ ] ';
+};
+
+const escapeHtmlText = (value: string): string =>
+  value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+const formatInlineMarkdown = (escaped: string): string => {
+  return escaped
+    .replace(/`([^`\n]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/__([^_\n]+?)__/g, '<strong>$1</strong>')
+    .replace(/(^|[\s(])\*([^*\n]+?)\*(?=$|[\s).,;:!?])/g, '$1<em>$2</em>');
+};
+
+/**
+ * Safely converts AI Writing Tools markdown output into clean, semantic HTML.
+ * All raw text is HTML-escaped BEFORE inline/block markdown parsing, and the
+ * final output is sanitized through DOMPurify (`sanitizeNoteHTML`).
+ */
+export const formatWritingToolResultHtml = (
+  markdown: string,
+  options?: { forEditor?: boolean }
+): string => {
+  if (!markdown || !markdown.trim()) return '';
+  const forEditor = Boolean(options?.forEditor);
+  const lines = markdown.replace(/\r\n/g, '\n').split('\n');
+
+  const htmlParts: string[] = [];
+  let listType: 'none' | 'ul' | 'ol' | 'checklist' = 'none';
+
+  const closeList = () => {
+    if (listType === 'ul' || listType === 'checklist') {
+      htmlParts.push('</ul>');
+    } else if (listType === 'ol') {
+      htmlParts.push('</ol>');
+    }
+    listType = 'none';
+  };
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+
+    if (!trimmed) {
+      closeList();
+      continue;
+    }
+
+    // Markdown headings (# / ## / ###)
+    const headingMatch = trimmed.match(/^(#{1,3})\s+(.+)$/);
+    if (headingMatch) {
+      closeList();
+      const level = headingMatch[1].length;
+      const tag = level === 1 ? 'h2' : 'h3';
+      htmlParts.push(`<${tag}>${formatInlineMarkdown(escapeHtmlText(headingMatch[2].trim()))}</${tag}>`);
+      continue;
+    }
+
+    // Checkbox items: - [ ] / - [x] / * [ ] / [ ]
+    const checkboxMatch = trimmed.match(/^(?:[-*•]\s*)?\[([ xX])\]\s*(.*)$/);
+    if (checkboxMatch) {
+      const checked = checkboxMatch[1].toLowerCase() === 'x';
+      const content = formatInlineMarkdown(escapeHtmlText(checkboxMatch[2].trim()));
+      if (forEditor) {
+        closeList();
+        htmlParts.push(`<p>${checked ? '☑' : '☐'} ${content}</p>`);
+      } else {
+        if (listType !== 'checklist') {
+          closeList();
+          htmlParts.push('<ul class="apple-wt-checklist">');
+          listType = 'checklist';
+        }
+        htmlParts.push(
+          `<li class="apple-wt-check-item" data-checked="${checked ? 'true' : 'false'}"><span class="apple-wt-check-box" aria-hidden="true">${checked ? '✓' : ''}</span><span class="apple-wt-check-text">${content}</span></li>`
+        );
+      }
+      continue;
+    }
+
+    // Unordered bullets: - / * / •
+    const bulletMatch = trimmed.match(/^[-*•]\s+(.+)$/);
+    if (bulletMatch) {
+      if (listType !== 'ul') {
+        closeList();
+        htmlParts.push('<ul>');
+        listType = 'ul';
+      }
+      htmlParts.push(`<li>${formatInlineMarkdown(escapeHtmlText(bulletMatch[1].trim()))}</li>`);
+      continue;
+    }
+
+    // Numbered list: 1. / 1)
+    const orderedMatch = trimmed.match(/^\d+[.)]\s+(.+)$/);
+    if (orderedMatch) {
+      if (listType !== 'ol') {
+        closeList();
+        htmlParts.push('<ol>');
+        listType = 'ol';
+      }
+      htmlParts.push(`<li>${formatInlineMarkdown(escapeHtmlText(orderedMatch[1].trim()))}</li>`);
+      continue;
+    }
+
+    // Regular paragraph
+    closeList();
+    htmlParts.push(`<p>${formatInlineMarkdown(escapeHtmlText(trimmed))}</p>`);
+  }
+
+  closeList();
+  return sanitizeNoteHTML(htmlParts.join(''));
+};
+
+export const formatWritingToolPlainText = (markdown: string): string => {
+  if (!markdown || !markdown.trim()) return '';
+  return markdown
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return '';
+      const checkMatch = trimmed.match(/^(?:[-*•]\s*)?\[([ xX])\]\s*(.*)$/);
+      if (checkMatch) {
+        const mark = checkMatch[1].toLowerCase() === 'x' ? '☑' : '☐';
+        return `${mark} ${checkMatch[2].replace(/\*\*([^*\n]+?)\*\*/g, '$1').replace(/__([^_\n]+?)__/g, '$1')}`;
+      }
+      const bulletMatch = trimmed.match(/^[-*•]\s+(.+)$/);
+      if (bulletMatch) {
+        return `• ${bulletMatch[1].replace(/\*\*([^*\n]+?)\*\*/g, '$1').replace(/__([^_\n]+?)__/g, '$1')}`;
+      }
+      return trimmed
+        .replace(/^#{1,3}\s+/, '')
+        .replace(/\*\*([^*\n]+?)\*\*/g, '$1')
+        .replace(/__([^_\n]+?)__/g, '$1');
+    })
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 };
 
 export const convertTextToNoteBlocks = (text: string): HTMLElement[] => {
-  if (!text) return [];
-  const lines = text.split(/\r?\n/);
-  return lines.map((line) => {
-    const p = document.createElement('p');
-    if (!line.trim()) {
-      p.appendChild(document.createElement('br'));
-    } else {
-      p.textContent = line;
+  if (!text || !text.trim()) return [];
+  const sanitizedHtml = formatWritingToolResultHtml(text, { forEditor: true });
+  if (!sanitizedHtml) return [];
+
+  const container = document.createElement('div');
+  container.innerHTML = sanitizedHtml;
+  const blocks: HTMLElement[] = [];
+
+  for (const child of Array.from(container.childNodes)) {
+    if (child.nodeType === Node.ELEMENT_NODE) {
+      blocks.push(child as HTMLElement);
+    } else if (child.nodeType === Node.TEXT_NODE && child.textContent?.trim()) {
+      const p = document.createElement('p');
+      p.textContent = child.textContent.trim();
+      blocks.push(p);
     }
-    return p;
-  });
+  }
+  return blocks;
 };
 
 export const getStrictSelectionLineRects = (
@@ -211,7 +367,15 @@ export const getStrictSelectionLineRects = (
     }
   }
 
-  const rawRects: DOMRect[] = [];
+  interface RelRect {
+    top: number;
+    bottom: number;
+    left: number;
+    right: number;
+    height: number;
+  }
+
+  const rawRects: RelRect[] = [];
 
   for (const node of textNodes) {
     const text = node.textContent;
@@ -232,8 +396,16 @@ export const getStrictSelectionLineRects = (
       const clientRects = nodeRange.getClientRects();
       for (let i = 0; i < clientRects.length; i++) {
         const r = clientRects[i];
-        if (r.width > 2 && r.height > 2) {
-          rawRects.push(r);
+        if (r.width > 1 && r.height > 2) {
+          const relTop = r.top - canvasRect.top;
+          const relLeft = r.left - canvasRect.left;
+          rawRects.push({
+            top: relTop,
+            bottom: relTop + r.height,
+            left: relLeft,
+            right: relLeft + r.width,
+            height: r.height,
+          });
         }
       }
     } catch {}
@@ -241,46 +413,86 @@ export const getStrictSelectionLineRects = (
 
   if (rawRects.length === 0) return [];
 
-  const merged: Array<{ top: number; left: number; width: number; height: number }> = [];
+  // Sort top-to-bottom, left-to-right for deterministic visual line grouping
+  rawRects.sort((a, b) => a.top - b.top || a.left - b.left);
+
+  const isSameVisualLine = (a: { top: number; bottom: number }, b: { top: number; bottom: number }) => {
+    const overlap = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+    const minHeight = Math.min(a.bottom - a.top, b.bottom - b.top);
+    if (minHeight <= 0) return false;
+    return overlap >= 0.5 * minHeight;
+  };
+
+  // Group all raw rects by visual line and merge horizontally into ONE continuous rect per line
+  const lineGroups: Array<{ top: number; bottom: number; left: number; right: number }> = [];
 
   for (const r of rawRects) {
-    const relTop = r.top - canvasRect.top;
-    const relLeft = r.left - canvasRect.left;
-
-    const existing = merged.find(
-      (m) => Math.abs(m.top - relTop) < 6 && Math.abs(m.height - r.height) < 8
-    );
-
-    if (existing) {
-      const newLeft = Math.min(existing.left, relLeft);
-      const newRight = Math.max(existing.left + existing.width, relLeft + r.width);
-      existing.left = newLeft;
-      existing.width = newRight - newLeft;
-      existing.top = Math.min(existing.top, relTop);
-      existing.height = Math.max(existing.height, r.height);
+    const group = lineGroups.find((g) => isSameVisualLine(g, r));
+    if (group) {
+      group.left = Math.min(group.left, r.left);
+      group.right = Math.max(group.right, r.right);
+      group.top = Math.min(group.top, r.top);
+      group.bottom = Math.max(group.bottom, r.bottom);
     } else {
-      merged.push({
-        top: relTop,
-        left: relLeft,
-        width: r.width,
-        height: r.height,
+      lineGroups.push({
+        top: r.top,
+        bottom: r.bottom,
+        left: r.left,
+        right: r.right,
       });
     }
   }
 
-  return merged
+  // Secondary consolidation pass in case transitive rects expanded a line's vertical bounds
+  lineGroups.sort((a, b) => a.top - b.top || a.left - b.left);
+  const consolidated: Array<{ top: number; bottom: number; left: number; right: number }> = [];
+  for (const g of lineGroups) {
+    const prev = consolidated[consolidated.length - 1];
+    if (prev && isSameVisualLine(prev, g)) {
+      prev.left = Math.min(prev.left, g.left);
+      prev.right = Math.max(prev.right, g.right);
+      prev.top = Math.min(prev.top, g.top);
+      prev.bottom = Math.max(prev.bottom, g.bottom);
+    } else {
+      consolidated.push({ ...g });
+    }
+  }
+
+  // Filter out spurious micro-artifacts and apply slight horizontal padding (2px) so tail chars never clip
+  const HORIZONTAL_PAD = 2;
+  const VERTICAL_PAD = 1;
+
+  const padded = consolidated
     .filter((m) => {
-      if (m.width < 14 || m.height > 50) return false;
-      if (m.height / m.width > 2.0) return false;
-      return true;
+      const w = m.right - m.left;
+      const h = m.bottom - m.top;
+      return w >= 4 && h >= 8 && h <= 84;
     })
     .map((m) => ({
-      left: Math.max(0, m.left - 4),
-      width: m.width + 8,
-      top: m.top - 2,
-      height: m.height + 4,
+      left: Math.max(0, m.left - HORIZONTAL_PAD),
+      right: m.right + HORIZONTAL_PAD,
+      top: m.top - VERTICAL_PAD,
+      bottom: m.bottom + VERTICAL_PAD,
     }))
     .sort((a, b) => a.top - b.top || a.left - b.left);
+
+  // Prevent adjacent line pills from overlapping vertically (eliminates darker overlap seams)
+  for (let i = 1; i < padded.length; i++) {
+    const prev = padded[i - 1];
+    const curr = padded[i];
+    if (prev.bottom > curr.top) {
+      const mid = (prev.bottom + curr.top) / 2;
+      prev.bottom = mid;
+      curr.top = mid;
+    }
+  }
+
+  return padded.map((m) => ({
+    top: m.top,
+    left: m.left,
+    width: Math.max(8, m.right - m.left),
+    height: Math.max(14, m.bottom - m.top),
+  }));
 };
 
 const escapeHtmlAttr = (value: string): string =>
