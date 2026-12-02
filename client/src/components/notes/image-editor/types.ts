@@ -5,7 +5,6 @@ export type AnnotationTool =
   | 'rect'
   | 'arrow'
   | 'text'
-  | 'note'
   | 'eraser'
   | 'crop';
 
@@ -64,17 +63,7 @@ export interface TextAnnotation extends BaseAnnotation {
   effects?: TextEffects;
 }
 
-export interface NoteAnnotation extends BaseAnnotation {
-  type: 'note';
-  anchorX: number;
-  anchorY: number;
-  side: 'left' | 'right';
-  yOffset: number;
-  text: string;
-  fontSize: number;
-}
-
-export type Annotation = PathAnnotation | ShapeAnnotation | TextAnnotation | NoteAnnotation;
+export type Annotation = PathAnnotation | ShapeAnnotation | TextAnnotation;
 
 export interface ImageEditorModalProps {
   isOpen: boolean;
