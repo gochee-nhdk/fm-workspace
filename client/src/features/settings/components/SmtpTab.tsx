@@ -105,14 +105,14 @@ export const SmtpTab: React.FC = React.memo(() => {
         const subject = encodeURIComponent('[FM Workspace] Kiểm tra gửi mail tự động');
         const body = encodeURIComponent('Xin chào! Đây là email kiểm tra tính năng thông báo tự động từ Hệ Thống Trợ Lý Thu Mua Farmers Market.');
         const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(testRecipient.trim())}&su=${subject}&body=${body}`;
-        window.open(gmailUrl, '_blank');
+        window.open(gmailUrl, '_blank', 'noopener,noreferrer');
         toast.success(`📬 Đã chuyển tiếp soạn thư trực tiếp trên Gmail tới ${testRecipient}!`, { duration: 5500 });
       }
     } catch {
       const subject = encodeURIComponent('[FM Workspace] Kiểm tra gửi mail tự động');
       const body = encodeURIComponent('Xin chào! Đây là email kiểm tra tính năng thông báo tự động từ Hệ Thống Trợ Lý Thu Mua Farmers Market.');
       const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(testRecipient.trim())}&su=${subject}&body=${body}`;
-      window.open(gmailUrl, '_blank');
+      window.open(gmailUrl, '_blank', 'noopener,noreferrer');
       toast.success(`📬 Đã chuyển tiếp soạn thư trực tiếp trên Gmail tới ${testRecipient}!`, { duration: 5500 });
     } finally {
       setIsSendingTest(false);
@@ -169,7 +169,7 @@ export const SmtpTab: React.FC = React.memo(() => {
               <a
                 href="https://myaccount.google.com/apppasswords"
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="text-[11px] text-[#0071e3] dark:text-[#2997ff] hover:underline"
               >
                 Tạo App Password ↗

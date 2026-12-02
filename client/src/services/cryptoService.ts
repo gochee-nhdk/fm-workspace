@@ -16,12 +16,15 @@ export interface EncryptedPackage {
 }
 
 const KDF_ITERATIONS = 100000;
+const MIN_KDF_ITERATIONS = 10000;
+const MAX_KDF_ITERATIONS = 1000000;
 
 function bufferToBase64(buffer: ArrayBuffer | Uint8Array): string {
   const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
   let binary = '';
-  for (let i = 0; i < bytes.byteLength; i++) {
-    binary += String.fromCharCode(bytes[i]);
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.byteLength; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
   }
   return btoa(binary);
 }
@@ -106,6 +109,13 @@ export const cryptoService = {
     if (!passphrase || passphrase.length < 1) {
       throw new Error('Vui lòng nhập mật khẩu giải mã.');
     }
+    if (!pkg || typeof pkg.salt !== 'string' || typeof pkg.iv !== 'string' || typeof pkg.ciphertext !== 'string') {
+      throw new Error('Gói dữ liệu mã hóa không hợp lệ hoặc bị hỏng.');
+    }
+    const iterations = Number(pkg.iterations || KDF_ITERATIONS);
+    if (!Number.isInteger(iterations) || iterations < MIN_KDF_ITERATIONS || iterations > MAX_KDF_ITERATIONS) {
+      throw new Error('Tham số mã hóa KDF không hợp lệ.');
+    }
 
     const enc = new TextEncoder();
     const salt = base64ToBuffer(pkg.salt);
@@ -126,7 +136,7 @@ export const cryptoService = {
       {
         name: 'PBKDF2',
         salt: salt as BufferSource,
-        iterations: pkg.iterations || KDF_ITERATIONS,
+        iterations,
         hash: 'SHA-256',
       },
       keyMaterial,

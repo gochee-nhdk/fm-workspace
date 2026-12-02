@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   SFCheckmarkCircleFill,
   SFArrowClockwise,
@@ -58,6 +58,13 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
     const [showPinRemoveModal, setShowPinRemoveModal] = useState(false);
     const [pinRemoveInput, setPinRemoveInput] = useState('');
     const [pinRemoveMismatch, setPinRemoveMismatch] = useState(false);
+    const pinTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    useEffect(() => {
+      return () => {
+        if (pinTimerRef.current) clearTimeout(pinTimerRef.current);
+      };
+    }, []);
 
     const handleRequestPersistentStorage = async () => {
       setIsRequestingPersistence(true);
@@ -629,7 +636,9 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
                       } else {
                         setPinMismatch(true);
                         toast.error('Mã xác nhận không khớp! Đang làm mới...', { id: 'pin-mismatch' });
-                        setTimeout(() => {
+                        if (pinTimerRef.current) clearTimeout(pinTimerRef.current);
+                        pinTimerRef.current = setTimeout(() => {
+                          pinTimerRef.current = null;
                           setPinConfirmInput('');
                           setPinMismatch(false);
                           const input = document.getElementById('settings-apple-pin-input') as HTMLInputElement | null;
@@ -760,7 +769,9 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
                       } else {
                         setPinRemoveMismatch(true);
                         toast.error('Mã PIN không chính xác! Đang làm mới...', { id: 'pin-remove-fail' });
-                        setTimeout(() => {
+                        if (pinTimerRef.current) clearTimeout(pinTimerRef.current);
+                        pinTimerRef.current = setTimeout(() => {
+                          pinTimerRef.current = null;
                           setPinRemoveInput('');
                           setPinRemoveMismatch(false);
                           const input = document.getElementById('settings-apple-pin-remove-input') as HTMLInputElement | null;

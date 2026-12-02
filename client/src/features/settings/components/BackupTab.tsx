@@ -528,21 +528,21 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
             <span>Xuất nhanh từng sheet:</span>
             <button
               type="button"
-              onClick={() => excelService.exportDataset('LINK')}
+              onClick={() => excelService.exportDataset('LINK').catch(() => toast.error('Lỗi khi xuất Sheet LINK'))}
               className="px-2.5 py-1 rounded-full bg-black/[0.04] dark:bg-white/[0.06] hover:bg-[#0071e3]/10 text-[#1d1d1f] dark:text-white font-medium transition-colors cursor-pointer"
             >
               Sheet LINK ({counts.links})
             </button>
             <button
               type="button"
-              onClick={() => excelService.exportDataset('ACCOUNT', { maskPasswords: maskPasswordInExport })}
+              onClick={() => excelService.exportDataset('ACCOUNT', { maskPasswords: maskPasswordInExport }).catch(() => toast.error('Lỗi khi xuất Sheet ACCOUNT'))}
               className="px-2.5 py-1 rounded-full bg-black/[0.04] dark:bg-white/[0.06] hover:bg-emerald-500/10 text-[#1d1d1f] dark:text-white font-medium transition-colors cursor-pointer"
             >
               Sheet ACCOUNT ({counts.accounts})
             </button>
             <button
               type="button"
-              onClick={() => excelService.exportDataset('STORE')}
+              onClick={() => excelService.exportDataset('STORE').catch(() => toast.error('Lỗi khi xuất Sheet DS CH'))}
               className="px-2.5 py-1 rounded-full bg-black/[0.04] dark:bg-white/[0.06] hover:bg-amber-500/10 text-[#1d1d1f] dark:text-white font-medium transition-colors cursor-pointer"
             >
               Sheet DS CH ({counts.stores})

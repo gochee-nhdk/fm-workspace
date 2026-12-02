@@ -321,9 +321,11 @@ class DataService {
     await this.logActivity('delete', 'ALL', 'all', 'Đã xóa toàn bộ dữ liệu workspace');
     await idbClearAll();
     // Clear note cache as well to prevent resurrection
-    localStorage.removeItem('fm_quick_notes_cache');
+    noteService.clearCache();
     // Mark as seeded so returning to workspace remains 100% clean (does NOT re-seed sample data)
-    localStorage.setItem(SEEDED_KEY, 'true');
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(SEEDED_KEY, 'true');
+    }
     this.initialized = true;
     try {
       await useNoteStore.getState().loadNotes();
@@ -333,11 +335,13 @@ class DataService {
   /** Explicitly restores default sample data (Factory Reset) */
   async restoreSeedData(): Promise<void> {
     await idbClearAll();
-    localStorage.removeItem('fm_quick_notes_cache');
+    noteService.clearCache();
     if (initialLinks.length > 0) await idbBulkPut(STORES.LINKS, initialLinks);
     if (initialAccounts.length > 0) await idbBulkPut(STORES.ACCOUNTS, initialAccounts);
     if (initialStores.length > 0) await idbBulkPut(STORES.STORES, initialStores);
-    localStorage.setItem(SEEDED_KEY, 'true');
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(SEEDED_KEY, 'true');
+    }
     this.initialized = true;
     try {
       await useNoteStore.getState().loadNotes();

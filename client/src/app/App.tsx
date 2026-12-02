@@ -1,4 +1,3 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter } from 'react-router-dom';
 import toast, { Toaster, resolveValue } from 'react-hot-toast';
 import { Suspense, useEffect, useRef } from 'react';
@@ -9,17 +8,6 @@ import { useUiStore, resolveTheme } from '@/stores/ui-store';
 import { useAuthStore } from '@/stores/auth-store';
 import { useNoteStore } from '@/stores/note-store';
 import { reminderService } from '@/services/reminderService';
-
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      retry: 1,
-      refetchOnWindowFocus: false,
-      staleTime: 30_000,        // 30s — avoid redundant refetches
-      gcTime: 5 * 60_000,      // 5min garbage collection
-    },
-  },
-});
 
 /**
  * ThemeSync — listens to the store theme, resolves system/auto preference,
@@ -108,15 +96,14 @@ function WorkspaceDataBootstrap() {
 
 export default function App() {
   return (
-    <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
-        <ThemeSync />
-        <WorkspaceDataBootstrap />
-        <Suspense fallback={null}>
-          <RoutesConfig />
-        </Suspense>
-        <Analytics />
-        <Toaster
+    <BrowserRouter>
+      <ThemeSync />
+      <WorkspaceDataBootstrap />
+      <Suspense fallback={null}>
+        <RoutesConfig />
+      </Suspense>
+      <Analytics />
+      <Toaster
           position="top-right"
           gutter={6}
           containerClassName="apple-toaster-container"
@@ -179,7 +166,6 @@ export default function App() {
             );
           }}
         </Toaster>
-      </BrowserRouter>
-    </QueryClientProvider>
+    </BrowserRouter>
   );
 }

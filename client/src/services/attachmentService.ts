@@ -173,7 +173,8 @@ export const attachmentService = {
       if (document.body.contains(a)) {
         document.body.removeChild(a);
       }
-    }, 150);
+      URL.revokeObjectURL(att.url);
+    }, 1000);
   },
 
   /**

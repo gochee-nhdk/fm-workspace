@@ -61,8 +61,6 @@ interface AuthState {
   login: (token: string, user: User) => Promise<void>;
   loginWithPassword: (email: string, password: string) => Promise<boolean>;
   register: (email: string, password: string, fullName: string) => Promise<boolean>;
-  loginWithGoogle: (credential: string) => Promise<boolean>;
-  loginWithQuickProfile: (email: string, full_name?: string, avatar_url?: string) => Promise<boolean>;
   logout: () => Promise<void>;
   checkAuth: () => Promise<void>;
   autoRestoreWorkspaceIfEmpty: () => Promise<void>;
@@ -150,7 +148,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
 
     loginWithPassword: async (email: string, password: string) => {
       try {
-        set({ isLoading: true });
+        set({ isLoading: true, error: null });
         const res = await api.post('/auth/login', { email, password });
         const { token, user } = res.data;
         if (token && user) {
@@ -167,42 +165,8 @@ export const useAuthStore = create<AuthState>((set, get) => {
 
     register: async (email: string, password: string, fullName: string) => {
       try {
-        set({ isLoading: true });
+        set({ isLoading: true, error: null });
         const res = await api.post('/auth/register', { email, password, full_name: fullName });
-        const { token, user } = res.data;
-        if (token && user) {
-          await applyAuthenticatedSession(token, user);
-          return true;
-        }
-        set({ isLoading: false });
-        return false;
-      } catch (err) {
-        set({ isLoading: false });
-        throw err;
-      }
-    },
-
-    loginWithGoogle: async (credential: string) => {
-      try {
-        set({ isLoading: true });
-        const res = await api.post('/auth/google', { credential });
-        const { token, user } = res.data;
-        if (token && user) {
-          await applyAuthenticatedSession(token, user);
-          return true;
-        }
-        set({ isLoading: false });
-        return false;
-      } catch (err) {
-        set({ isLoading: false });
-        throw err;
-      }
-    },
-
-    loginWithQuickProfile: async (email: string, full_name?: string, avatar_url?: string) => {
-      try {
-        set({ isLoading: true });
-        const res = await api.post('/auth/quick-profile', { email, full_name, avatar_url });
         const { token, user } = res.data;
         if (token && user) {
           await applyAuthenticatedSession(token, user);
@@ -247,6 +211,30 @@ export const useAuthStore = create<AuthState>((set, get) => {
             isLoading: false,
           });
           await switchDatabaseUser(session.user.id);
+
+          // Verify token against backend without blocking Local-First offline startup
+          try {
+            const res = await api.get('/auth/me');
+            const verifiedUser = (res.data?.user || res.data?.data) as User | undefined;
+            if (verifiedUser?.id) {
+              if (typeof localStorage !== 'undefined') {
+                localStorage.setItem('user', JSON.stringify(verifiedUser));
+              }
+              set({ user: verifiedUser });
+            }
+          } catch (verifyErr: any) {
+            // Only clear session if server explicitly rejected the token (401)
+            if (verifyErr?.response?.status === 401) {
+              set({
+                token: null,
+                user: null,
+                authMode: 'local',
+                isAuthenticated: false,
+                isLoading: false,
+              });
+              await switchDatabaseUser(null);
+            }
+          }
           return;
         }
 
@@ -272,3 +260,20 @@ export const useAuthStore = create<AuthState>((set, get) => {
     },
   };
 });
+
+// Keep Zustand auth state synchronized when API interceptor receives 401
+if (typeof window !== 'undefined') {
+  window.addEventListener('fm:auth-unauthorized', () => {
+    const state = useAuthStore.getState();
+    if (state.isAuthenticated || state.token) {
+      useAuthStore.setState({
+        token: null,
+        user: null,
+        authMode: 'local',
+        isAuthenticated: false,
+        isLoading: false,
+      });
+      switchDatabaseUser(null).catch(() => {});
+    }
+  });
+}

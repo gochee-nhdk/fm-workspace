@@ -17,9 +17,7 @@ import { BackupTab, type WorkspaceCounts } from './components/BackupTab';
 import { ShieldTab } from './components/ShieldTab';
 import { SmtpTab } from './components/SmtpTab';
 import { AiKeysTab } from './components/AiKeysTab';
-import { AppearanceTab, ThemeSegmentedControl } from './components/AppearanceTab';
-
-export { ThemeSegmentedControl };
+import { AppearanceTab } from './components/AppearanceTab';
 
 const SETTINGS_TABS = ['backup', 'shield', 'smtp', 'ai', 'appearance'] as const;
 type SettingsTab = (typeof SETTINGS_TABS)[number];
