@@ -54,7 +54,6 @@ import {
   SFEyeSlash,
   AppleNotesBadge,
   SFTextBelowPhoto,
-  SFTextBadgePlus,
 } from '@/components/ui/AppleIcon';
 import { useNoteStore } from '@/stores/note-store';
 import { QuickNoteColor, QuickNoteItem, TaskReminder, NoteImageAttachment } from '@/types/workspace';
@@ -69,11 +68,11 @@ import {
 } from '@/services/noteImageService';
 import { SnippingToolOverlay } from '@/components/notes/SnippingToolOverlay';
 import { ImageEditorModal } from '@/components/notes/ImageEditorModal';
+import { LiveTextOverlay, type LiveTextStatus } from '@/components/notes/LiveTextOverlay';
 import { tryCalculateInlineMath } from '@/services/mathNotesService';
 import {
   runWritingTool,
   WritingToolAction,
-  extractTextFromImageWithFailover,
 } from '@/services/writingToolsService';
 import { attachmentService } from '@/services/attachmentService';
 import { CloseButton } from '@/components/ui/close-button';
@@ -93,6 +92,8 @@ import {
   playPopSound,
   cleanChecklistText,
   normalizeChecklistDraft,
+  formatWritingToolResultHtml,
+  formatWritingToolPlainText,
   convertTextToNoteBlocks,
   getStrictSelectionLineRects,
   getAppleDocSvg,
@@ -514,9 +515,13 @@ export const QuickNoteWindow: React.FC = () => {
   const [lightboxPan, setLightboxPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isLightboxPanning, setIsLightboxPanning] = useState(false);
   const [isEditingImage, setIsEditingImage] = useState(false);
-  // OCR state
-  const [isExtractingText, setIsExtractingText] = useState(false);
-  const [extractedOcrText, setExtractedOcrText] = useState<string | null>(null);
+  // Live Text (auto on-image selectable OCR) state
+  const [liveTextEnabled, setLiveTextEnabled] = useState(true);
+  const [liveTextStatus, setLiveTextStatus] = useState<LiveTextStatus>({
+    state: 'idle',
+    fullText: '',
+    lineCount: 0,
+  });
   const lightboxPanStartRef = useRef<{ startX: number; startY: number; originX: number; originY: number } | null>(null);
   const [snippingSnapshot, setSnippingSnapshot] = useState<string | null>(null);
   const [filePreviewModal, setFilePreviewModal] = useState<{
@@ -938,9 +943,10 @@ export const QuickNoteWindow: React.FC = () => {
   };
 
   const handleExecuteWritingTool = async (action: WritingToolAction) => {
-    if (writingToolLoading) {
-      toast('Đang có tác vụ AI đang xử lý. Vui lòng đợi hoặc bấm Hủy.', { icon: '⏳', id: 'writing-busy' });
-      return;
+    // Cancel any previous in-flight Writing Tools request cleanly
+    if (writingToolAbortControllerRef.current) {
+      writingToolAbortControllerRef.current.abort();
+      writingToolAbortControllerRef.current = null;
     }
     setAiDraft(null);
     setAiDraftCopied(false);
@@ -1033,7 +1039,6 @@ export const QuickNoteWindow: React.FC = () => {
       return;
     }
 
-    writingToolAbortControllerRef.current?.abort();
     const controller = new AbortController();
     writingToolAbortControllerRef.current = controller;
 
@@ -1086,9 +1091,9 @@ export const QuickNoteWindow: React.FC = () => {
     } finally {
       if (writingToolAbortControllerRef.current === controller) {
         writingToolAbortControllerRef.current = null;
+        setWritingToolLoading(false);
+        setCurrentWritingAction(null);
       }
-      setWritingToolLoading(false);
-      setCurrentWritingAction(null);
     }
   };
 
@@ -1151,9 +1156,10 @@ export const QuickNoteWindow: React.FC = () => {
             const selectedText = savedRange.toString().trim();
             const isSingleBlock = Boolean(startBlock && endBlock && startBlock === endBlock);
             const isFullBlockSelected = isSingleBlock && (startBlock?.textContent || '').trim() === selectedText;
+            const hasRichMarkdown = /(?:^|\n)\s*(?:[-*•]\s+|\d+[.)]\s+|#{1,3}\s+|(?:[-*•]\s*)?\[[ xX]\])|\*\*[^*\n]+\*\*|__[^_\n]+__|`[^`\n]+`/.test(aiDraft.result);
 
-            if (isSingleBlock && !isFullBlockSelected && !aiDraft.result.includes('\n')) {
-              // Partial text selection inside a single paragraph/line -> replace inline cleanly without wiping the whole paragraph
+            if (isSingleBlock && !isFullBlockSelected && !aiDraft.result.includes('\n') && !hasRichMarkdown) {
+              // Partial plain-text selection inside a single paragraph/line -> replace inline cleanly without wiping the whole paragraph
               savedRange.deleteContents();
               const textNode = document.createTextNode(aiDraft.result);
               savedRange.insertNode(textNode);
@@ -1174,7 +1180,7 @@ export const QuickNoteWindow: React.FC = () => {
               savedRange.insertNode(frag);
             }
           } else {
-            editor.innerHTML = ensureHtml(aiDraft.result, activeNote?.images);
+            editor.innerHTML = formatWritingToolResultHtml(aiDraft.result, { forEditor: true }) || '<p><br></p>';
           }
         } else {
           // 'append' mode (Chèn dưới):
@@ -1232,7 +1238,22 @@ export const QuickNoteWindow: React.FC = () => {
   const handleCopyAiDraft = async () => {
     if (!aiDraft) return;
     try {
-      await navigator.clipboard.writeText(aiDraft.result);
+      const plainText = formatWritingToolPlainText(aiDraft.result);
+      const htmlText = formatWritingToolResultHtml(aiDraft.result, { forEditor: true });
+      if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+        try {
+          await navigator.clipboard.write([
+            new ClipboardItem({
+              'text/plain': new Blob([plainText], { type: 'text/plain' }),
+              'text/html': new Blob([htmlText], { type: 'text/html' }),
+            }),
+          ]);
+        } catch {
+          await navigator.clipboard.writeText(plainText);
+        }
+      } else {
+        await navigator.clipboard.writeText(plainText);
+      }
       setAiDraftCopied(true);
       playAppleChime();
       toast.success('Đã sao chép bản nháp AI vào bộ nhớ tạm!');
@@ -1243,6 +1264,13 @@ export const QuickNoteWindow: React.FC = () => {
   };
 
   const handleDiscardAiDraft = () => {
+    if (writingToolAbortControllerRef.current) {
+      writingToolAbortControllerRef.current.abort();
+      writingToolAbortControllerRef.current = null;
+      setWritingToolLoading(false);
+      setCurrentWritingAction(null);
+      toast.dismiss('ai-writing');
+    }
     setAiDraft(null);
     setAiDraftCopied(false);
     setIsDraftExpanded(false);
@@ -1700,9 +1728,10 @@ export const QuickNoteWindow: React.FC = () => {
   };
 
   const handleExecuteSelectedWritingTool = async (action: WritingToolAction) => {
-    if (writingToolLoading) {
-      toast('Đang có tác vụ AI đang xử lý. Vui lòng đợi hoặc bấm Hủy.', { icon: '⏳', id: 'writing-busy' });
-      return;
+    // Cancel any previous in-flight Writing Tools request cleanly
+    if (writingToolAbortControllerRef.current) {
+      writingToolAbortControllerRef.current.abort();
+      writingToolAbortControllerRef.current = null;
     }
     setAiDraft(null);
     setAiDraftCopied(false);
@@ -1739,7 +1768,6 @@ export const QuickNoteWindow: React.FC = () => {
       });
     }
 
-    writingToolAbortControllerRef.current?.abort();
     const controller = new AbortController();
     writingToolAbortControllerRef.current = controller;
 
@@ -1793,9 +1821,9 @@ export const QuickNoteWindow: React.FC = () => {
     } finally {
       if (writingToolAbortControllerRef.current === controller) {
         writingToolAbortControllerRef.current = null;
+        setWritingToolLoading(false);
+        setCurrentWritingAction(null);
       }
-      setWritingToolLoading(false);
-      setCurrentWritingAction(null);
     }
   };
 
@@ -2037,73 +2065,22 @@ export const QuickNoteWindow: React.FC = () => {
     toast.success('Đã lưu ảnh đã chỉnh sửa vào ghi chú!');
   };
 
-  // ─── OCR: Extract text from image via Gemini Vision with Multi-Key Failover ─
-  const handleExtractImageText = async (img: NoteImageAttachment) => {
-    if (!img?.url) return;
+  // ─── Live Text (Auto on-image selectable OCR in Lightbox) ─────────────────
+  useEffect(() => {
+    setLiveTextEnabled(true);
+    setLiveTextStatus({ state: 'idle', fullText: '', lineCount: 0 });
+  }, [lightboxImage?.id]);
+
+  const handleCopyLiveText = async () => {
+    const text = liveTextStatus.fullText.trim();
+    if (!text) return;
     try {
-      setIsExtractingText(true);
-      toast.loading('Đang quét và trích xuất văn bản từ ảnh…', { id: 'ocr-extract' });
-
-      const res = await extractTextFromImageWithFailover(img.url);
-
-      toast.dismiss('ocr-extract');
-
-      if (res.fallbackKeyUsed) {
-        toast(`Đã tự động chuyển sang khóa dự phòng (${res.usedKeyName || 'Khóa phụ'}) để tiếp tục!`, {
-          icon: '🔄',
-          id: 'ocr-fallback-notify',
-          duration: 4000,
-        });
-      }
-
-      if (res.noText) {
-        toast.error('Không tìm thấy nội dung văn bản nào trong ảnh này.');
-        return;
-      }
-
-      if (res.success && res.text?.trim()) {
-        setExtractedOcrText(res.text.trim());
-      } else {
-        toast.error('Không tìm thấy nội dung văn bản nào trong ảnh này.');
-      }
-    } catch (err: any) {
-      toast.dismiss('ocr-extract');
-      if (err?.response?.data?.needsApiKey) {
-        toast.error('Cần cấu hình Gemini API Key trong Cài đặt để sử dụng tính năng này.');
-      } else {
-        const msg = err?.response?.data?.message || err.message || 'Lỗi khi trích xuất nội dung.';
-        toast.error(msg);
-      }
-    } finally {
-      setIsExtractingText(false);
+      await navigator.clipboard.writeText(text);
+      playAppleChime();
+      toast.success('Đã sao chép toàn bộ chữ trong ảnh!', { id: 'live-text-copy' });
+    } catch {
+      toast.error('Không thể sao chép nội dung');
     }
-  };
-
-  const handleInsertOcrText = async (text: string) => {
-    if (!activeNote) return;
-    // Escape HTML special chars to prevent XSS when inserting raw text
-    const escHtml = (s: string) =>
-      s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-
-    const lines = text.split('\n');
-    const innerHtml = lines
-      .map((line) => (line.trim() === '' ? '<br/>' : `<div>${escHtml(line)}</div>`))
-      .join('');
-
-    const blockHtml = `<p><br/></p><blockquote><p>📋 <strong>Nội dung trích xuất từ ảnh:</strong></p>${innerHtml}</blockquote><p><br/></p>`;
-
-    const currentHtml = editorRef.current
-      ? editorRef.current.innerHTML
-      : (localContentRef.current || activeNote.content || '');
-    const updatedHtml = currentHtml + blockHtml;
-
-    if (editorRef.current) editorRef.current.innerHTML = updatedHtml;
-    setLocalContent(updatedHtml);
-    localContentRef.current = updatedHtml;
-    await updateNote(activeNote.id, { content: updatedHtml });
-
-    setExtractedOcrText(null);
-    toast.success('Đã thêm nội dung trích xuất vào ghi chú!');
   };
   // ─────────────────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -2552,6 +2529,13 @@ export const QuickNoteWindow: React.FC = () => {
 
   const handleSelectNote = (id: string) => {
     if (id === activeNote?.id) return;
+    if (writingToolAbortControllerRef.current) {
+      writingToolAbortControllerRef.current.abort();
+      writingToolAbortControllerRef.current = null;
+      setWritingToolLoading(false);
+      setCurrentWritingAction(null);
+      toast.dismiss('ai-writing');
+    }
     savePendingDraft(activeNoteIdRef.current);
     setUnlockedNoteIds([]); // Relock tất cả khi chuyển sang note khác
     selectNote(id);
@@ -2561,6 +2545,13 @@ export const QuickNoteWindow: React.FC = () => {
   };
 
   const handleCloseNote = useCallback(() => {
+    if (writingToolAbortControllerRef.current) {
+      writingToolAbortControllerRef.current.abort();
+      writingToolAbortControllerRef.current = null;
+      setWritingToolLoading(false);
+      setCurrentWritingAction(null);
+      toast.dismiss('ai-writing');
+    }
     savePendingDraft(activeNoteIdRef.current);
     setIsWindowClosing(true);
     if (closeWindowTimerRef.current) clearTimeout(closeWindowTimerRef.current);
@@ -2582,11 +2573,15 @@ export const QuickNoteWindow: React.FC = () => {
     }, 200);
   }, [setMinimized, savePendingDraft]);
 
-  // Clean up closing timer on unmount
+  // Clean up closing timer & any in-flight Writing Tools request on unmount
   useEffect(() => {
     return () => {
       if (closeWindowTimerRef.current) {
         clearTimeout(closeWindowTimerRef.current);
+      }
+      if (writingToolAbortControllerRef.current) {
+        writingToolAbortControllerRef.current.abort();
+        writingToolAbortControllerRef.current = null;
       }
     };
   }, []);
@@ -4953,30 +4948,44 @@ export const QuickNoteWindow: React.FC = () => {
                 /* Seamless Flowing Writing Canvas */
                 <div ref={canvasRef} className="flex-1 flex flex-col min-h-0 relative">
                   {/* Apple AI High-Precision Holographic Text Scanning Engine - Strictly Line-Bound */}
-                  {/* Apple Intelligence Refined Scanner (Iridescent Glow Aura & Shimmer Wave) */}
+                  {/* Apple Intelligence Refined Scanner (Uniform Merged-Line Highlight & Synchronized GPU Shimmer) */}
                   {writingToolLoading && selectionBounds?.lineRects && selectionBounds.lineRects.length > 0 && (
                     <div className="absolute inset-0 pointer-events-none select-none z-20 overflow-hidden">
-                      {selectionBounds.lineRects.map((rect, idx) => (
-                        <div
-                          key={`scan-line-${idx}-${rect.top.toFixed(0)}-${rect.left.toFixed(0)}`}
-                          className="apple-ai-scan-pill rounded-md"
-                          style={{
-                            top: `${rect.top}px`,
-                            left: `${rect.left}px`,
-                            width: `${rect.width}px`,
-                            height: `${rect.height}px`,
-                          }}
-                        >
-                          {/* Vibrant Apple Intelligence Shimmer Wave Sweep */}
+                      {selectionBounds.lineRects.map((rect, idx, arr) => {
+                        const total = arr.length;
+                        const borderRadius =
+                          total === 1
+                            ? '6px'
+                            : idx === 0
+                            ? '6px 6px 3px 3px'
+                            : idx === total - 1
+                            ? '3px 3px 6px 6px'
+                            : '3px';
+                        return (
                           <div
-                            className="apple-ai-shimmer-wave"
+                            key={`scan-line-${idx}-${rect.top.toFixed(0)}`}
+                            className="apple-ai-scan-pill"
                             style={{
-                              left: `${selectionBounds.left - rect.left}px`,
-                              width: `${Math.max(selectionBounds.width, 160)}px`,
+                              top: `${rect.top}px`,
+                              left: `${rect.left}px`,
+                              width: `${rect.width}px`,
+                              height: `${rect.height}px`,
+                              borderRadius,
                             }}
-                          />
-                        </div>
-                      ))}
+                          >
+                            {/* Synchronized GPU Shimmer Wave across all lines via shared canvas-relative track */}
+                            <div
+                              className="apple-ai-shimmer-track"
+                              style={{
+                                left: `${selectionBounds.left - rect.left}px`,
+                                width: `${Math.max(selectionBounds.width, 160)}px`,
+                              }}
+                            >
+                              <div className="apple-ai-shimmer-wave" />
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
 
@@ -5102,13 +5111,14 @@ export const QuickNoteWindow: React.FC = () => {
                     );
                   })()}
 
-                  {/* Classic Apple Liquid Glass Clean Draft Card (Spacious, Fully Readable & Expandable) */}
-                  {aiDraft && (() => {
+                  {/* Apple Liquid Glass Writing Tools Result & Loading Skeleton Card */}
+                  {(aiDraft || (writingToolLoading && (!selectionBounds?.lineRects || selectionBounds.lineRects.length === 0))) && (() => {
+                    const formattedDraftHtml = aiDraft ? formatWritingToolResultHtml(aiDraft.result) : '';
                     return (
                       <div
-                        className="absolute z-50 p-3.5 rounded-2xl bg-white/95 dark:bg-[#1e1e26]/95 backdrop-blur-2xl border border-purple-500/30 dark:border-purple-400/40 shadow-[0_20px_50px_rgba(0,0,0,0.22),0_4px_24px_rgba(168,85,247,0.18),inset_0_1px_1px_rgba(255,255,255,0.9)] dark:shadow-[0_24px_70px_rgba(0,0,0,0.85),inset_0_1px_1px_rgba(255,255,255,0.15)] select-none flex flex-col gap-2.5 transition-[top,bottom,left,right,max-width,max-height,border-radius] duration-280 ease-spring apple-draft-card-enter"
+                        className="absolute z-50 px-4 py-3.5 rounded-[22px] bg-white/88 dark:bg-[#1c1c24]/88 backdrop-blur-2xl border border-black/[0.08] dark:border-white/[0.12] shadow-[0_24px_60px_rgba(0,0,0,0.18),0_4px_20px_rgba(168,85,247,0.12),inset_0_1px_0_rgba(255,255,255,0.85)] dark:shadow-[0_28px_72px_rgba(0,0,0,0.78),0_4px_24px_rgba(168,85,247,0.16),inset_0_1px_0_rgba(255,255,255,0.12)] select-none flex flex-col gap-3 transition-[top,bottom,left,right,max-width,max-height,border-radius] duration-280 ease-spring apple-draft-card-enter"
                         style={
-                          isDraftExpanded
+                          isDraftExpanded && aiDraft
                             ? {
                                 top: '8px',
                                 bottom: '8px',
@@ -5119,86 +5129,97 @@ export const QuickNoteWindow: React.FC = () => {
                                 height: 'auto',
                               }
                             : {
-                                bottom: '8px',
+                                bottom: '10px',
                                 left: '12px',
                                 right: '12px',
-                                maxWidth: '560px',
+                                maxWidth: '580px',
                                 margin: '0 auto',
-                                maxHeight: 'min(310px, calc(100% - 16px))',
+                                maxHeight: 'min(340px, calc(100% - 20px))',
                                 height: 'auto',
                               }
                         }
                       >
                         {/* Header (shrink-0) */}
-                        <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-black/[0.06] dark:border-white/10 shrink-0">
+                        <div className="flex items-center justify-between gap-2 pb-2 border-b border-black/[0.06] dark:border-white/[0.08] shrink-0">
                           <div className="flex items-center gap-2 min-w-0">
                             <div className="w-5 h-5 rounded-lg bg-gradient-to-tr from-[#6366f1] via-[#a855f7] to-[#ec4899] text-white flex items-center justify-center shadow-xs shrink-0">
                               <SFWandAndSparkles size={11} className="text-white" />
                             </div>
-                            <span className="text-[12.5px] font-bold tracking-tight text-[#1d1d1f] dark:text-white truncate">
-                              {aiDraft.title || 'Bản nháp Writing Tools'}
+                            <span className="text-[13px] font-semibold tracking-tight text-[#1d1d1f] dark:text-white truncate">
+                              {aiDraft ? (aiDraft.title || 'Bản nháp Writing Tools') : 'Writing Tools đang soạn thảo...'}
                             </span>
                           </div>
                           <div className="flex items-center gap-1 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => setIsDraftExpanded((prev) => !prev)}
-                              className="w-6 h-6 rounded-full flex items-center justify-center text-[#86868b] hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer active:scale-90"
-                              title={isDraftExpanded ? "Thu nhỏ về dạng hộp nổi" : "Phóng to toàn khung để kiểm tra văn bản dễ nhất"}
-                              aria-label={isDraftExpanded ? "Thu nhỏ" : "Phóng to"}
-                            >
-                              {isDraftExpanded ? (
-                                <SFArrowDownRightAndArrowUpLeft size={11.5} />
-                              ) : (
-                                <SFArrowUpLeftAndArrowDownRight size={11.5} />
-                              )}
-                            </button>
+                            {aiDraft && (
+                              <button
+                                type="button"
+                                onClick={() => setIsDraftExpanded((prev) => !prev)}
+                                className="w-6 h-6 rounded-full flex items-center justify-center text-[#86868b] hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer active:scale-90"
+                                title={isDraftExpanded ? 'Thu nhỏ về dạng hộp nổi' : 'Phóng to toàn khung để kiểm tra văn bản dễ nhất'}
+                                aria-label={isDraftExpanded ? 'Thu nhỏ' : 'Phóng to'}
+                              >
+                                {isDraftExpanded ? (
+                                  <SFArrowDownRightAndArrowUpLeft size={11.5} />
+                                ) : (
+                                  <SFArrowUpLeftAndArrowDownRight size={11.5} />
+                                )}
+                              </button>
+                            )}
                             <CloseButton
-                              onClick={handleDiscardAiDraft}
+                              onClick={aiDraft ? handleDiscardAiDraft : handleCancelWritingTool}
                               size="sm"
                               label="Đóng"
-                              title="Hủy bản nháp"
+                              title={aiDraft ? 'Hủy bản nháp' : 'Dừng xử lý'}
                             />
                           </div>
                         </div>
 
-                        {/* Content Preview inside clean inset glass box (flex-1 overflow-y-auto min-h-0) */}
-                        <div
-                          className="text-[13.5px] leading-relaxed text-[#1d1d1f] dark:text-[#f5f5f7] select-text overflow-y-auto scrollbar-thin pr-1.5 whitespace-pre-wrap font-normal bg-black/[0.025] dark:bg-white/[0.04] p-3 rounded-xl border border-black/[0.04] dark:border-white/[0.06] flex-1 min-h-0"
-                        >
-                          {aiDraft.result}
-                        </div>
+                        {/* Content Body — Clean Liquid Glass Typography (no nested gray box) or Sleek Loading Skeleton */}
+                        {writingToolLoading && !aiDraft ? (
+                          <div className="flex flex-col gap-2.5 py-1.5 px-0.5" aria-busy="true" aria-label="Đang tạo nội dung">
+                            <div className="apple-wt-skeleton-bar h-3.5 w-[92%]" />
+                            <div className="apple-wt-skeleton-bar h-3.5 w-[78%]" />
+                            <div className="apple-wt-skeleton-bar h-3.5 w-[64%]" />
+                          </div>
+                        ) : (
+                          <div
+                            className="apple-wt-prose text-[14.5px] leading-[1.6] text-[#1d1d1f] dark:text-[#f5f5f7] select-text overflow-y-auto scrollbar-thin [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:bg-black/15 dark:[&::-webkit-scrollbar-thumb]:bg-white/20 [&::-webkit-scrollbar-thumb]:rounded-full px-0.5 pr-2 flex-1 min-h-0"
+                            dangerouslySetInnerHTML={{ __html: formattedDraftHtml }}
+                          />
+                        )}
 
                         {/* Action buttons bar (ALWAYS shrink-0 so it is NEVER cut off) */}
-                        <div className="flex items-center justify-end gap-1.5 pt-1.5 border-t border-black/[0.04] dark:border-white/[0.06] shrink-0">
-                          <button
-                            type="button"
-                            onClick={handleCopyAiDraft}
-                            className="px-2.5 py-1.5 rounded-full bg-black/[0.04] dark:bg-white/[0.08] hover:bg-black/[0.08] dark:hover:bg-white/[0.14] text-[#1d1d1f] dark:text-[#f5f5f7] text-[11px] font-medium transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer border border-black/5 dark:border-white/10 active:scale-95 flex items-center gap-1 shadow-2xs"
-                            title="Sao chép kết quả"
-                          >
-                            <SFDocumentOnDocument size={11.5} />
-                            <span>{aiDraftCopied ? 'Đã chép' : 'Sao chép'}</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleApplyAiDraft('append')}
-                            className="px-3 py-1.5 rounded-full bg-black/[0.04] dark:bg-white/[0.08] hover:bg-black/[0.08] dark:hover:bg-white/[0.14] text-[#1d1d1f] dark:text-[#f5f5f7] text-[11px] font-medium transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer border border-black/5 dark:border-white/10 active:scale-95 flex items-center gap-1 shadow-2xs"
-                            title="Chèn nguyên vẹn từng đoạn xuống dưới phần chọn"
-                          >
-                            <SFPlus size={11} />
-                            <span>Chèn dưới</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleApplyAiDraft('replace')}
-                            className="px-3.5 py-1.5 rounded-full bg-[#0071e3] hover:bg-[#0077ed] text-white text-[11px] font-semibold flex items-center gap-1 transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer shadow-xs active:scale-95"
-                            title="Thay thế đoạn văn bản đã chọn"
-                          >
-                            <SFCheckmark size={11.5} className="stroke-[3]" />
-                            <span>Thay thế</span>
-                          </button>
-                        </div>
+                        {aiDraft && (
+                          <div className="flex items-center justify-end gap-1.5 pt-2 border-t border-black/[0.06] dark:border-white/[0.08] shrink-0">
+                            <button
+                              type="button"
+                              onClick={handleCopyAiDraft}
+                              className="px-3 py-1.5 rounded-full bg-black/[0.045] dark:bg-white/[0.08] hover:bg-black/[0.09] dark:hover:bg-white/[0.15] text-[#1d1d1f] dark:text-[#f5f5f7] text-[12px] font-medium transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer border border-black/[0.05] dark:border-white/[0.08] active:scale-95 flex items-center gap-1.5"
+                              title="Sao chép kết quả"
+                            >
+                              <SFDocumentOnDocument size={12} />
+                              <span>{aiDraftCopied ? 'Đã chép' : 'Sao chép'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleApplyAiDraft('append')}
+                              className="px-3 py-1.5 rounded-full bg-black/[0.045] dark:bg-white/[0.08] hover:bg-black/[0.09] dark:hover:bg-white/[0.15] text-[#1d1d1f] dark:text-[#f5f5f7] text-[12px] font-medium transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer border border-black/[0.05] dark:border-white/[0.08] active:scale-95 flex items-center gap-1.5"
+                              title="Chèn nguyên vẹn từng đoạn xuống dưới phần chọn"
+                            >
+                              <SFPlus size={11.5} />
+                              <span>Chèn dưới</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleApplyAiDraft('replace')}
+                              className="px-3.5 py-1.5 rounded-full bg-[#0071e3] hover:bg-[#0077ed] text-white text-[12px] font-semibold flex items-center gap-1.5 transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer shadow-xs active:scale-95"
+                              title="Thay thế đoạn văn bản đã chọn"
+                            >
+                              <SFCheckmark size={11.5} className="stroke-[3]" />
+                              <span>Thay thế</span>
+                            </button>
+                          </div>
+                        )}
                       </div>
                     );
                   })()}
@@ -6472,7 +6493,7 @@ export const QuickNoteWindow: React.FC = () => {
               <header
                 onClick={(e) => e.stopPropagation()}
                 className={cn(
-                  "w-full max-w-xl flex items-center justify-between px-4 py-2 rounded-full bg-white/10 dark:bg-white/[0.08] backdrop-blur-3xl border border-white/20 shadow-[0_12px_40px_rgba(0,0,0,0.5),inset_0_1px_1px_rgba(255,255,255,0.3)] text-white shrink-0 z-20 transition-colors duration-200 ease-out",
+                  "w-full max-w-2xl flex items-center justify-between px-4 py-2 rounded-full bg-white/10 dark:bg-white/[0.08] backdrop-blur-3xl border border-white/20 shadow-[0_12px_40px_rgba(0,0,0,0.5),inset_0_1px_1px_rgba(255,255,255,0.3)] text-white shrink-0 z-20 transition-colors duration-200 ease-out",
                   lightboxPresence.isExiting
                     ? "-translate-y-4 opacity-0 scale-95 pointer-events-none"
                     : "translate-y-0 opacity-100 scale-100"
@@ -6503,18 +6524,53 @@ export const QuickNoteWindow: React.FC = () => {
                     <SFPencil size={14} />
                   </button>
 
-                  {/* OCR – Extract text from image */}
+                  {/* Live Text Status / Toggle (Select text on image vs Drag-pan when zoomed) */}
                   <button
                     type="button"
-                    onClick={() => handleExtractImageText(activeImg)}
-                    disabled={isExtractingText}
-                    className="w-8 h-8 rounded-full flex items-center justify-center bg-white/10 hover:bg-white/25 active:scale-90 text-white/90 hover:text-white border border-white/15 backdrop-blur-xl transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-200 ease-out hover:scale-105 cursor-pointer shadow-xs shrink-0 disabled:opacity-40 disabled:cursor-not-allowed disabled:scale-100"
-                    title="Trích xuất văn bản từ ảnh (OCR)"
-                  >
-                    {isExtractingText
-                      ? <SFArrowClockwise size={13} className="animate-spin" />
-                      : <SFTextBelowPhoto size={14} />
+                    onClick={() => setLiveTextEnabled((prev) => !prev)}
+                    aria-pressed={liveTextEnabled}
+                    className={cn(
+                      "relative w-8 h-8 rounded-full flex items-center justify-center active:scale-90 border backdrop-blur-xl transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-200 ease-out hover:scale-105 cursor-pointer shadow-xs shrink-0",
+                      liveTextEnabled && liveTextStatus.state === 'ready'
+                        ? "bg-[#0071e3]/35 hover:bg-[#0071e3]/50 text-[#8ac4ff] border-[#2997ff]/55"
+                        : liveTextEnabled
+                        ? "bg-white/15 hover:bg-white/25 text-white border-white/25"
+                        : "bg-white/10 hover:bg-white/20 text-white/60 hover:text-white border-white/15"
+                    )}
+                    title={
+                      liveTextStatus.state === 'scanning' || liveTextStatus.state === 'refining'
+                        ? 'Live Text đang nhận diện chữ trên ảnh...'
+                        : liveTextEnabled
+                        ? 'Live Text đang bật — kéo bôi đen chữ trực tiếp trên ảnh (bấm để tắt và kéo di chuyển ảnh)'
+                        : 'Live Text đang tắt — đang ở chế độ kéo di chuyển ảnh (bấm để bật bôi đen chữ)'
                     }
+                  >
+                    {liveTextStatus.state === 'scanning' || liveTextStatus.state === 'refining' ? (
+                      <SFArrowClockwise size={13} className="animate-spin" />
+                    ) : (
+                      <SFTextBelowPhoto size={14} />
+                    )}
+                    {liveTextEnabled && liveTextStatus.state === 'ready' && (
+                      <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#2997ff] ring-2 ring-black/60" />
+                    )}
+                  </button>
+
+                  {/* Copy All Recognized Live Text */}
+                  <button
+                    type="button"
+                    onClick={handleCopyLiveText}
+                    disabled={liveTextStatus.state === 'scanning' || !liveTextStatus.fullText.trim()}
+                    className="h-8 px-2.5 rounded-full flex items-center gap-1.5 bg-white/10 hover:bg-white/25 active:scale-95 text-white/90 hover:text-white border border-white/15 backdrop-blur-xl transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-200 ease-out cursor-pointer shadow-xs shrink-0 text-[11.5px] font-medium disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white/10"
+                    title={
+                      liveTextStatus.state === 'scanning'
+                        ? 'Đang quét văn bản trong ảnh...'
+                        : liveTextStatus.fullText.trim()
+                        ? 'Sao chép toàn bộ chữ nhận diện được (Ctrl+Shift+C)'
+                        : 'Không tìm thấy chữ trong ảnh này'
+                    }
+                  >
+                    <SFDocumentOnDocument size={12.5} />
+                    <span className="hidden sm:inline whitespace-nowrap">Sao chép toàn bộ chữ</span>
                   </button>
 
                   <button
@@ -6611,27 +6667,19 @@ export const QuickNoteWindow: React.FC = () => {
                     });
                   }}
                 >
-                  <img
-                    src={activeImg.url}
-                    alt={activeImg.name || 'Ảnh chi tiết'}
-                    onError={(e) => {
-                      // Self-Healing: Nếu url bị lỗi (ví dụ blob URL hết hạn sau khi F5),
-                      // tự động tìm ảnh thay thế từ noteImages dạng base64 dataUrl
-                      const imgEl = e.currentTarget;
-                      const fallback = noteImages.find(
-                        (item) => (item.id === activeImg.id || item.name === activeImg.name) && item.url?.startsWith('data:image/')
-                      );
-                      if (fallback?.url) {
-                        imgEl.src = fallback.url;
-                      }
-                    }}
+                  <div
                     onClick={(e) => e.stopPropagation()}
                     onDoubleClick={(e) => {
+                      if (liveTextEnabled && liveTextStatus.state === 'ready') return;
                       e.stopPropagation();
                       handleToggleDoubleZoom();
                     }}
                     onMouseDown={(e) => {
                       if (e.button !== 0) return; // Only left mouse button
+                      if (liveTextEnabled && liveTextStatus.state === 'ready') {
+                        // Allow native drag-to-select on LiveTextOverlay spans without hijacking pan
+                        return;
+                      }
                       e.preventDefault();
                       e.stopPropagation();
                       setIsLightboxPanning(true);
@@ -6644,11 +6692,44 @@ export const QuickNoteWindow: React.FC = () => {
                     }}
                     style={{
                       transform: `translate3d(${lightboxPan.x}px, ${lightboxPan.y}px, 0) scale(${lightboxZoom})`,
-                      cursor: lightboxZoom > 1 ? (isLightboxPanning ? 'grabbing' : 'grab') : 'zoom-in',
-                      transition: isLightboxPanning ? 'none' : 'transform var(--motion-duration-popover) var(--motion-ease-spring)',
+                      cursor:
+                        liveTextEnabled && liveTextStatus.state === 'ready'
+                          ? 'text'
+                          : lightboxZoom > 1
+                          ? isLightboxPanning
+                            ? 'grabbing'
+                            : 'grab'
+                          : 'zoom-in',
+                      transition: isLightboxPanning
+                        ? 'none'
+                        : 'transform var(--motion-duration-popover) var(--motion-ease-spring)',
                     }}
-                    className="max-h-[calc(100vh-170px)] max-w-[90vw] object-contain rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.85),0_4px_16px_rgba(0,0,0,0.5)] border border-white/15 select-none will-change-transform"
-                  />
+                    className="relative inline-flex items-center justify-center rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.85),0_4px_16px_rgba(0,0,0,0.5)] border border-white/15 will-change-transform overflow-hidden"
+                  >
+                    <img
+                      src={activeImg.url}
+                      alt={activeImg.name || 'Ảnh chi tiết'}
+                      draggable={false}
+                      onError={(e) => {
+                        // Self-Healing: Nếu url bị lỗi (ví dụ blob URL hết hạn sau khi F5),
+                        // tự động tìm ảnh thay thế từ noteImages dạng base64 dataUrl
+                        const imgEl = e.currentTarget;
+                        const fallback = noteImages.find(
+                          (item) => (item.id === activeImg.id || item.name === activeImg.name) && item.url?.startsWith('data:image/')
+                        );
+                        if (fallback?.url) {
+                          imgEl.src = fallback.url;
+                        }
+                      }}
+                      className="block max-h-[calc(100vh-170px)] max-w-[90vw] object-contain select-none pointer-events-none"
+                    />
+                    <LiveTextOverlay
+                      imageId={activeImg.id}
+                      imageUrl={activeImg.url}
+                      enabled={liveTextEnabled}
+                      onStatusChange={setLiveTextStatus}
+                    />
+                  </div>
                 </div>
 
                 {/* Next Image Chevron */}
@@ -7107,80 +7188,6 @@ export const QuickNoteWindow: React.FC = () => {
           onSave={handleSaveEditedImage}
         />
       )}
-
-      {/* ────────────────── OCR Review Dialog (Apple Liquid Glass Standard) ────────────────── */}
-      <AppleLiquidDialog
-        isOpen={extractedOcrText !== null}
-        onClose={() => setExtractedOcrText(null)}
-        zIndex={10015}
-        title="Nội dung trích xuất từ ảnh"
-        overlayClassName="p-4"
-        contentClassName="w-full max-w-lg bg-white/90 dark:bg-[#1c1c24]/90 backdrop-blur-2xl rounded-[26px] border border-white/60 dark:border-white/12 shadow-[0_24px_60px_rgba(0,0,0,0.16),0_2px_8px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.8)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.7),0_2px_8px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,255,255,0.1)] overflow-hidden text-left flex flex-col"
-      >
-        {extractedOcrText !== null && (
-          <>
-            {/* Header */}
-            <div className="p-4 sm:px-5 border-b border-black/[0.06] dark:border-white/10 flex items-center justify-between shrink-0 bg-black/[0.01] dark:bg-white/[0.02]">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-8 h-8 rounded-xl bg-gradient-to-b from-[#0071e3]/20 to-[#0071e3]/10 text-[#0071e3] dark:text-[#2997ff] flex items-center justify-center border border-[#0071e3]/20 shadow-2xs shrink-0">
-                  <SFTextBelowPhoto size={16} />
-                </div>
-                <div className="min-w-0">
-                  <h4 className="font-semibold text-[14.5px] text-[#1d1d1f] dark:text-white leading-tight truncate">
-                    Nội Dung Trích Xuất Từ Ảnh
-                  </h4>
-                  <p className="text-[11.5px] text-[#6e6e73] dark:text-[#a1a1a6] truncate mt-0.5">
-                    Kiểm tra và thêm nội dung văn bản vào ghi chú hiện tại
-                  </p>
-                </div>
-              </div>
-              <CloseButton
-                onClick={() => setExtractedOcrText(null)}
-                size="sm"
-                title="Đóng (Esc)"
-              />
-            </div>
-
-            {/* Extracted text content box */}
-            <div className="p-4 sm:p-5 max-h-[50vh] overflow-y-auto scrollbar-thin">
-              <div className="rounded-2xl p-4 bg-black/[0.03] dark:bg-white/[0.04] border border-black/[0.08] dark:border-white/10 text-[13px] leading-relaxed font-sans text-[#1d1d1f] dark:text-[#f5f5f7] whitespace-pre-wrap break-words select-text shadow-inner">
-                {extractedOcrText}
-              </div>
-            </div>
-
-            {/* Action buttons */}
-            <div className="p-4 sm:px-5 border-t border-black/[0.06] dark:border-white/10 flex items-center justify-end gap-2 shrink-0 bg-black/[0.01] dark:bg-white/[0.02]">
-              <button
-                type="button"
-                onClick={() => setExtractedOcrText(null)}
-                className="px-4 py-2 rounded-full text-[12.5px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] bg-black/[0.04] dark:bg-white/[0.08] hover:bg-black/[0.08] dark:hover:bg-white/[0.14] border border-black/5 dark:border-white/10 transition-colors cursor-pointer active:scale-95"
-              >
-                Hủy
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  navigator.clipboard.writeText(extractedOcrText).then(() => {
-                    toast.success('Đã sao chép nội dung vào bộ nhớ tạm!');
-                  });
-                }}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-[12.5px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] bg-black/[0.04] dark:bg-white/[0.08] hover:bg-black/[0.08] dark:hover:bg-white/[0.14] border border-black/5 dark:border-white/10 transition-colors cursor-pointer active:scale-95"
-              >
-                <SFSquareOnSquare size={13} />
-                <span>Sao chép</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleInsertOcrText(extractedOcrText)}
-                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full text-[12.5px] font-semibold bg-[#0071e3] hover:bg-[#0077ed] text-white shadow-xs transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer active:scale-95"
-              >
-                <SFTextBadgePlus size={13} />
-                <span>Thêm vào ghi chú</span>
-              </button>
-            </div>
-          </>
-        )}
-      </AppleLiquidDialog>
 
       {/* Unified Apple Confirm Delete Dialog for Notes */}
       <ConfirmDeleteDialog

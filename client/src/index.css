@@ -3148,83 +3148,250 @@ tbody td {
 .apple-ai-scan-pill {
   position: absolute;
   overflow: hidden;
-  border-radius: 6px;
   border: none;
   pointer-events: none;
-  background: linear-gradient(90deg, rgba(168, 85, 247, 0.12) 0%, rgba(192, 132, 252, 0.18) 50%, rgba(168, 85, 247, 0.12) 100%);
-  box-shadow: 0 0 12px rgba(168, 85, 247, 0.22);
+  background: rgba(168, 85, 247, 0.14);
+  box-shadow: none;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
-  animation: appleAiHighlightBreathe 2.4s ease-in-out infinite;
-  transform: translateZ(0);
+  animation: appleAiHighlightBreathe 2.2s ease-in-out infinite;
+  transform: translate3d(0, 0, 0);
+  will-change: opacity;
 }
 
 .dark .apple-ai-scan-pill {
   border: none;
-  background: linear-gradient(90deg, rgba(168, 85, 247, 0.16) 0%, rgba(192, 132, 252, 0.24) 50%, rgba(168, 85, 247, 0.16) 100%);
-  box-shadow: 0 0 14px rgba(168, 85, 247, 0.3);
+  background: rgba(192, 132, 252, 0.19);
+  box-shadow: none;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
 
 @keyframes appleAiHighlightBreathe {
   0%, 100% {
-    opacity: 0.85;
-    box-shadow: 0 0 10px rgba(168, 85, 247, 0.18);
+    opacity: 0.78;
   }
   50% {
     opacity: 1;
-    box-shadow: 0 0 16px rgba(168, 85, 247, 0.32);
   }
 }
 
-/* Ánh sáng quét Shimmer mượt mà, sống động như dải lụa phát quang Apple Intelligence - Quét liên tục vô tận không ngắt quãng */
+/* Synchronized GPU shimmer sweep across all lines via shared canvas-relative track */
+.apple-ai-shimmer-track {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
 .apple-ai-shimmer-wave {
   position: absolute;
   top: 0;
   bottom: 0;
+  left: 0;
   width: 100%;
   background: linear-gradient(
-    90deg,
+    100deg,
     rgba(255, 255, 255, 0) 0%,
-    rgba(255, 255, 255, 0.08) 20%,
-    rgba(255, 255, 255, 0.75) 45%,
-    rgba(236, 72, 153, 0.5) 55%,
-    rgba(168, 85, 247, 0.4) 65%,
-    rgba(255, 255, 255, 0.08) 80%,
+    rgba(168, 85, 247, 0.08) 22%,
+    rgba(255, 255, 255, 0.68) 46%,
+    rgba(236, 72, 153, 0.36) 56%,
+    rgba(99, 102, 241, 0.24) 68%,
     rgba(255, 255, 255, 0) 100%
   );
-  background-size: 200% 100%;
-  box-shadow: 0 0 16px rgba(255, 255, 255, 0.35);
-  opacity: 0.85;
-  animation: appleAiShimmerLoop 1.8s linear infinite;
+  opacity: 0.9;
+  animation: appleAiShimmerSweep 1.65s cubic-bezier(0.4, 0, 0.2, 1) infinite;
   pointer-events: none;
-  transform: translateZ(0);
+  will-change: transform;
+  transform: translate3d(-100%, 0, 0);
 }
 
 .dark .apple-ai-shimmer-wave {
   background: linear-gradient(
-    90deg,
+    100deg,
     rgba(255, 255, 255, 0) 0%,
-    rgba(255, 255, 255, 0.12) 20%,
-    rgba(255, 255, 255, 0.85) 45%,
-    rgba(236, 72, 153, 0.55) 55%,
-    rgba(168, 85, 247, 0.45) 65%,
-    rgba(255, 255, 255, 0.12) 80%,
+    rgba(192, 132, 252, 0.12) 22%,
+    rgba(255, 255, 255, 0.52) 46%,
+    rgba(236, 72, 153, 0.42) 56%,
+    rgba(129, 140, 248, 0.3) 68%,
     rgba(255, 255, 255, 0) 100%
   );
-  background-size: 200% 100%;
-  box-shadow: 0 0 18px rgba(255, 255, 255, 0.45);
-  opacity: 0.9;
+  opacity: 0.92;
 }
 
-@keyframes appleAiShimmerLoop {
+@keyframes appleAiShimmerSweep {
   0% {
-    background-position: 200% 0;
+    transform: translate3d(-100%, 0, 0);
   }
   100% {
-    background-position: -200% 0;
+    transform: translate3d(100%, 0, 0);
   }
+}
+
+/* ==========================================================================
+   Apple Intelligence Writing Tools Result Prose & Skeleton
+   ========================================================================== */
+.apple-wt-prose {
+  font-size: 14.5px;
+  line-height: 1.6;
+  letter-spacing: -0.008em;
+}
+
+.apple-wt-prose > *:first-child {
+  margin-top: 0;
+}
+
+.apple-wt-prose > *:last-child {
+  margin-bottom: 0;
+}
+
+.apple-wt-prose p {
+  margin: 0.45em 0;
+}
+
+.apple-wt-prose h2,
+.apple-wt-prose h3 {
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  margin: 0.7em 0 0.35em;
+  color: #1d1d1f;
+}
+
+.dark .apple-wt-prose h2,
+.dark .apple-wt-prose h3 {
+  color: #ffffff;
+}
+
+.apple-wt-prose h2 {
+  font-size: 15.5px;
+}
+
+.apple-wt-prose h3 {
+  font-size: 14.5px;
+}
+
+.apple-wt-prose strong {
+  font-weight: 600;
+  color: #1d1d1f;
+}
+
+.dark .apple-wt-prose strong {
+  color: #ffffff;
+}
+
+.apple-wt-prose code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+  padding: 0.1em 0.38em;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.055);
+}
+
+.dark .apple-wt-prose code {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.apple-wt-prose ul:not(.apple-wt-checklist) {
+  list-style-type: disc;
+  padding-left: 1.25rem;
+  margin: 0.45em 0;
+}
+
+.apple-wt-prose ol {
+  list-style-type: decimal;
+  padding-left: 1.35rem;
+  margin: 0.45em 0;
+}
+
+.apple-wt-prose li {
+  margin: 0.25em 0;
+}
+
+.apple-wt-prose .apple-wt-checklist {
+  list-style: none;
+  padding-left: 0;
+  margin: 0.45em 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.apple-wt-prose .apple-wt-check-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  margin: 0;
+}
+
+.apple-wt-prose .apple-wt-check-box {
+  width: 16px;
+  height: 16px;
+  margin-top: 3.5px;
+  border-radius: 5px;
+  border: 1.5px solid rgba(0, 113, 227, 0.45);
+  background: rgba(0, 113, 227, 0.06);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.dark .apple-wt-prose .apple-wt-check-box {
+  border-color: rgba(41, 151, 255, 0.5);
+  background: rgba(41, 151, 255, 0.1);
+}
+
+.apple-wt-prose .apple-wt-check-item[data-checked="true"] .apple-wt-check-box {
+  background: #0071e3;
+  border-color: #0071e3;
+}
+
+.dark .apple-wt-prose .apple-wt-check-item[data-checked="true"] .apple-wt-check-box {
+  background: #2997ff;
+  border-color: #2997ff;
+}
+
+.apple-wt-prose .apple-wt-check-item[data-checked="true"] .apple-wt-check-text {
+  opacity: 0.62;
+  text-decoration: line-through;
+}
+
+.apple-wt-skeleton-bar {
+  position: relative;
+  overflow: hidden;
+  border-radius: 9999px;
+  background: rgba(0, 0, 0, 0.06);
+}
+
+.dark .apple-wt-skeleton-bar {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.apple-wt-skeleton-bar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.55) 50%,
+    transparent 100%
+  );
+  transform: translate3d(-100%, 0, 0);
+  animation: appleAiShimmerSweep 1.4s ease-in-out infinite;
+}
+
+.dark .apple-wt-skeleton-bar::after {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.18) 50%,
+    transparent 100%
+  );
 }
 
 /* ==========================================================================
