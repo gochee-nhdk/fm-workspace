@@ -1,0 +1,673 @@
+import { createWorker, OEM, type Worker as TesseractWorker } from 'tesseract.js';
+import { api } from '@/lib/api';
+import { getActiveGeminiKeys } from '@/services/writingToolsService';
+
+export interface LiveTextBBox {
+  x0: number; // normalized [0..1]
+  y0: number; // normalized [0..1]
+  x1: number; // normalized [0..1]
+  y1: number; // normalized [0..1]
+}
+
+export interface LiveTextWord {
+  text: string;
+  bbox: LiveTextBBox;
+  confidence?: number;
+}
+
+export interface LiveTextLine {
+  text: string;
+  bbox: LiveTextBBox;
+  words: LiveTextWord[];
+  confidence?: number;
+}
+
+export interface LiveTextResult {
+  lines: LiveTextLine[];
+  fullText: string;
+  refined: boolean;
+  updatedAt: number;
+}
+
+export interface RecognizeLiveTextOptions {
+  signal?: AbortSignal;
+  onRawResult?: (result: LiveTextResult) => void;
+  onRefiningStart?: () => void;
+  onRefinedResult?: (result: LiveTextResult) => void;
+  onRefiningEnd?: () => void;
+}
+
+const IDB_NAME = 'fm_live_text_cache';
+const IDB_VERSION = 1;
+const IDB_STORE = 'entries';
+const IDB_LRU_LIMIT = 200;
+const MAX_IMAGE_EDGE = 2000;
+const MAX_REFINE_LINES = 200;
+
+const SELF_HOSTED_WORKER_PATH = '/ocr/worker.min.js';
+const SELF_HOSTED_CORE_PATH = '/ocr';
+const SELF_HOSTED_TESSDATA_PATH = '/ocr/tessdata';
+const FALLBACK_TESSDATA_PATH = 'https://tessdata.projectnaptha.com/4.0.0_fast';
+
+interface CacheRecord {
+  cacheKey: string;
+  result: LiveTextResult;
+  lastAccessedAt: number;
+}
+
+// Fast in-memory LRU mirror on top of IndexedDB for instant (<1ms) repeat opens
+const memoryCache = new Map<string, LiveTextResult>();
+
+let workerPromise: Promise<TesseractWorker> | null = null;
+let resolvedLangPathPromise: Promise<string> | null = null;
+let workerQueue: Promise<unknown> = Promise.resolve();
+let dbPromise: Promise<IDBDatabase | null> | null = null;
+
+function createAbortError(): Error {
+  if (typeof DOMException !== 'undefined') {
+    return new DOMException('Live Text operation aborted', 'AbortError');
+  }
+  const err = new Error('Live Text operation aborted');
+  err.name = 'AbortError';
+  return err;
+}
+
+export function isAbortError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const maybe = err as { name?: string; code?: string };
+  return maybe.name === 'AbortError' || maybe.name === 'CanceledError' || maybe.code === 'ERR_CANCELED';
+}
+
+function clamp01(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.min(1, Math.max(0, value));
+}
+
+function fnv1aHash(input: string): string {
+  // Sample head, middle, and tail for very large data URLs so hashing stays <1ms
+  let sample = input;
+  if (input.length > 4096) {
+    const mid = Math.floor(input.length / 2);
+    sample = `${input.slice(0, 1536)}|${input.slice(mid - 512, mid + 512)}|${input.slice(-1536)}`;
+  }
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < sample.length; i++) {
+    hash ^= sample.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+export function buildLiveTextCacheKey(imageId: string, imageUrl: string): string {
+  return `${imageId}::${imageUrl.length}::${fnv1aHash(imageUrl)}`;
+}
+
+// ---------------------------------------------------------------------------
+// IndexedDB Cache (fm_live_text_cache, LRU cap 200)
+// ---------------------------------------------------------------------------
+
+function openCacheDb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  if (dbPromise) return dbPromise;
+
+  dbPromise = new Promise<IDBDatabase | null>((resolve) => {
+    try {
+      const request = indexedDB.open(IDB_NAME, IDB_VERSION);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(IDB_STORE)) {
+          const store = db.createObjectStore(IDB_STORE, { keyPath: 'cacheKey' });
+          store.createIndex('lastAccessedAt', 'lastAccessedAt', { unique: false });
+        }
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => {
+        dbPromise = null;
+        resolve(null);
+      };
+    } catch {
+      dbPromise = null;
+      resolve(null);
+    }
+  });
+
+  return dbPromise;
+}
+
+function setMemoryCache(cacheKey: string, result: LiveTextResult): void {
+  if (memoryCache.has(cacheKey)) {
+    memoryCache.delete(cacheKey);
+  }
+  memoryCache.set(cacheKey, result);
+  if (memoryCache.size > IDB_LRU_LIMIT) {
+    const oldestKey = memoryCache.keys().next().value;
+    if (oldestKey !== undefined) memoryCache.delete(oldestKey);
+  }
+}
+
+async function readCache(cacheKey: string): Promise<LiveTextResult | null> {
+  const memHit = memoryCache.get(cacheKey);
+  if (memHit) {
+    setMemoryCache(cacheKey, memHit);
+    return memHit;
+  }
+
+  const db = await openCacheDb();
+  if (!db) return null;
+
+  return new Promise<LiveTextResult | null>((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      const store = tx.objectStore(IDB_STORE);
+      const getReq = store.get(cacheKey);
+      getReq.onsuccess = () => {
+        const record = getReq.result as CacheRecord | undefined;
+        if (!record?.result) {
+          resolve(null);
+          return;
+        }
+        // Refresh LRU timestamp in background
+        try {
+          store.put({
+            cacheKey,
+            result: record.result,
+            lastAccessedAt: Date.now(),
+          } satisfies CacheRecord);
+        } catch {
+          // Ignore non-critical LRU touch failure
+        }
+        setMemoryCache(cacheKey, record.result);
+        resolve(record.result);
+      };
+      getReq.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function writeCache(cacheKey: string, result: LiveTextResult): Promise<void> {
+  setMemoryCache(cacheKey, result);
+
+  const db = await openCacheDb();
+  if (!db) return;
+
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      const store = tx.objectStore(IDB_STORE);
+      store.put({
+        cacheKey,
+        result,
+        lastAccessedAt: Date.now(),
+      } satisfies CacheRecord);
+
+      const countReq = store.count();
+      countReq.onsuccess = () => {
+        const excess = countReq.result - IDB_LRU_LIMIT;
+        if (excess <= 0) return;
+
+        const idx = store.index('lastAccessedAt');
+        let deleted = 0;
+        const cursorReq = idx.openCursor();
+        cursorReq.onsuccess = () => {
+          const cursor = cursorReq.result;
+          if (!cursor || deleted >= excess) return;
+          cursor.delete();
+          deleted += 1;
+          cursor.continue();
+        };
+      };
+
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+export async function clearLiveTextCache(): Promise<void> {
+  memoryCache.clear();
+  const db = await openCacheDb();
+  if (!db) return;
+
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Tesseract.js Singleton Web Worker (self-hosted worker + WASM core)
+// ---------------------------------------------------------------------------
+
+async function resolveLangPath(): Promise<string> {
+  if (resolvedLangPathPromise) return resolvedLangPathPromise;
+
+  resolvedLangPathPromise = (async () => {
+    if (typeof fetch !== 'undefined') {
+      try {
+        const res = await fetch(`${SELF_HOSTED_TESSDATA_PATH}/vie.traineddata.gz`, {
+          method: 'HEAD',
+          cache: 'force-cache',
+        });
+        const contentType = (res.headers.get('content-type') || '').toLowerCase();
+        // Guard against SPA rewrite returning index.html with HTTP 200
+        if (res.ok && !contentType.includes('text/html')) {
+          return SELF_HOSTED_TESSDATA_PATH;
+        }
+      } catch {
+        // Fallback to CDN traineddata
+      }
+    }
+    return FALLBACK_TESSDATA_PATH;
+  })();
+
+  return resolvedLangPathPromise;
+}
+
+async function getOrCreateWorker(): Promise<TesseractWorker> {
+  if (workerPromise) return workerPromise;
+
+  workerPromise = (async () => {
+    const langPath = await resolveLangPath();
+    const worker = await createWorker('vie+eng', OEM.LSTM_ONLY, {
+      workerPath: SELF_HOSTED_WORKER_PATH,
+      corePath: SELF_HOSTED_CORE_PATH,
+      langPath,
+      workerBlobURL: false,
+      gzip: true,
+      legacyCore: false,
+      legacyLang: false,
+    });
+    return worker;
+  })().catch((err) => {
+    workerPromise = null;
+    throw err;
+  });
+
+  return workerPromise;
+}
+
+/**
+ * Lazily pre-warms the shared Tesseract.js worker in the background.
+ * Safe to call multiple times; failures are swallowed until an active scan runs.
+ */
+export function warmupLiveTextWorker(): void {
+  if (typeof window === 'undefined' || typeof Worker === 'undefined') return;
+  void getOrCreateWorker().catch(() => {
+    // Will retry cleanly when user opens an image
+  });
+}
+
+export async function terminateLiveTextWorker(): Promise<void> {
+  const current = workerPromise;
+  workerPromise = null;
+  if (!current) return;
+  try {
+    const worker = await current;
+    await worker.terminate();
+  } catch {
+    // Ignore termination errors
+  }
+}
+
+function enqueueWorkerTask<T>(task: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  const run = async (): Promise<T> => {
+    if (signal?.aborted) throw createAbortError();
+    return task();
+  };
+
+  const next = workerQueue.then(run, run);
+  // Keep queue chain alive even if an individual task rejects/aborts
+  workerQueue = next.catch(() => undefined);
+  return next;
+}
+
+// ---------------------------------------------------------------------------
+// Image Preprocessing (Offscreen/Detached Canvas, max edge <= 2000px)
+// ---------------------------------------------------------------------------
+
+function loadImageElement(imageUrl: string, signal?: AbortSignal): Promise<HTMLImageElement> {
+  return new Promise<HTMLImageElement>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(createAbortError());
+      return;
+    }
+
+    const img = new Image();
+    const isRemoteHttp = /^https?:\/\//i.test(imageUrl);
+    if (isRemoteHttp) {
+      img.crossOrigin = 'anonymous';
+    }
+
+    let settled = false;
+    const cleanup = () => {
+      img.onload = null;
+      img.onerror = null;
+      if (signal) signal.removeEventListener('abort', onAbort);
+    };
+
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(createAbortError());
+    };
+
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+
+    img.onload = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(img);
+    };
+
+    img.onerror = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error('Không thể tải ảnh để nhận diện văn bản.'));
+    };
+
+    img.src = imageUrl;
+  });
+}
+
+async function preprocessImageToCanvas(
+  imageUrl: string,
+  signal?: AbortSignal
+): Promise<{ canvas: HTMLCanvasElement; width: number; height: number }> {
+  const img = await loadImageElement(imageUrl, signal);
+  if (signal?.aborted) throw createAbortError();
+
+  const naturalWidth = img.naturalWidth || img.width;
+  const naturalHeight = img.naturalHeight || img.height;
+  if (!naturalWidth || !naturalHeight) {
+    throw new Error('Ảnh không có kích thước hợp lệ.');
+  }
+
+  const longestEdge = Math.max(naturalWidth, naturalHeight);
+  const scale = longestEdge > MAX_IMAGE_EDGE ? MAX_IMAGE_EDGE / longestEdge : 1;
+  const width = Math.max(1, Math.round(naturalWidth * scale));
+  const height = Math.max(1, Math.round(naturalHeight * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+
+  const ctx = canvas.getContext('2d', { willReadFrequently: false });
+  if (!ctx) {
+    throw new Error('Không thể khởi tạo canvas xử lý ảnh.');
+  }
+
+  // White matte ensures transparent PNGs with dark text remain high-contrast for OCR
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, width, height);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, 0, 0, width, height);
+
+  return { canvas, width, height };
+}
+
+// ---------------------------------------------------------------------------
+// Optional Non-Blocking AI Vietnamese Diacritic Refinement
+// ---------------------------------------------------------------------------
+
+function applyRefinedLineText(line: LiveTextLine, refinedText: string): LiveTextLine {
+  const cleanText = refinedText.replace(/\s+/g, ' ').trim();
+  if (!cleanText) return line;
+
+  const tokens = cleanText.split(' ').filter(Boolean);
+  if (tokens.length === 0) return line;
+
+  // If word count matches original OCR words, preserve exact word bounding boxes 1:1
+  if (line.words.length === tokens.length) {
+    return {
+      ...line,
+      text: cleanText,
+      words: line.words.map((word, idx) => ({
+        ...word,
+        text: tokens[idx],
+      })),
+    };
+  }
+
+  // Otherwise redistribute refined words proportionally across the exact line bbox
+  const totalChars = tokens.reduce((sum, token) => sum + token.length, 0) + Math.max(0, tokens.length - 1) * 0.45;
+  const lineWidth = Math.max(0.001, line.bbox.x1 - line.bbox.x0);
+  let cursor = line.bbox.x0;
+
+  const words: LiveTextWord[] = tokens.map((token, idx) => {
+    const tokenRatio = token.length / Math.max(1, totalChars);
+    const spaceRatio = idx < tokens.length - 1 ? 0.45 / Math.max(1, totalChars) : 0;
+    const x0 = clamp01(cursor);
+    const x1 = idx === tokens.length - 1 ? line.bbox.x1 : clamp01(cursor + lineWidth * tokenRatio);
+    cursor += lineWidth * (tokenRatio + spaceRatio);
+    return {
+      text: token,
+      bbox: {
+        x0,
+        y0: line.bbox.y0,
+        x1: Math.max(x0 + 0.001, x1),
+        y1: line.bbox.y1,
+      },
+      confidence: line.confidence,
+    };
+  });
+
+  return {
+    ...line,
+    text: cleanText,
+    words,
+  };
+}
+
+async function tryRefineLinesWithAi(
+  rawResult: LiveTextResult,
+  cacheKey: string,
+  options?: RecognizeLiveTextOptions
+): Promise<LiveTextResult | null> {
+  if (options?.signal?.aborted) return null;
+  if (rawResult.refined || rawResult.lines.length === 0) return null;
+
+  const activeKeys = getActiveGeminiKeys()
+    .filter((k) => !k.provider || k.provider === 'gemini')
+    .map((k) => k.key.trim())
+    .filter(Boolean);
+
+  if (activeKeys.length === 0) return null;
+
+  const targetCount = Math.min(rawResult.lines.length, MAX_REFINE_LINES);
+  const inputLines = rawResult.lines.slice(0, targetCount).map((line) => line.text);
+
+  options?.onRefiningStart?.();
+
+  try {
+    const response = await api.post<{
+      success?: boolean;
+      lines?: unknown;
+    }>(
+      '/ai/refine-ocr-lines',
+      {
+        lines: inputLines,
+        apiKeys: activeKeys,
+      },
+      {
+        signal: options?.signal,
+        timeout: 20000,
+      }
+    );
+
+    if (options?.signal?.aborted) return null;
+
+    const refinedLinesPayload = response.data?.lines;
+    if (
+      !response.data?.success ||
+      !Array.isArray(refinedLinesPayload) ||
+      refinedLinesPayload.length !== inputLines.length
+    ) {
+      return null;
+    }
+
+    const updatedLines = rawResult.lines.map((line, index) => {
+      if (index >= targetCount) return line;
+      const candidate = refinedLinesPayload[index];
+      if (typeof candidate !== 'string' || !candidate.trim()) return line;
+      return applyRefinedLineText(line, candidate);
+    });
+
+    const refinedResult: LiveTextResult = {
+      lines: updatedLines,
+      fullText: updatedLines.map((l) => l.text).join('\n'),
+      refined: true,
+      updatedAt: Date.now(),
+    };
+
+    await writeCache(cacheKey, refinedResult);
+    if (!options?.signal?.aborted) {
+      options?.onRefinedResult?.(refinedResult);
+    }
+    return refinedResult;
+  } catch {
+    // Non-blocking optional enhancement: fail silently if offline/quota/unsupported
+    return null;
+  } finally {
+    if (!options?.signal?.aborted) {
+      options?.onRefiningEnd?.();
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Main Live Text Recognition Entrypoint
+// ---------------------------------------------------------------------------
+
+export async function recognizeImageLiveText(
+  imageId: string,
+  imageUrl: string,
+  options?: RecognizeLiveTextOptions
+): Promise<LiveTextResult> {
+  const signal = options?.signal;
+  if (signal?.aborted) throw createAbortError();
+
+  if (!imageUrl || typeof imageUrl !== 'string') {
+    return { lines: [], fullText: '', refined: true, updatedAt: Date.now() };
+  }
+
+  const cacheKey = buildLiveTextCacheKey(imageId, imageUrl);
+
+  // 1. Fast cache hit (<10ms from IDB / <1ms from memory)
+  const cached = await readCache(cacheKey);
+  if (signal?.aborted) throw createAbortError();
+  if (cached) {
+    options?.onRawResult?.(cached);
+    if (!cached.refined && cached.lines.length > 0) {
+      void tryRefineLinesWithAi(cached, cacheKey, options);
+    }
+    return cached;
+  }
+
+  // 2. Preprocess image on detached canvas (max 2000px longest edge)
+  const { canvas, width, height } = await preprocessImageToCanvas(imageUrl, signal);
+  if (signal?.aborted) throw createAbortError();
+
+  // 3. Run queued Tesseract.js recognition with block/line/word bounding boxes
+  const rawResult = await enqueueWorkerTask<LiveTextResult>(async () => {
+    const worker = await getOrCreateWorker();
+    if (signal?.aborted) throw createAbortError();
+
+    const { data } = await worker.recognize(canvas, {}, { text: true, blocks: true });
+
+    const lines: LiveTextLine[] = [];
+    const blocks = data.blocks ?? [];
+
+    for (const block of blocks) {
+      for (const paragraph of block.paragraphs ?? []) {
+        for (const line of paragraph.lines ?? []) {
+          const lineText = (line.text || '').replace(/\s+/g, ' ').trim();
+          if (!lineText) continue;
+
+          const lb = line.bbox;
+          if (!lb || lb.x1 <= lb.x0 || lb.y1 <= lb.y0) continue;
+
+          const normalizedLineBox: LiveTextBBox = {
+            x0: clamp01(lb.x0 / width),
+            y0: clamp01(lb.y0 / height),
+            x1: clamp01(lb.x1 / width),
+            y1: clamp01(lb.y1 / height),
+          };
+
+          const words: LiveTextWord[] = [];
+          for (const word of line.words ?? []) {
+            const wordText = (word.text || '').trim();
+            if (!wordText) continue;
+            const wb = word.bbox;
+            if (!wb || wb.x1 <= wb.x0 || wb.y1 <= wb.y0) continue;
+            words.push({
+              text: wordText,
+              bbox: {
+                x0: clamp01(wb.x0 / width),
+                y0: clamp01(wb.y0 / height),
+                x1: clamp01(wb.x1 / width),
+                y1: clamp01(wb.y1 / height),
+              },
+              confidence: word.confidence,
+            });
+          }
+
+          lines.push({
+            text: lineText,
+            bbox: normalizedLineBox,
+            words,
+            confidence: line.confidence,
+          });
+        }
+      }
+    }
+
+    // Sort top-to-bottom, then left-to-right for natural browser text selection order
+    lines.sort((a, b) => {
+      const yDiff = a.bbox.y0 - b.bbox.y0;
+      const avgHeight = ((a.bbox.y1 - a.bbox.y0) + (b.bbox.y1 - b.bbox.y0)) / 2;
+      if (Math.abs(yDiff) > avgHeight * 0.5) return yDiff;
+      return a.bbox.x0 - b.bbox.x0;
+    });
+
+    const fullText = lines.map((l) => l.text).join('\n');
+    const result: LiveTextResult = {
+      lines,
+      fullText,
+      refined: false,
+      updatedAt: Date.now(),
+    };
+
+    // Persist even if caller aborted right after recognition finished so reopening is instant
+    await writeCache(cacheKey, result);
+    return result;
+  }, signal);
+
+  if (signal?.aborted) throw createAbortError();
+
+  // Emit immediate raw result so user can select text right away
+  options?.onRawResult?.(rawResult);
+
+  // 4. Fire non-blocking AI Vietnamese diacritic refinement if active keys exist
+  if (rawResult.lines.length > 0) {
+    void tryRefineLinesWithAi(rawResult, cacheKey, options);
+  }
+
+  return rawResult;
+}
