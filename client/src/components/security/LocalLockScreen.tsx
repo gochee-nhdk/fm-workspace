@@ -13,6 +13,16 @@ export const LocalLockScreen: React.FC = () => {
   const [showKeypad, setShowKeypad] = useState(() => typeof window !== 'undefined' && (window.innerWidth < 768 || window.matchMedia('(pointer: coarse)').matches));
   const [showResetConfirm, setShowResetConfirm] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const resetErrorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (resetErrorTimerRef.current) {
+        clearTimeout(resetErrorTimerRef.current);
+        resetErrorTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Focus hidden input on lock and handle auto-refocus
   useEffect(() => {
@@ -65,11 +75,13 @@ export const LocalLockScreen: React.FC = () => {
       }
 
       // Tactile reset: keep red indicator during shake, then clear for next attempt
-      setTimeout(() => {
+      if (resetErrorTimerRef.current) clearTimeout(resetErrorTimerRef.current);
+      resetErrorTimerRef.current = setTimeout(() => {
         setPin('');
         setIsShaking(false);
         setIsError(false);
         setIsVerifying(false);
+        resetErrorTimerRef.current = null;
         inputRef.current?.focus();
       }, 600);
     }
@@ -114,7 +126,12 @@ export const LocalLockScreen: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-[999999] flex items-center justify-center p-4 bg-black/40 dark:bg-black/60 backdrop-blur-2xl select-none animate-fade-in">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Màn hình khóa ứng dụng"
+      className="fixed inset-0 z-[999999] flex items-center justify-center p-4 bg-black/40 dark:bg-black/60 backdrop-blur-2xl select-none animate-fade-in"
+    >
       {/* Specular Ambient Glow */}
       <div className="absolute top-1/4 w-96 h-96 bg-[#0071e3]/15 dark:bg-[#0071e3]/20 rounded-full blur-[140px] pointer-events-none" />
 
@@ -148,7 +165,7 @@ export const LocalLockScreen: React.FC = () => {
         </div>
 
         {/* 6 Visual Apple Passcode Dots with Fluid Scale & Fill */}
-        <div className={`flex items-center justify-center gap-3.5 my-2 cursor-pointer relative py-2 ${isShaking ? 'apple-shake' : ''}`}>
+        <div className="flex items-center justify-center gap-3.5 my-2 cursor-pointer relative py-2">
           {Array.from({ length: 6 }).map((_, i) => {
             const isFilled = i < pin.length;
             return (
@@ -228,7 +245,7 @@ export const LocalLockScreen: React.FC = () => {
                 key={digit}
                 type="button"
                 onClick={() => handleDigit(digit)}
-                className="h-11 rounded-2xl text-[17px] font-medium font-sans tracking-tight bg-black/[0.04] dark:bg-white/[0.07] hover:bg-[#0071e3]/15 dark:hover:bg-[#2997ff]/25 active:bg-[#0071e3]/30 dark:active:bg-[#2997ff]/40 text-[#1d1d1f] dark:text-white border border-black/5 dark:border-white/10 shadow-xs hover:shadow-sm hover:scale-[1.04] active:scale-[0.88] transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ease-spring cursor-pointer flex items-center justify-center select-none will-change-transform"
+                className="h-11 rounded-2xl text-[17px] font-medium font-sans tracking-tight bg-black/[0.04] dark:bg-white/[0.07] hover:bg-[#0071e3]/15 dark:hover:bg-[#2997ff]/25 active:bg-[#0071e3]/30 dark:active:bg-[#2997ff]/40 text-[#1d1d1f] dark:text-white border border-black/5 dark:border-white/10 shadow-xs hover:shadow-sm hover:scale-[1.04] active:scale-[0.88] transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ease-spring cursor-pointer flex items-center justify-center select-none"
               >
                 {digit}
               </button>
@@ -240,21 +257,21 @@ export const LocalLockScreen: React.FC = () => {
                 setIsError(false);
                 inputRef.current?.focus();
               }}
-              className="h-11 rounded-2xl text-[12px] font-medium text-[#86868b] dark:text-[#a1a1a6] bg-black/[0.02] dark:bg-white/[0.04] hover:bg-black/[0.06] dark:hover:bg-white/[0.1] active:bg-black/10 dark:active:bg-white/15 border border-black/5 dark:border-white/10 hover:scale-[1.04] active:scale-[0.88] transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ease-spring cursor-pointer flex items-center justify-center select-none will-change-transform"
+              className="h-11 rounded-2xl text-[12px] font-medium text-[#86868b] dark:text-[#a1a1a6] bg-black/[0.02] dark:bg-white/[0.04] hover:bg-black/[0.06] dark:hover:bg-white/[0.1] active:bg-black/10 dark:active:bg-white/15 border border-black/5 dark:border-white/10 hover:scale-[1.04] active:scale-[0.88] transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ease-spring cursor-pointer flex items-center justify-center select-none"
             >
               Làm mới
             </button>
             <button
               type="button"
               onClick={() => handleDigit('0')}
-              className="h-11 rounded-2xl text-[17px] font-medium font-sans tracking-tight bg-black/[0.04] dark:bg-white/[0.07] hover:bg-[#0071e3]/15 dark:hover:bg-[#2997ff]/25 active:bg-[#0071e3]/30 dark:active:bg-[#2997ff]/40 text-[#1d1d1f] dark:text-white border border-black/5 dark:border-white/10 shadow-xs hover:shadow-sm hover:scale-[1.04] active:scale-[0.88] transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ease-spring cursor-pointer flex items-center justify-center select-none will-change-transform"
+              className="h-11 rounded-2xl text-[17px] font-medium font-sans tracking-tight bg-black/[0.04] dark:bg-white/[0.07] hover:bg-[#0071e3]/15 dark:hover:bg-[#2997ff]/25 active:bg-[#0071e3]/30 dark:active:bg-[#2997ff]/40 text-[#1d1d1f] dark:text-white border border-black/5 dark:border-white/10 shadow-xs hover:shadow-sm hover:scale-[1.04] active:scale-[0.88] transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ease-spring cursor-pointer flex items-center justify-center select-none"
             >
               0
             </button>
             <button
               type="button"
               onClick={handleBackspace}
-              className="h-11 rounded-2xl text-[14px] text-[#86868b] dark:text-[#a1a1a6] bg-black/[0.02] dark:bg-white/[0.04] hover:bg-black/[0.06] dark:hover:bg-white/[0.1] active:bg-black/10 dark:active:bg-white/15 border border-black/5 dark:border-white/10 hover:scale-[1.04] active:scale-[0.88] transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ease-spring cursor-pointer flex items-center justify-center select-none will-change-transform"
+              className="h-11 rounded-2xl text-[14px] text-[#86868b] dark:text-[#a1a1a6] bg-black/[0.02] dark:bg-white/[0.04] hover:bg-black/[0.06] dark:hover:bg-white/[0.1] active:bg-black/10 dark:active:bg-white/15 border border-black/5 dark:border-white/10 hover:scale-[1.04] active:scale-[0.88] transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ease-spring cursor-pointer flex items-center justify-center select-none"
             >
               <SFDeleteLeft size={16} />
             </button>

@@ -24,6 +24,8 @@ export const Drawer: React.FC<DrawerProps> = ({
 }) => {
   const { shouldRender, isExiting } = useAnimatedPresence(isOpen, motionTokens.duration.exit + 10);
   const lastChildrenRef = useRef<React.ReactNode | null>(null);
+  const drawerPanelRef = useRef<HTMLDivElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   // Preserve non-null children during the exit animation so forms don't flash blank
   if (isOpen && children) {
@@ -35,30 +37,60 @@ export const Drawer: React.FC<DrawerProps> = ({
     onClose();
   }, [isExiting, onClose]);
 
-  // Lock body scroll while drawer is open
+  // Save/restore focus and lock body scroll while drawer is open
   useEffect(() => {
-    if (shouldRender) {
-      document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = '';
+    if (!shouldRender) return;
+    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const panel = drawerPanelRef.current;
+    if (panel && !panel.contains(document.activeElement)) {
+      panel.focus({ preventScroll: true });
     }
+
     return () => {
-      document.body.style.overflow = '';
+      document.body.style.overflow = prevOverflow;
+      const prevEl = previousFocusRef.current;
+      if (prevEl && prevEl.isConnected) {
+        prevEl.focus({ preventScroll: true });
+      }
+      previousFocusRef.current = null;
     };
   }, [shouldRender]);
 
-  // Escape key listener
+  // Escape key listener + Tab focus trap
   useEffect(() => {
+    if (!shouldRender || isExiting) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && shouldRender && !isExiting) {
+      if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
         handleClose();
+        return;
+      }
+      if (e.key === 'Tab' && drawerPanelRef.current) {
+        const focusable = Array.from(
+          drawerPanelRef.current.querySelectorAll<HTMLElement>(
+            'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+          )
+        ).filter((el) => el.offsetParent !== null);
+        if (focusable.length === 0) {
+          e.preventDefault();
+          return;
+        }
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (e.shiftKey && (document.activeElement === first || document.activeElement === drawerPanelRef.current)) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
-    if (shouldRender) {
-      window.addEventListener('keydown', handleKeyDown, true);
-    }
+    window.addEventListener('keydown', handleKeyDown, true);
     return () => {
       window.removeEventListener('keydown', handleKeyDown, true);
     };
@@ -85,16 +117,18 @@ export const Drawer: React.FC<DrawerProps> = ({
       {/* Full-screen Liquid Glass backdrop blur */}
       <div
         className={cn(
-          'fixed inset-0 bg-black/40 dark:bg-black/60 backdrop-blur-xl sm:backdrop-blur-2xl will-change-[opacity] [transform:translateZ(0)]',
+          'fixed inset-0 bg-black/40 dark:bg-black/60 backdrop-blur-xl sm:backdrop-blur-2xl',
           isExiting ? 'liquid-backdrop-exit pointer-events-none' : 'liquid-backdrop-enter pointer-events-auto'
         )}
         onClick={handleClose}
       />
       {/* Centered Floating Glass Dialog on Desktop / Fluid Bottom Sheet on Mobile */}
       <div
+        ref={drawerPanelRef}
+        tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
         className={cn(
-          'relative w-full bg-white/95 dark:bg-[#1c1c22]/95 backdrop-blur-2xl shadow-[0_24px_80px_rgba(0,0,0,0.25),inset_0_1.5px_1px_rgba(255,255,255,0.95)] dark:shadow-[0_28px_84px_rgba(0,0,0,0.6),inset_0_1.5px_1px_rgba(255,255,255,0.12)] border-t sm:border border-black/[0.08] dark:border-white/[0.12] rounded-t-[28px] sm:rounded-[24px] rounded-b-none sm:rounded-b-[24px] flex flex-col max-h-[92vh] sm:max-h-[90vh] overflow-hidden z-10 pb-[env(safe-area-inset-bottom,0px)] will-change-[transform,opacity] [transform:translateZ(0)]',
+          'relative w-full bg-white/95 dark:bg-[#1c1c22]/95 backdrop-blur-2xl shadow-[0_24px_80px_rgba(0,0,0,0.25),inset_0_1.5px_1px_rgba(255,255,255,0.95)] dark:shadow-[0_28px_84px_rgba(0,0,0,0.6),inset_0_1.5px_1px_rgba(255,255,255,0.12)] border-t sm:border border-black/[0.08] dark:border-white/[0.12] rounded-t-[28px] sm:rounded-[24px] rounded-b-none sm:rounded-b-[24px] flex flex-col max-h-[92vh] sm:max-h-[90vh] overflow-hidden z-10 pb-[env(safe-area-inset-bottom,0px)] outline-none',
           widths[width],
           isExiting ? 'apple-drawer-surface-exit pointer-events-none' : 'apple-drawer-surface-enter pointer-events-auto'
         )}

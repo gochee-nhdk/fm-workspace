@@ -78,18 +78,26 @@ export function extractFromGoogleMapsUrl(url: string): { coords?: string; place?
   // Pattern 4: /place/Place+Name/...
   const placeMatch = trimmed.match(/\/maps\/place\/([^/@?]+)/);
   if (placeMatch) {
-    const place = decodeURIComponent(placeMatch[1].replace(/\+/g, ' ')).trim();
-    if (place && !place.startsWith('http')) {
-      return { place };
+    try {
+      const place = decodeURIComponent(placeMatch[1].replace(/\+/g, ' ')).trim();
+      if (place && !place.startsWith('http')) {
+        return { place };
+      }
+    } catch {
+      // Ignore malformed percent-encoding
     }
   }
 
   // Pattern 5: q=Text+Query
   const qMatch = trimmed.match(/[?&]q=([^&]+)/);
   if (qMatch) {
-    const q = decodeURIComponent(qMatch[1].replace(/\+/g, ' ')).trim();
-    if (q && !q.startsWith('http')) {
-      return { place: q };
+    try {
+      const q = decodeURIComponent(qMatch[1].replace(/\+/g, ' ')).trim();
+      if (q && !q.startsWith('http')) {
+        return { place: q };
+      }
+    } catch {
+      // Ignore malformed percent-encoding
     }
   }
 
@@ -154,7 +162,7 @@ export function getMapEmbedUrl(address: string, googleMaps?: string, storeCode?:
  * Fallback external Google Maps link
  */
 export function getExternalMapUrl(address: string, googleMaps?: string, storeCode?: string): string {
-  if (googleMaps && googleMaps.trim()) {
+  if (googleMaps && /^https?:\/\//i.test(googleMaps.trim())) {
     return googleMaps.trim();
   }
   const query = address ? cleanAddressForMap(address, storeCode) : `Farmers Market ${storeCode || ''}`;
@@ -168,18 +176,13 @@ export const MapPreviewModal: React.FC<MapPreviewModalProps> = ({
 }) => {
   const [copied, setCopied] = useState(false);
   const [iframeLoading, setIframeLoading] = useState(true);
-  const [customQuery, setCustomQuery] = useState('');
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Close on Escape key
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isOpen) {
-        onClose();
-      }
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+  }, []);
 
   const lastStoreRef = useRef<StoreItem | null>(null);
   if (store) {
@@ -187,26 +190,18 @@ export const MapPreviewModal: React.FC<MapPreviewModalProps> = ({
   }
   const currentStore = store || lastStoreRef.current;
 
-  // Reset loading state and custom query when store changes
+  // Reset loading state when store changes
   useEffect(() => {
     if (isOpen) {
       setIframeLoading(true);
       setCopied(false);
-      setCustomQuery('');
     }
   }, [isOpen, store]);
 
   const mapData = useMemo(() => {
     if (!currentStore) return null;
-    if (customQuery.trim()) {
-      return {
-        url: `https://maps.google.com/maps?q=${encodeURIComponent(customQuery.trim())}&hl=vi&t=m&z=17&output=embed`,
-        queryUsed: customQuery.trim(),
-        isCoordinates: false,
-      };
-    }
     return getMapEmbedUrl(currentStore.address, currentStore.googleMaps, currentStore.storeCode);
-  }, [currentStore, customQuery]);
+  }, [currentStore]);
 
   const externalUrl = currentStore ? getExternalMapUrl(currentStore.address, currentStore.googleMaps, currentStore.storeCode) : '';
   const hasNoAddress = !currentStore?.address?.trim() && !currentStore?.googleMaps?.trim();
@@ -214,10 +209,14 @@ export const MapPreviewModal: React.FC<MapPreviewModalProps> = ({
   const handleCopyAddress = () => {
     const textToCopy = currentStore?.address?.trim() || currentStore?.googleMaps || '';
     if (!textToCopy) return;
-    navigator.clipboard.writeText(textToCopy);
+    navigator.clipboard?.writeText(textToCopy).catch(() => {});
     setCopied(true);
     toast.success('Đã sao chép địa chỉ cửa hàng!', { id: 'copy-address' });
-    setTimeout(() => setCopied(false), 2000);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => {
+      setCopied(false);
+      copyTimerRef.current = null;
+    }, 2000);
   };
 
   if (!currentStore) return null;

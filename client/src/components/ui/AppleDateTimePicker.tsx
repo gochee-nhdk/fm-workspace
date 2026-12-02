@@ -3,7 +3,6 @@ import { createPortal } from 'react-dom';
 import { cn } from '@/lib/utils';
 import {
   SFClock,
-  SFCheckmark,
   SFCalendar,
   SFChevronDown,
   SFChevronUp,
@@ -91,10 +90,33 @@ export const AppleDateTimePicker: React.FC<AppleDateTimePickerProps> = ({
 
   // Layer 3 sub-picker state: 'month' | 'year' | null
   const [activeSubPicker, setActiveSubPicker] = useState<'month' | 'year' | null>(null);
+  const lastSubPickerRef = useRef<'month' | 'year'>('month');
+  if (activeSubPicker) {
+    lastSubPickerRef.current = activeSubPicker;
+  }
+  const renderedSubPicker = activeSubPicker ?? lastSubPickerRef.current;
   const { shouldRender: shouldRenderSubPicker, isExiting: isSubPickerExiting } = useAnimatedPresence(
     activeSubPicker !== null,
     180
   );
+
+  // Close sub-picker or popover on Escape
+  useEffect(() => {
+    if (!isOpen && !activeSubPicker) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (activeSubPicker) {
+          setActiveSubPicker(null);
+        } else if (!embedded) {
+          setIsOpen(false);
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
+  }, [isOpen, activeSubPicker, embedded]);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -595,7 +617,7 @@ export const AppleDateTimePicker: React.FC<AppleDateTimePickerProps> = ({
             {/* Header: Clean Title + Close Button (Không mũi tên trái phải) */}
             <div className="flex items-center justify-between pb-1.5 border-b border-black/5 dark:border-white/10">
               <span className="text-[13px] font-semibold text-[#1d1d1f] dark:text-white px-1">
-                {activeSubPicker === 'month' ? 'Chọn tháng' : 'Chọn năm'}
+                {renderedSubPicker === 'month' ? 'Chọn tháng' : 'Chọn năm'}
               </span>
 
               <button
@@ -609,7 +631,7 @@ export const AppleDateTimePicker: React.FC<AppleDateTimePickerProps> = ({
             </div>
 
             {/* Body: Month Grid or Scrollable Year Grid (Cuộn chuột lên xuống mượt mà) */}
-            {activeSubPicker === 'month' ? (
+            {renderedSubPicker === 'month' ? (
               <div className="grid grid-cols-3 gap-1.5 py-1">
                 {MONTH_NAMES.map((mName, mIdx) => {
                   const isCurrMonth = mIdx === navMonth;

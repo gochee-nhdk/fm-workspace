@@ -212,6 +212,17 @@ export const QuickNoteWindow: React.FC = () => {
   const dragStartRef = useRef<{ startX: number; startY: number; posX: number; posY: number } | null>(null);
   const rafIdRef = useRef<number | null>(null);
   const windowRef = useRef<HTMLDivElement>(null);
+  const activePointerCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      activePointerCleanupRef.current?.();
+      activePointerCleanupRef.current = null;
+      if (rafIdRef.current) cancelAnimationFrame(rafIdRef.current);
+      if (resizeRafRef.current) cancelAnimationFrame(resizeRafRef.current);
+      if (closeWindowTimerRef.current) clearTimeout(closeWindowTimerRef.current);
+    };
+  }, []);
 
   const [isMobileScreen, setIsMobileScreen] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 : false
@@ -308,6 +319,16 @@ export const QuickNoteWindow: React.FC = () => {
         windowRef.current.style.transition = '';
       }
       setCompactPos({ x: finalX, y: finalY });
+      if (rafIdRef.current) cancelAnimationFrame(rafIdRef.current);
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+      activePointerCleanupRef.current = null;
+    };
+
+    activePointerCleanupRef.current?.();
+    activePointerCleanupRef.current = () => {
+      document.body.style.userSelect = prevUserSelect;
+      if (windowRef.current) windowRef.current.style.transition = '';
       if (rafIdRef.current) cancelAnimationFrame(rafIdRef.current);
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleMouseUp);
@@ -451,6 +472,17 @@ export const QuickNoteWindow: React.FC = () => {
       } else {
         setWindowSize({ width: finalW, height: finalH });
       }
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+      activePointerCleanupRef.current = null;
+    };
+
+    activePointerCleanupRef.current?.();
+    activePointerCleanupRef.current = () => {
+      if (resizeRafRef.current) cancelAnimationFrame(resizeRafRef.current);
+      document.body.style.cursor = prevCursor;
+      document.body.style.userSelect = prevUserSelect;
+      if (windowRef.current) windowRef.current.style.transition = '';
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('mouseup', onMouseUp);
     };
@@ -6430,7 +6462,7 @@ export const QuickNoteWindow: React.FC = () => {
                 }
               }}
               className={cn(
-                "fixed inset-0 z-[10002] bg-black/80 dark:bg-black/90 backdrop-blur-2xl flex flex-col items-center justify-between p-4 sm:p-6 select-none will-change-[backdrop-filter,opacity]",
+                "fixed inset-0 z-[10002] bg-black/80 dark:bg-black/90 backdrop-blur-2xl flex flex-col items-center justify-between p-4 sm:p-6 select-none will-change-[opacity]",
                 lightboxPresence.isExiting
                   ? "liquid-backdrop-exit pointer-events-none"
                   : "liquid-backdrop-enter pointer-events-auto"
@@ -6561,7 +6593,7 @@ export const QuickNoteWindow: React.FC = () => {
 
                 <div
                   className={cn(
-                    "relative flex items-center justify-center max-w-full max-h-full will-change-[transform,opacity,filter]",
+                    "relative flex items-center justify-center max-w-full max-h-full will-change-[transform,opacity]",
                     lightboxPresence.isExiting
                       ? "apple-lightbox-stage-exit pointer-events-none"
                       : "apple-lightbox-stage-enter pointer-events-auto"

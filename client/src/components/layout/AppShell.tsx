@@ -6,7 +6,6 @@ import {
   SFGearshapeFill,
   SFMagnifyingglass,
   SFLine3Horizontal,
-  SFXmark,
   SFTablecells,
   SFArrowDownDocument,
   SFMoonFill,
@@ -15,7 +14,7 @@ import {
   SFSquareAndPencil,
 } from '@/components/ui/AppleIcon';
 import { CommandPalette } from '@/components/ui/command-palette';
-import { SFLink, SFShieldFill, SFStorefront, SFLock } from 'sf-symbols-lib';
+import { SFLock } from 'sf-symbols-lib';
 import { ExcelImportModal } from '@/components/excel/ExcelImportModal';
 import { QuickNoteFloatingButton } from '@/components/notes/QuickNoteFloatingButton';
 
@@ -27,7 +26,8 @@ import { toggleThemeWithIris } from '@/lib/themeTransition';
 import { useNoteStore } from '@/stores/note-store';
 import { Button } from '@/components/ui/button';
 import { CloseButton } from '@/components/ui/close-button';
-import { useTabIndicator, useAppleTabSpring, motionTokens } from '@/lib/motion';
+import { useAppleTabSpring, motionTokens } from '@/lib/motion';
+import { useAnimatedPresence } from '@/hooks/useAnimatedPresence';
 import { useSecurityStore } from '@/stores/security-store';
 import { useAuthStore } from '@/stores/auth-store';
 import { LocalLockScreen } from '@/components/security/LocalLockScreen';
@@ -45,8 +45,10 @@ const PAGE_TITLES: Record<string, string> = {
 
 export const AppShell: React.FC = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [isMobileMenuClosing, setIsMobileMenuClosing] = useState(false);
-  const closeMobileMenuTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const { shouldRender: shouldRenderMobileMenu, isExiting: isMobileMenuClosing } = useAnimatedPresence(
+    mobileMenuOpen,
+    motionTokens.duration.exit
+  );
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
@@ -58,16 +60,15 @@ export const AppShell: React.FC = () => {
     return false;
   });
 
-  const toggleSidebar = () => {
+  const toggleSidebar = useCallback(() => {
     setIsSidebarCollapsed((prev) => {
       const next = !prev;
       localStorage.setItem('fm_sidebar_collapsed', String(next));
       return next;
     });
-  };
+  }, []);
 
   const theme = useUiStore((state) => state.theme);
-  const setTheme = useUiStore((state) => state.setTheme);
 
   const openNote = useNoteStore((state) => state.openNote);
   const toggleNote = useNoteStore((state) => state.toggleNote);
@@ -142,20 +143,7 @@ export const AppShell: React.FC = () => {
   });
 
   const handleCloseMobileMenu = useCallback(() => {
-    if (isMobileMenuClosing) return;
-    setIsMobileMenuClosing(true);
-    if (closeMobileMenuTimerRef.current) clearTimeout(closeMobileMenuTimerRef.current);
-    closeMobileMenuTimerRef.current = setTimeout(() => {
-      setMobileMenuOpen(false);
-      setIsMobileMenuClosing(false);
-      closeMobileMenuTimerRef.current = null;
-    }, motionTokens.duration.exit);
-  }, [isMobileMenuClosing]);
-
-  useEffect(() => {
-    return () => {
-      if (closeMobileMenuTimerRef.current) clearTimeout(closeMobileMenuTimerRef.current);
-    };
+    setMobileMenuOpen(false);
   }, []);
 
   // ✅ Synchronize CSS variable --sidebar-width for exact visual centering of toasts & modals
@@ -187,13 +175,13 @@ export const AppShell: React.FC = () => {
         e.preventDefault();
         toggleNote();
       }
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && mobileMenuOpen) {
         handleCloseMobileMenu();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [toggleNote]);
+  }, [toggleNote, toggleSidebar, mobileMenuOpen, handleCloseMobileMenu]);
 
   // ✅ Listen for fm:open-import event dispatched from any child page
   useEffect(() => {
@@ -227,7 +215,7 @@ export const AppShell: React.FC = () => {
       <aside
         className={`hidden md:flex flex-col ${
           isSidebarCollapsed ? 'w-[72px]' : 'w-[268px]'
-        } vision-glass-sidebar shrink-0 h-full select-none z-30 transition-[width] duration-sidebar ease-motion-spring relative overflow-hidden will-change-[width]`}
+        } vision-glass-sidebar shrink-0 h-full select-none z-30 transition-[width] duration-sidebar ease-motion-spring relative overflow-hidden`}
       >
 
         {/* Workspace Brand Header */}
@@ -289,7 +277,7 @@ export const AppShell: React.FC = () => {
               ref={sidebarPillRef}
               data-layout-id="active-sidebar-pill"
               aria-hidden="true"
-              className={`absolute top-0 inset-x-0 mx-auto fm-primary-pill-surface rounded-full pointer-events-none z-0 will-change-transform ${
+              className={`absolute top-0 inset-x-0 mx-auto fm-primary-pill-surface rounded-full pointer-events-none z-0 ${
                 isSidebarCollapsed ? 'w-10' : 'w-full'
               }`}
               style={{ opacity: 0 }}
@@ -532,9 +520,9 @@ export const AppShell: React.FC = () => {
       </div>
 
       {/* ─────────────────── visionOS Mobile Drawer Menu (100% Desktop Parity & Spring Physics) ─────────────────── */}
-      {(mobileMenuOpen || isMobileMenuClosing) &&
+      {shouldRenderMobileMenu &&
         createPortal(
-          <div className="fixed inset-0 z-[9999] md:hidden">
+          <div role="dialog" aria-modal="true" aria-label="Menu điều hướng" className="fixed inset-0 z-[9999] md:hidden">
             <div
               className={cn(
                 "fixed inset-0 bg-black/50 backdrop-blur-md will-change-[opacity] [transform:translateZ(0)]",

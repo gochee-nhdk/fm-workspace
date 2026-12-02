@@ -13,8 +13,8 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { CloseButton } from '@/components/ui/close-button';
 import { AppleLiquidDialog } from '@/components/ui/AppleLiquidDialog';
-import { excelService, detectDatasetFromSheetName } from '@/services/excelService';
-import { ImportPreviewResult, DuplicateStrategy, SheetPreview } from '@/types/workspace';
+import { excelService } from '@/services/excelService';
+import { ImportPreviewResult, DuplicateStrategy } from '@/types/workspace';
 import toast from 'react-hot-toast';
 
 interface ExcelImportModalProps {
@@ -42,9 +42,13 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
     setPreviewData(null);
     setSelectedFile(null);
     setLoading(false);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
   };
 
   const handleClose = () => {
+    if (loading) return;
     handleReset();
     onClose();
   };
@@ -74,6 +78,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
       processFile(e.target.files[0]);
+      e.target.value = '';
     }
   };
 
@@ -157,6 +162,8 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
     <AppleLiquidDialog
       isOpen={isOpen}
       onClose={handleClose}
+      closeOnEsc={!loading}
+      closeOnBackdropClick={!loading}
       zIndex={10010}
       title="Import Dữ Liệu Excel"
       overlayClassName="p-2 sm:p-4"

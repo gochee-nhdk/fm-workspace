@@ -78,8 +78,14 @@ export const LinkDrawerForm: React.FC<LinkDrawerFormProps> = ({
   const formatUrl = (raw: string): string => {
     const trimmed = raw.trim();
     if (!trimmed) return '';
+    if (/^(javascript|data|vbscript):/i.test(trimmed)) return '';
     if (/^https?:\/\//i.test(trimmed)) return trimmed;
     return `https://${trimmed}`;
+  };
+
+  const handleClose = () => {
+    if (saving) return;
+    onClose();
   };
 
   const validate = () => {
@@ -129,7 +135,7 @@ export const LinkDrawerForm: React.FC<LinkDrawerFormProps> = ({
   return (
     <Drawer
       isOpen={isOpen}
-      onClose={onClose}
+      onClose={handleClose}
       title={initialData ? 'Chỉnh sửa liên kết' : 'Thêm liên kết làm việc'}
       description="Lưu trữ shortcut các hệ thống, tài liệu hoặc sheet làm việc thường dùng"
       width="md"

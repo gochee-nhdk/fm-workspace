@@ -56,11 +56,24 @@ export class ErrorBoundary extends Component<Props, State> {
     window.location.href = '/';
   };
 
+  private copyTimer: ReturnType<typeof setTimeout> | null = null;
+
+  public componentWillUnmount() {
+    if (this.copyTimer) {
+      clearTimeout(this.copyTimer);
+      this.copyTimer = null;
+    }
+  }
+
   public handleCopyError = () => {
     const errorText = `${this.state.error?.name || 'Error'}: ${this.state.error?.message || 'Unknown error'}\n${this.state.error?.stack || ''}`;
-    navigator.clipboard.writeText(errorText);
+    navigator.clipboard?.writeText(errorText).catch(() => {});
     this.setState({ copied: true });
-    setTimeout(() => this.setState({ copied: false }), 2000);
+    if (this.copyTimer) clearTimeout(this.copyTimer);
+    this.copyTimer = setTimeout(() => {
+      this.setState({ copied: false });
+      this.copyTimer = null;
+    }, 2000);
   };
 
   public render() {

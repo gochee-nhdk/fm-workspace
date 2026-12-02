@@ -539,7 +539,6 @@
   transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1),
               box-shadow 0.22s cubic-bezier(0.16, 1, 0.3, 1),
               opacity 0.18s cubic-bezier(0.16, 1, 0.3, 1);
-  will-change: transform;
 }
 
 .dark .liquid-lens-pill {
@@ -579,7 +578,6 @@
   transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1),
               box-shadow 0.18s cubic-bezier(0.16, 1, 0.3, 1),
               background-color 0.15s cubic-bezier(0.16, 1, 0.3, 1);
-  will-change: transform;
 }
 
 .liquid-lens-circle:not(.hidden) {
@@ -1112,7 +1110,6 @@
   border-radius: 18px;
   transform-style: preserve-3d;
   transition: transform 0.24s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.24s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s ease;
-  will-change: transform, box-shadow;
 }
 
 .liquid-glass-card::after,
@@ -1178,7 +1175,6 @@
   overflow: hidden;
   border-radius: 18px;
   transform-style: preserve-3d;
-  will-change: transform;
   transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.22s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
@@ -1224,17 +1220,16 @@
 
 @keyframes iosCausticSweep {
   0% {
-    left: -70%;
+    transform: translate3d(0, 0, 0) rotate(25deg);
   }
   100% {
-    left: 170%;
+    transform: translate3d(480%, 0, 0) rotate(25deg);
   }
 }
 
 /* iOS Tactile Touch Response (Micro-press 0.98) */
 .ios-touch {
   transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.18s cubic-bezier(0.16, 1, 0.3, 1);
-  will-change: transform;
 }
 .ios-touch:active {
   transform: scale(0.98) translateY(0.5px);
@@ -1438,7 +1433,6 @@
 
 .ios-animate-in {
   animation: iosEnter var(--motion-duration-popover) var(--motion-ease-spring) both;
-  will-change: transform, opacity;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
 }
@@ -1514,15 +1508,11 @@
 
 .apple-tab-content-enter {
   animation: liquidTabContentGlide var(--motion-duration-tab) var(--motion-ease-spring) both;
-  will-change: transform, opacity;
-  transform: translateZ(0);
   backface-visibility: hidden;
 }
 
 .apple-tab-content-enter-rev {
   animation: liquidTabContentGlideRev var(--motion-duration-tab) var(--motion-ease-spring) both;
-  will-change: transform, opacity;
-  transform: translateZ(0);
   backface-visibility: hidden;
 }
 
@@ -1555,7 +1545,6 @@
 
 .apple-item-materialize {
   animation: appleItemMaterialize var(--motion-duration-popover) var(--motion-ease-spring) both;
-  will-change: transform, opacity;
 }
 
 .apple-item-dismiss {
@@ -2006,7 +1995,6 @@
               background 0.18s ease,
               color 0.18s ease,
               box-shadow 0.18s ease;
-  will-change: transform;
 }
 .apple-file-preview-btn:hover {
   transform: scale(1.08);
@@ -2044,7 +2032,6 @@
 .sidebar-label-transition {
   transition: transform var(--motion-duration-sidebar) var(--motion-ease-spring),
               opacity   var(--motion-duration-tab) var(--motion-ease-spring);
-  will-change: transform, opacity;
 }
 .sidebar-label-collapsed {
   opacity: 0;
@@ -3583,18 +3570,17 @@ button:not(:disabled):not([data-no-motion]):active,
 
 .apple-draft-card-enter {
   animation: appleDraftCardEnter var(--motion-duration-modal) var(--motion-ease-spring) both;
-  will-change: transform, opacity;
 }
 
 /* ==========================================================================
-   Mandatory Motion Preservation Rule:
-   Toàn bộ chuyển động và animation Apple Liquid Glass luôn chạy 100% mượt mà,
-   kể cả khi Windows/macOS bật chế độ tắt hiệu ứng (Reduce Motion / Animation: OFF).
-   Tuyệt đối KHÔNG gán animation-duration / transition-duration thành inherit hay 0s!
+   Accessibility: Respect OS Reduced Motion Preference
    ========================================================================== */
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after {
-    animation-play-state: running !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 

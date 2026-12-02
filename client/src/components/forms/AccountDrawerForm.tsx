@@ -64,8 +64,14 @@ export const AccountDrawerForm: React.FC<AccountDrawerFormProps> = ({
   const formatUrl = (raw: string): string => {
     const trimmed = raw.trim();
     if (!trimmed) return '';
+    if (/^(javascript|data|vbscript):/i.test(trimmed)) return '';
     if (/^https?:\/\//i.test(trimmed)) return trimmed;
     return `https://${trimmed}`;
+  };
+
+  const handleClose = () => {
+    if (saving) return;
+    onClose();
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -94,7 +100,7 @@ export const AccountDrawerForm: React.FC<AccountDrawerFormProps> = ({
   return (
     <Drawer
       isOpen={isOpen}
-      onClose={onClose}
+      onClose={handleClose}
       title={initialData ? 'Chỉnh sửa tài khoản' : 'Thêm tài khoản mới'}
       description="Lưu trữ thông tin đăng nhập các phần mềm nội bộ và dịch vụ"
       width="md"
