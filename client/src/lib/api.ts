@@ -14,6 +14,7 @@ export const getApiBaseUrl = (): string => {
 
 export const api = axios.create({
   baseURL: getApiBaseUrl(),
+  timeout: 30000,
   headers: {
     'Content-Type': 'application/json'
   }
@@ -32,8 +33,13 @@ api.interceptors.response.use(
   (response) => response,
   (error: AxiosError<any>) => {
     if (error.response?.status === 401) {
-      localStorage.removeItem('token');
-      localStorage.removeItem('user');
+      if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem('token');
+        localStorage.removeItem('user');
+      }
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('fm:auth-unauthorized'));
+      }
     } else if (error.response?.status === 403) {
       toast.error('Bạn không có quyền thực hiện hành động này.');
     } else if (error.response?.status && error.response.status >= 500) {

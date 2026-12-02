@@ -10,6 +10,9 @@ import {
 import { idbGetAll, idbBulkPut, idbPut, STORES } from './storage/indexedDb';
 import { dataService } from './dataService';
 import { noteService } from './noteService';
+import { sanitizeUrl } from '@/lib/utils';
+
+const MAX_EXCEL_FILE_BYTES = 25 * 1024 * 1024; // 25 MB safety ceiling
 
 // Helper to normalize header string for fuzzy matching
 const norm = (str: any): string => {
@@ -307,6 +310,9 @@ export const applyWorksheetStyles = (
 class ExcelService {
   // Read and parse uploaded file into SheetJS workbook
   async readWorkbook(file: File): Promise<XLSX.WorkBook> {
+    if (file.size > MAX_EXCEL_FILE_BYTES) {
+      throw new Error(`File Excel quá lớn (${(file.size / (1024 * 1024)).toFixed(1)} MB). Giới hạn tối đa là 25 MB.`);
+    }
     const arrayBuffer = await file.arrayBuffer();
     return XLSX.read(arrayBuffer, { type: 'array' });
   }
@@ -452,7 +458,8 @@ class ExcelService {
         }
 
         const hangMuc = sanitizeCellInput(rawHangMuc, 200);
-        const link = sanitizeCellInput(rawLink, 1000);
+        const rawLinkSanitized = sanitizeCellInput(rawLink, 1000);
+        const link = rawLinkSanitized ? sanitizeUrl(rawLinkSanitized) : '';
         const note = sanitizeCellInput(colNote ? row[colNote] : '', 500);
         const category = sanitizeCellInput(colCategory ? row[colCategory] : 'Chung', 100) || 'Chung';
         const stt = colStt && !isNaN(Number(row[colStt])) ? Number(row[colStt]) : idx + 1;
@@ -512,7 +519,8 @@ class ExcelService {
         const software = sanitizeCellInput(rawSoftware, 200);
         const username = sanitizeCellInput(rawUser, 200);
         const password = sanitizeCellInput(rawPass, 300);
-        const link = sanitizeCellInput(rawLink, 1000);
+        const rawLinkSanitized = sanitizeCellInput(rawLink, 1000);
+        const link = rawLinkSanitized ? sanitizeUrl(rawLinkSanitized) : '';
         const note = sanitizeCellInput(colNote ? row[colNote] : '', 500);
         const stt = colStt && !isNaN(Number(row[colStt])) ? Number(row[colStt]) : idx + 1;
 
@@ -565,7 +573,8 @@ class ExcelService {
 
         const storeCode = sanitizeCellInput(rawCode, 50).toUpperCase();
         const address = sanitizeCellInput(rawAddress, 500);
-        const googleMaps = sanitizeCellInput(rawMaps, 1000);
+        const rawMapsSanitized = sanitizeCellInput(rawMaps, 1000);
+        const googleMaps = rawMapsSanitized ? sanitizeUrl(rawMapsSanitized) : '';
         const type = sanitizeCellInput(colType ? row[colType] : 'Standard', 100) || 'Standard';
 
         const hasAnyContent = Object.values(row).some(v => v !== undefined && v !== null && String(v).trim() !== '');

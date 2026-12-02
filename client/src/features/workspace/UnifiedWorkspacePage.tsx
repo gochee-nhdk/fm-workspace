@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback, startTransition } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef, startTransition } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   SFLink,
@@ -35,6 +35,13 @@ export const UnifiedWorkspacePage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<WorkspaceTabType>(
     tabFromUrl === 'links' || tabFromUrl === 'stores' ? tabFromUrl : 'accounts'
   );
+
+  // Keep activeTab in sync when URL query param changes (e.g. redirect or Back/Forward)
+  useEffect(() => {
+    const resolved: WorkspaceTabType =
+      tabFromUrl === 'links' || tabFromUrl === 'stores' ? tabFromUrl : 'accounts';
+    setActiveTab((prev) => (prev !== resolved ? resolved : prev));
+  }, [tabFromUrl]);
 
   const { animationClass } = useDirectionalTab(activeTab, TAB_ORDER);
 
@@ -121,6 +128,14 @@ export const UnifiedWorkspacePage: React.FC = () => {
     [setSearchParams]
   );
 
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
   const handleCopy = useCallback((text: string, label: string, key: string) => {
     if (!text) {
       toast.error('Không có nội dung để sao chép');
@@ -131,7 +146,9 @@ export const UnifiedWorkspacePage: React.FC = () => {
       .then(() => {
         setCopiedKey(key);
         toast.success(`Đã sao chép ${label}!`, { id: `copy-${key}` });
-        setTimeout(() => {
+        if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = setTimeout(() => {
+          copyTimerRef.current = null;
           setCopiedKey((prev) => (prev === key ? null : prev));
         }, 1800);
       })
@@ -279,9 +296,11 @@ export const UnifiedWorkspacePage: React.FC = () => {
   }, [activeTab]);
 
   const handleExport = useCallback(() => {
-    if (activeTab === 'links') excelService.exportDataset('LINK');
-    else if (activeTab === 'accounts') excelService.exportDataset('ACCOUNT');
-    else if (activeTab === 'stores') excelService.exportDataset('STORE');
+    const dataset = activeTab === 'links' ? 'LINK' : activeTab === 'accounts' ? 'ACCOUNT' : 'STORE';
+    excelService.exportDataset(dataset).catch((err) => {
+      console.error('Lỗi khi xuất Excel:', err);
+      toast.error('Không thể xuất file Excel. Vui lòng thử lại.');
+    });
   }, [activeTab]);
 
   const resultCount =

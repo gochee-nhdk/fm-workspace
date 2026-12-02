@@ -13,10 +13,11 @@
  * - No passwords are ever logged to console or activity records
  */
 
-import { STORES, idbGetAll, idbPut, idbClear, getDB } from './storage/indexedDb';
+import { STORES, idbGetAll, idbPut } from './storage/indexedDb';
 import { noteService } from './noteService';
 import { cryptoService } from './cryptoService';
 import { api } from '@/lib/api';
+import { sanitizeUrl } from '@/lib/utils';
 import { useNoteStore } from '@/stores/note-store';
 import DOMPurify from 'dompurify';
 import {
@@ -442,19 +443,21 @@ async function importFullBackup(
   progress('Đang nhập Links...');
   for (const link of payload.links ?? []) {
     try {
+      const safeLinkUrl = link.link ? sanitizeUrl(link.link) : '';
+      const cleanLink: LinkItem = { ...link, link: safeLinkUrl };
       const dup = existingLinks.find(
-        (e) => norm(e.hangMuc) === norm(link.hangMuc) || (link.link && norm(e.link) === norm(link.link))
+        (e) => norm(e.hangMuc) === norm(cleanLink.hangMuc) || (cleanLink.link && norm(e.link) === norm(cleanLink.link))
       );
       if (dup) {
         if (conflictStrategy === 'skip') { result.skipped++; continue; }
         if (conflictStrategy === 'overwrite') {
-          await idbPut<LinkItem>(STORES.LINKS, { ...link, id: dup.id, updatedAt: now });
+          await idbPut<LinkItem>(STORES.LINKS, { ...cleanLink, id: dup.id, updatedAt: now });
           result.links++;
           continue;
         }
       }
       // merge = always add, or no conflict
-      await idbPut<LinkItem>(STORES.LINKS, { ...link, id: link.id || crypto.randomUUID(), updatedAt: now });
+      await idbPut<LinkItem>(STORES.LINKS, { ...cleanLink, id: cleanLink.id || crypto.randomUUID(), updatedAt: now });
       result.links++;
     } catch (e) {
       result.errors.push(`Link "${link.hangMuc}": ${(e as Error).message}`);
@@ -465,22 +468,24 @@ async function importFullBackup(
   progress('Đang nhập Tài khoản...');
   for (const acc of payload.accounts ?? []) {
     try {
+      const safeAccLink = acc.link ? sanitizeUrl(acc.link) : '';
+      const cleanAcc: AccountItem = { ...acc, link: safeAccLink };
       const dup = existingAccounts.find(
-        (e) => norm(e.software) === norm(acc.software) && norm(e.username) === norm(acc.username)
+        (e) => norm(e.software) === norm(cleanAcc.software) && norm(e.username) === norm(cleanAcc.username)
       );
       if (dup) {
         if (conflictStrategy === 'skip') { result.skipped++; continue; }
         if (conflictStrategy === 'overwrite') {
           // If incoming backup has no password (e.g. from server sanitized backup), preserve existing local password!
-          const restoredPassword = acc.password !== undefined && acc.password !== null && acc.password !== '' 
-            ? acc.password 
+          const restoredPassword = cleanAcc.password !== undefined && cleanAcc.password !== null && cleanAcc.password !== ''
+            ? cleanAcc.password
             : dup.password;
-          await idbPut<AccountItem>(STORES.ACCOUNTS, { ...acc, password: restoredPassword, id: dup.id, updatedAt: now });
+          await idbPut<AccountItem>(STORES.ACCOUNTS, { ...cleanAcc, password: restoredPassword, id: dup.id, updatedAt: now });
           result.accounts++;
           continue;
         }
       }
-      await idbPut<AccountItem>(STORES.ACCOUNTS, { ...acc, id: acc.id || crypto.randomUUID(), updatedAt: now });
+      await idbPut<AccountItem>(STORES.ACCOUNTS, { ...cleanAcc, id: cleanAcc.id || crypto.randomUUID(), updatedAt: now });
       result.accounts++;
     } catch (e) {
       result.errors.push(`Tài khoản "${acc.software}/${acc.username}": ${(e as Error).message}`);
@@ -491,16 +496,18 @@ async function importFullBackup(
   progress('Đang nhập Cửa hàng...');
   for (const store of payload.stores ?? []) {
     try {
-      const dup = existingStores.find((e) => norm(e.storeCode) === norm(store.storeCode));
+      const safeMapsUrl = store.googleMaps ? sanitizeUrl(store.googleMaps) : '';
+      const cleanStore: StoreItem = { ...store, googleMaps: safeMapsUrl };
+      const dup = existingStores.find((e) => norm(e.storeCode) === norm(cleanStore.storeCode));
       if (dup) {
         if (conflictStrategy === 'skip') { result.skipped++; continue; }
         if (conflictStrategy === 'overwrite') {
-          await idbPut<StoreItem>(STORES.STORES, { ...store, id: dup.id, updatedAt: now });
+          await idbPut<StoreItem>(STORES.STORES, { ...cleanStore, id: dup.id, updatedAt: now });
           result.stores++;
           continue;
         }
       }
-      await idbPut<StoreItem>(STORES.STORES, { ...store, id: store.id || crypto.randomUUID(), updatedAt: now });
+      await idbPut<StoreItem>(STORES.STORES, { ...cleanStore, id: cleanStore.id || crypto.randomUUID(), updatedAt: now });
       result.stores++;
     } catch (e) {
       result.errors.push(`Cửa hàng "${store.storeCode}": ${(e as Error).message}`);

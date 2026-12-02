@@ -1,9 +1,15 @@
-import { STORES, idbGetAll, idbGetById, idbPut, idbDelete } from './storage/indexedDb';
+import { STORES, idbGetAll, idbGetById, idbPut, idbDelete, getActiveDbName } from './storage/indexedDb';
 import { QuickNoteItem, QuickNoteColor } from '@/types/workspace';
 import { autoBackupManager } from './autoBackupManager';
 import { sanitizeNoteHTML } from './backupService';
 
-const LOCAL_STORAGE_KEY = 'fm_quick_notes_cache';
+const LOCAL_STORAGE_KEY_PREFIX = 'fm_quick_notes_cache';
+const getLocalStorageKey = (): string => {
+  const dbName = getActiveDbName();
+  return dbName === 'FM_WORKSPACE_DB' ? LOCAL_STORAGE_KEY_PREFIX : `${LOCAL_STORAGE_KEY_PREFIX}_${dbName}`;
+};
+
+const selfHealedDbs = new Set<string>();
 
 // Helper to generate unique ID
 const generateId = (): string => {
@@ -13,7 +19,8 @@ const generateId = (): string => {
 // Safe localStorage sync helpers
 const getLocalStorageNotes = (): QuickNoteItem[] => {
   try {
-    const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
+    if (typeof localStorage === 'undefined') return [];
+    const raw = localStorage.getItem(getLocalStorageKey());
     return raw ? JSON.parse(raw) : [];
   } catch (_) {
     return [];
@@ -21,6 +28,8 @@ const getLocalStorageNotes = (): QuickNoteItem[] => {
 };
 
 const saveLocalStorageNotes = (notes: QuickNoteItem[]): void => {
+  if (typeof localStorage === 'undefined') return;
+  const key = getLocalStorageKey();
   try {
     // Keep localStorage light without deleting actual user text content
     const lightweightNotes = notes.map((n) => ({
@@ -32,7 +41,7 @@ const saveLocalStorageNotes = (notes: QuickNoteItem[]): void => {
         url: img.url && img.url.startsWith('data:image') && img.url.length > 50000 ? '' : img.url,
       })),
     }));
-    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(lightweightNotes));
+    localStorage.setItem(key, JSON.stringify(lightweightNotes));
   } catch (_) {
     // If quota still exceeded, persist essential note info and truncated text, keeping IDB primary
     try {
@@ -46,7 +55,7 @@ const saveLocalStorageNotes = (notes: QuickNoteItem[]): void => {
         tags: n.tags,
         noteType: n.noteType,
       }));
-      localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(stripped));
+      localStorage.setItem(key, JSON.stringify(stripped));
     } catch (_) {}
   }
 };
@@ -66,11 +75,15 @@ export const noteService = {
 
     const cached = getLocalStorageNotes();
 
-    // Trigger background self-healing migration for legacy blob: URLs on initial load
+    // Trigger background self-healing migration for legacy blob: URLs once per DB per session
     if (typeof window !== 'undefined') {
-      setTimeout(() => {
-        this.selfHealBlobImages().catch(() => {});
-      }, 500);
+      const activeDb = getActiveDbName();
+      if (!selfHealedDbs.has(activeDb)) {
+        selfHealedDbs.add(activeDb);
+        setTimeout(() => {
+          this.selfHealBlobImages().catch(() => {});
+        }, 500);
+      }
     }
 
     // If IDB has notes, merge with cache so any note having fuller content in IDB or cache is preserved
@@ -228,6 +241,17 @@ export const noteService = {
    */
   saveLocalStorageNotesDirect(notes: QuickNoteItem[]): void {
     saveLocalStorageNotes(notes);
+  },
+
+  /**
+   * Clears the active user's localStorage notes cache (used on workspace clear/reset).
+   */
+  clearCache(): void {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem(getLocalStorageKey());
+      }
+    } catch (_) {}
   },
 
   /**

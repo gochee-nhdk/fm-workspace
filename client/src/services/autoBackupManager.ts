@@ -16,6 +16,9 @@ class AutoBackupManager {
   private initialized = false;
   private lastBackupTime: Date | null = null;
   private listeners: Array<(time: Date | null, isSyncing: boolean) => void> = [];
+  private handleVisibilityChange: (() => void) | null = null;
+  private handlePageHide: (() => void) | null = null;
+  private handleBeforeUnload: (() => void) | null = null;
 
   /**
    * Subscribe to auto-backup state changes
@@ -66,7 +69,7 @@ class AutoBackupManager {
 
     if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       // 4. Flush immediately when user switches tabs or minimizes browser
-      document.addEventListener('visibilitychange', () => {
+      this.handleVisibilityChange = () => {
         if (document.visibilityState === 'hidden') {
           if (this.syncTimer) {
             clearTimeout(this.syncTimer);
@@ -74,26 +77,58 @@ class AutoBackupManager {
           }
           this.triggerSync('auto').catch(() => {});
         }
-      });
+      };
+      document.addEventListener('visibilitychange', this.handleVisibilityChange);
 
       // 5. Page Lifecycle: pagehide event (recommended by Google Chrome & W3C for reliable data preservation)
-      window.addEventListener('pagehide', () => {
+      this.handlePageHide = () => {
         if (this.syncTimer) {
           clearTimeout(this.syncTimer);
           this.syncTimer = null;
         }
         this.triggerSync('auto').catch(() => {});
-      });
+      };
+      window.addEventListener('pagehide', this.handlePageHide);
 
       // 6. Best effort fallback on beforeunload
-      window.addEventListener('beforeunload', () => {
+      this.handleBeforeUnload = () => {
         if (this.syncTimer) {
           clearTimeout(this.syncTimer);
           this.syncTimer = null;
           this.triggerSync('auto').catch(() => {});
         }
-      });
+      };
+      window.addEventListener('beforeunload', this.handleBeforeUnload);
     }
+  }
+
+  /**
+   * Tear down listeners and timers cleanly (HMR / test cleanup)
+   */
+  destroy(): void {
+    if (this.syncTimer) {
+      clearTimeout(this.syncTimer);
+      this.syncTimer = null;
+    }
+    if (this.intervalTimer) {
+      clearInterval(this.intervalTimer);
+      this.intervalTimer = null;
+    }
+    if (typeof document !== 'undefined' && this.handleVisibilityChange) {
+      document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+      this.handleVisibilityChange = null;
+    }
+    if (typeof window !== 'undefined') {
+      if (this.handlePageHide) {
+        window.removeEventListener('pagehide', this.handlePageHide);
+        this.handlePageHide = null;
+      }
+      if (this.handleBeforeUnload) {
+        window.removeEventListener('beforeunload', this.handleBeforeUnload);
+        this.handleBeforeUnload = null;
+      }
+    }
+    this.initialized = false;
   }
 
   /**

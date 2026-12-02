@@ -104,13 +104,19 @@ export function useTabIndicator(
     ready: false,
   });
 
+  const rafIdRef = useRef<number | null>(null);
+
   const update = useCallback(() => {
     const container = containerRef.current;
     if (!container) return;
     const activeEl = container.querySelector<HTMLElement>(`[data-tab-id="${activeTabId}"]`);
     if (!activeEl) return;
 
-    requestAnimationFrame(() => {
+    if (rafIdRef.current !== null) {
+      cancelAnimationFrame(rafIdRef.current);
+    }
+    rafIdRef.current = requestAnimationFrame(() => {
+      rafIdRef.current = null;
       setIndicator({
         left: activeEl.offsetLeft,
         top: activeEl.offsetTop,
@@ -124,11 +130,24 @@ export function useTabIndicator(
   useEffect(() => {
     update();
     const container = containerRef.current;
-    if (!container || typeof ResizeObserver === 'undefined') return;
+    if (!container || typeof ResizeObserver === 'undefined') {
+      return () => {
+        if (rafIdRef.current !== null) {
+          cancelAnimationFrame(rafIdRef.current);
+          rafIdRef.current = null;
+        }
+      };
+    }
 
     const observer = new ResizeObserver(() => { update(); });
     observer.observe(container);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
+    };
   }, [update, ...dependencies]);
 
   return indicator;
@@ -379,169 +398,4 @@ export function useDirectionalTab<T extends string>(
     direction,
     animationClass: direction === 'forward' ? 'apple-tab-content-enter' : 'apple-tab-content-enter-rev',
   };
-}
-
-/**
- * Optimized continuous scroll interpolation hook.
- * Uses requestAnimationFrame + passive event listeners for zero jank.
- * Returns alpha 0→1 based on scrollTop / threshold.
- */
-export function useScrollInterpolation(
-  scrollContainerRef: React.RefObject<HTMLElement | null>,
-  threshold = 60
-): number {
-  const [ratio, setRatio] = useState(0);
-
-  useEffect(() => {
-    const el = scrollContainerRef.current;
-    if (!el) return;
-
-    let rafId: number | null = null;
-    let lastRatio = 0;
-
-    const onScroll = () => {
-      if (rafId) return;
-      rafId = requestAnimationFrame(() => {
-        rafId = null;
-        const top = el.scrollTop;
-        const currentRatio = Math.min(1, Math.max(0, top / threshold));
-        if (Math.abs(currentRatio - lastRatio) > 0.012 || currentRatio === 0 || currentRatio === 1) {
-          lastRatio = currentRatio;
-          setRatio(currentRatio);
-        }
-      });
-    };
-
-    el.addEventListener('scroll', onScroll, { passive: true });
-    onScroll();
-
-    return () => {
-      if (rafId) cancelAnimationFrame(rafId);
-      el.removeEventListener('scroll', onScroll);
-    };
-  }, [scrollContainerRef, threshold]);
-
-  return ratio;
-}
-
-/**
- * useLiquidPress — Liquid Glass physical press spring hook
- *
- * Simulates Apple's UIImpactFeedbackGenerator + spring response for buttons:
- * - Instant scale-down (press) with spring-back overshoot on release
- * - GPU-accelerated via transform3d
- * - Interruptible: rapid press/release redirects spring momentum
- *
- * Usage:
- *   const { ref, style } = useLiquidPress({ scale: 0.94 });
- *   <button ref={ref} style={style}>...</button>
- */
-export interface LiquidPressOptions {
-  /** Target scale on press (default: 0.96) */
-  pressScale?: number;
-  /** Spring stiffness (default: 600) */
-  stiffness?: number;
-  /** Spring damping (default: 28) */
-  damping?: number;
-  /** Spring mass (default: 0.5) */
-  mass?: number;
-  /** Whether to apply press animation (default: true) */
-  enabled?: boolean;
-}
-
-export function useLiquidPress(options: LiquidPressOptions = {}) {
-  const {
-    pressScale = 0.96,
-    stiffness  = 600,
-    damping    = 28,
-    mass       = 0.5,
-    enabled    = true,
-  } = options;
-
-  const ref = useRef<HTMLElement>(null);
-  const springRef = useRef({
-    scale: 1,
-    velocity: 0,
-    target: 1,
-    animating: false,
-    rafId: 0,
-    lastTime: 0,
-  });
-
-  const startSpring = useCallback(() => {
-    const spring = springRef.current;
-    const el = ref.current;
-    if (!el || !enabled) return;
-
-    if (spring.rafId) cancelAnimationFrame(spring.rafId);
-    spring.animating = true;
-    spring.lastTime = performance.now();
-    el.style.willChange = 'transform';
-
-    const step = (now: number) => {
-      if (!spring.animating) return;
-      const frameDelta = Math.min(Math.max((now - spring.lastTime) / 1000, 0.0005), 0.05);
-      spring.lastTime = now;
-      const dt = frameDelta / 4;
-
-      // 4 sub-steps for stability
-      for (let i = 0; i < 4; i++) {
-        const force = -stiffness * (spring.scale - spring.target) - damping * spring.velocity;
-        spring.velocity += (force / mass) * dt;
-        spring.scale    += spring.velocity * dt;
-      }
-
-      const dist  = Math.abs(spring.scale - spring.target);
-      const speed = Math.abs(spring.velocity);
-
-      if (dist < 0.0008 && speed < 0.005) {
-        spring.scale     = spring.target;
-        spring.velocity  = 0;
-        spring.animating = false;
-        el.style.transform = spring.target === 1 ? '' : `scale3d(${spring.target}, ${spring.target}, 1)`;
-        el.style.willChange = 'auto';
-        return;
-      }
-
-      el.style.transform = `scale3d(${spring.scale.toFixed(5)}, ${spring.scale.toFixed(5)}, 1)`;
-      spring.rafId = requestAnimationFrame(step);
-    };
-
-    spring.rafId = requestAnimationFrame(step);
-  }, [stiffness, damping, mass, enabled]);
-
-  const onPointerDown = useCallback(() => {
-    if (!enabled) return;
-    springRef.current.target   = pressScale;
-    springRef.current.velocity = 0;
-    startSpring();
-  }, [pressScale, enabled, startSpring]);
-
-  const onPointerUp = useCallback(() => {
-    if (!enabled) return;
-    springRef.current.target = 1;
-    startSpring();
-  }, [enabled, startSpring]);
-
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || !enabled) return;
-
-    el.addEventListener('pointerdown', onPointerDown);
-    el.addEventListener('pointerup', onPointerUp);
-    el.addEventListener('pointercancel', onPointerUp);
-    el.addEventListener('pointerleave', onPointerUp);
-
-    return () => {
-      springRef.current.animating = false;
-      if (springRef.current.rafId) cancelAnimationFrame(springRef.current.rafId);
-      el.style.willChange = 'auto';
-      el.removeEventListener('pointerdown', onPointerDown);
-      el.removeEventListener('pointerup', onPointerUp);
-      el.removeEventListener('pointercancel', onPointerUp);
-      el.removeEventListener('pointerleave', onPointerUp);
-    };
-  }, [enabled, onPointerDown, onPointerUp]);
-
-  return { ref };
 }

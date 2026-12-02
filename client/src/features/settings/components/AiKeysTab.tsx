@@ -424,7 +424,7 @@ export const AiKeysTab: React.FC = React.memo(() => {
             <a
               href="https://aistudio.google.com/app/apikey"
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               className="inline-flex items-center gap-1 text-[12px] font-medium text-[#0071e3] dark:text-[#2997ff] hover:underline"
             >
               <SFKey size={12} />

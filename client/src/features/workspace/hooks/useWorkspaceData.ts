@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { dataService } from '@/services/dataService';
 import { LinkItem, AccountItem, StoreItem } from '@/types/workspace';
 import toast from 'react-hot-toast';
@@ -36,7 +36,18 @@ export function useWorkspaceData() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
+  const requestIdRef = useRef(0);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
   const loadData = useCallback(async () => {
+    const reqId = ++requestIdRef.current;
     try {
       setLoading(true);
       setLoadError(null);
@@ -45,16 +56,20 @@ export function useWorkspaceData() {
         dataService.getAccounts(),
         dataService.getStores(),
       ]);
+      if (!isMountedRef.current || reqId !== requestIdRef.current) return;
       setLinks(l);
       setAccounts(a);
       setStores(s);
     } catch (err: any) {
+      if (!isMountedRef.current || reqId !== requestIdRef.current) return;
       const msg = err?.message || 'Không thể nạp dữ liệu từ bộ nhớ';
       console.error('Lỗi khi tải dữ liệu workspace:', err);
       setLoadError(msg);
       toast.error(msg);
     } finally {
-      setLoading(false);
+      if (isMountedRef.current && reqId === requestIdRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
