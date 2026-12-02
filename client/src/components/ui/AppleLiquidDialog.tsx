@@ -41,6 +41,8 @@ export const AppleLiquidDialog: React.FC<AppleLiquidDialogProps> = ({
 }) => {
   const { shouldRender, isExiting } = useAnimatedPresence(isOpen, motionTokens.duration.exit + 10);
   const lastChildrenRef = useRef<React.ReactNode | null>(null);
+  const dialogPanelRef = useRef<HTMLDivElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   const handleClose = useCallback(() => {
     if (isExiting) return;
@@ -52,26 +54,58 @@ export const AppleLiquidDialog: React.FC<AppleLiquidDialogProps> = ({
     lastChildrenRef.current = typeof children === 'function' ? children({ handleClose, isClosing: false }) : children;
   }
 
-  // Lock body scroll while dialog is rendered
+  // Save/restore focus and lock body scroll while dialog is rendered
   useEffect(() => {
-    if (shouldRender) {
-      document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = '';
+    if (!shouldRender) return;
+    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    // Move focus inside dialog if nothing inside already has focus
+    const panel = dialogPanelRef.current;
+    if (panel && !panel.contains(document.activeElement)) {
+      panel.focus({ preventScroll: true });
     }
+
     return () => {
-      document.body.style.overflow = '';
+      document.body.style.overflow = prevOverflow;
+      const prevEl = previousFocusRef.current;
+      if (prevEl && prevEl.isConnected) {
+        prevEl.focus({ preventScroll: true });
+      }
+      previousFocusRef.current = null;
     };
   }, [shouldRender]);
 
-  // Escape key handler
+  // Escape key handler + Tab focus trap
   useEffect(() => {
-    if (!closeOnEsc || !shouldRender || isExiting) return;
+    if (!shouldRender || isExiting) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && closeOnEsc) {
         e.preventDefault();
         e.stopPropagation();
         handleClose();
+        return;
+      }
+      if (e.key === 'Tab' && dialogPanelRef.current) {
+        const focusable = Array.from(
+          dialogPanelRef.current.querySelectorAll<HTMLElement>(
+            'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+          )
+        ).filter((el) => el.offsetParent !== null);
+        if (focusable.length === 0) {
+          e.preventDefault();
+          return;
+        }
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (e.shiftKey && (document.activeElement === first || document.activeElement === dialogPanelRef.current)) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown, true);
@@ -90,16 +124,18 @@ export const AppleLiquidDialog: React.FC<AppleLiquidDialogProps> = ({
       onClick={closeOnBackdropClick && !isExiting ? handleClose : undefined}
       style={{ zIndex }}
       className={cn(
-        'fixed inset-0 flex items-center justify-center p-3 sm:p-4 bg-black/40 dark:bg-black/60 backdrop-blur-xl sm:backdrop-blur-2xl select-none will-change-[opacity] [transform:translateZ(0)]',
+        'fixed inset-0 flex items-center justify-center p-3 sm:p-4 bg-black/40 dark:bg-black/60 backdrop-blur-xl sm:backdrop-blur-2xl select-none',
         isExiting ? 'liquid-backdrop-exit pointer-events-none' : 'liquid-backdrop-enter pointer-events-auto',
         backdropClassName,
         overlayClassName
       )}
     >
       <div
+        ref={dialogPanelRef}
+        tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
         className={cn(
-          'will-change-[transform,opacity] [transform:translateZ(0)]',
+          'outline-none',
           isExiting ? 'apple-modal-exit pointer-events-none' : 'apple-modal-enter pointer-events-auto',
           containerClassName,
           contentClassName

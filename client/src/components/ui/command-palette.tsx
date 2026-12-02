@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -9,19 +9,13 @@ import {
   SFStorefront,
   SFSquareGrid2x2,
   SFGearshapeFill,
-  SFCylinder,
   SFArrowRight,
   SFSparkles,
-  SFXmark,
-  SFTablecells,
   SFArrowDownDocument,
   SFMoonFill,
   SFSunMaxFill,
   SFReturn,
-  SFBoltFill,
   SFClock,
-  SFLocationFill,
-  SFSquareStack3dUp,
   SFSquareAndPencil,
 } from 'sf-symbols-lib';
 import { dataService } from '@/services/dataService';
@@ -31,6 +25,8 @@ import { useNoteStore } from '@/stores/note-store';
 import { cn } from '@/lib/utils';
 import { CloseButton } from '@/components/ui/close-button';
 import { toggleThemeWithIris } from '@/lib/themeTransition';
+import { useAnimatedPresence } from '@/hooks/useAnimatedPresence';
+import { motionTokens } from '@/lib/motion';
 
 export interface CommandPaletteProps {
   isOpen: boolean;
@@ -73,8 +69,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onClose,
   onOpenImportModal,
 }) => {
-  const [isMounted, setIsMounted] = useState(isOpen);
-  const [isClosing, setIsClosing] = useState(false);
+  const { shouldRender: isMounted, isExiting: isClosing } = useAnimatedPresence(isOpen, motionTokens.duration.exit);
   const [query, setQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<FilterCategory>('all');
   const [links, setLinks] = useState<LinkItem[]>([]);
@@ -87,7 +82,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const listRef = useRef<HTMLDivElement>(null);
   const hoverTimeoutRef = useRef<number | null>(null);
   const navigate = useNavigate();
-  const { theme, setTheme } = useUiStore();
+  const theme = useUiStore((s) => s.theme);
 
   const handleItemMouseEnter = (idx: number) => {
     if (hoverTimeoutRef.current) {
@@ -123,57 +118,37 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     };
   }, []);
 
-  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  // Handle open & smooth MacBook closing transition lifecycle
+  // Handle open data refresh & focus
   useEffect(() => {
-    if (isOpen) {
-      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
-      setIsMounted(true);
-      setIsClosing(false);
-      setQuery('');
-      setActiveCategory('all');
-      setSelectedIndex(-1);
-      dataService.getLinks().then(setLinks).catch(() => {});
-      dataService.getAccounts().then(setAccounts).catch(() => {});
-      dataService.getStores().then(setStores).catch(() => {});
+    if (!isOpen) return;
+    setQuery('');
+    setActiveCategory('all');
+    setSelectedIndex(-1);
+    dataService.getLinks().then(setLinks).catch(() => {});
+    dataService.getAccounts().then(setAccounts).catch(() => {});
+    dataService.getStores().then(setStores).catch(() => {});
 
-      try {
-        const saved = JSON.parse(localStorage.getItem('fm_spotlight_recent') || '[]');
-        if (Array.isArray(saved)) {
-          setRecentSearches(saved);
-        }
-      } catch {
-        setRecentSearches([]);
+    try {
+      const saved = JSON.parse(localStorage.getItem('fm_spotlight_recent') || '[]');
+      if (Array.isArray(saved)) {
+        setRecentSearches(saved);
       }
-
-      setTimeout(() => {
-        inputRef.current?.focus();
-        listRef.current?.scrollTo({ top: 0 });
-      }, 50);
-    } else if (isMounted && !isClosing) {
-      setIsClosing(true);
-      closeTimerRef.current = setTimeout(() => {
-        setIsMounted(false);
-        setIsClosing(false);
-      }, 200);
+    } catch {
+      setRecentSearches([]);
     }
 
-    return () => {
-      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
-    };
+    const focusTimer = setTimeout(() => {
+      inputRef.current?.focus();
+      listRef.current?.scrollTo({ top: 0 });
+    }, 50);
+
+    return () => clearTimeout(focusTimer);
   }, [isOpen]);
 
-  const handleClose = () => {
+  const handleClose = useCallback(() => {
     if (isClosing) return;
-    setIsClosing(true);
-    if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
-    closeTimerRef.current = setTimeout(() => {
-      onClose();
-      setIsClosing(false);
-      setIsMounted(false);
-    }, 200);
-  };
+    onClose();
+  }, [isClosing, onClose]);
 
   // Reset scroll and selection whenever query or category changes
   useEffect(() => {
@@ -306,7 +281,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           if (onOpenImportModal) {
             onOpenImportModal();
           } else {
-            navigate('/data-manager');
+            navigate('/settings');
           }
         },
       },
@@ -334,7 +309,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         iconBg: 'bg-sky-500/12 dark:bg-sky-500/20',
         iconColor: 'text-sky-600 dark:text-sky-400',
         action: () => {
-          navigate('/links');
+          navigate('/?tab=links');
           handleClose();
         },
       },
@@ -367,7 +342,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         },
       },
     ],
-    [theme, setTheme, onOpenImportModal, navigate]
+    [theme, onOpenImportModal, navigate, handleClose]
   );
 
   // Filter and compute categories & results
@@ -503,6 +478,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       if (!isOpen || isClosing) return;
 
       if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
         handleClose();
       } else if (e.key === 'Tab') {
         e.preventDefault();
@@ -550,9 +527,16 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       }
     };
 
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, isClosing, results, selectedIndex, activeCategory]);
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
+  }, [isOpen, isClosing, results, selectedIndex, activeCategory, handleClose]);
+
+  // Keep keyboard-selected result scrolled into view
+  useEffect(() => {
+    if (selectedIndex < 0 || !listRef.current) return;
+    const activeBtn = listRef.current.querySelector<HTMLElement>(`[data-cp-index="${selectedIndex}"]`);
+    activeBtn?.scrollIntoView({ block: 'nearest' });
+  }, [selectedIndex]);
 
   const handleExecute = (item: any) => {
     if (query.trim()) {
@@ -775,6 +759,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               return (
                 <button
                   key={`${item.type}-${item.id || item.path}-${idx}`}
+                  data-cp-index={idx}
                   onClick={() => handleExecute(item)}
                   onMouseEnter={() => handleItemMouseEnter(idx)}
                   onMouseLeave={handleItemMouseLeave}

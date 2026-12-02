@@ -74,7 +74,7 @@ export const SegmentedNavigation: React.FC<SegmentedNavigationProps> = ({
       <div
         ref={indicatorRef}
         aria-hidden="true"
-        className="absolute inset-y-1 left-0 rounded-full pointer-events-none z-0 liquid-lens-pill-active will-change-[transform,width] origin-center opacity-0 transition-opacity duration-100"
+        className="absolute inset-y-1 left-0 rounded-full pointer-events-none z-0 liquid-lens-pill-active origin-center opacity-0 transition-opacity duration-100"
       />
       {items.map((item) => {
         const isActive = item.id === activeId;

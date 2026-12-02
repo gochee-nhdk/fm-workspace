@@ -283,6 +283,23 @@ export const getStrictSelectionLineRects = (
     .sort((a, b) => a.top - b.top || a.left - b.left);
 };
 
+const escapeHtmlAttr = (value: string): string =>
+  value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+
+const sanitizeMediaUrl = (url: string): string => {
+  const trimmed = (url || '').trim();
+  if (!trimmed || trimmed === '#') return '#';
+  if (/^(https?:|blob:|data:image\/|data:application\/pdf|data:audio\/|data:video\/|data:text\/)/i.test(trimmed)) {
+    return trimmed;
+  }
+  return '#';
+};
+
 export const getAppleDocSvg = (ext: string): string => {
   const e = ext.toLowerCase();
   if (e === 'pdf') {
@@ -300,13 +317,16 @@ export const getAppleDocSvg = (ext: string): string => {
   if (['zip', 'rar', '7z', 'tar', 'gz'].includes(e)) {
     return `<svg width="26" height="32" viewBox="0 0 28 34" fill="none" style="flex-shrink:0;filter:drop-shadow(0 2px 4px rgba(128,90,213,0.25));"><path d="M4 2C2.89543 2 2 2.89543 2 4V30C2 31.1046 2.89543 32 4 32H24C25.1046 32 26 31.1046 26 30V10L18 2H4Z" fill="#805ad5"/><path d="M18 2V8C18 9.10457 18.8954 10 20 10H26L18 2Z" fill="#5e3ca8" opacity="0.85"/><rect x="5" y="16" width="18" height="9" rx="2.5" fill="white"/><text x="14" y="23" font-size="7" font-weight="900" font-family="system-ui,-apple-system,sans-serif" fill="#805ad5" text-anchor="middle">ZIP</text></svg>`;
   }
-  const label = (e.slice(0, 4) || 'FILE').toUpperCase();
+  const safeExt = e.replace(/[^a-z0-9]/gi, '').slice(0, 4);
+  const label = (safeExt || 'FILE').toUpperCase();
   return `<svg width="26" height="32" viewBox="0 0 28 34" fill="none" style="flex-shrink:0;filter:drop-shadow(0 2px 4px rgba(113,128,150,0.25));"><path d="M4 2C2.89543 2 2 2.89543 2 4V30C2 31.1046 2.89543 32 4 32H24C25.1046 32 26 31.1046 26 30V10L18 2H4Z" fill="#718096"/><path d="M18 2V8C18 9.10457 18.8954 10 20 10H26L18 2Z" fill="#4a5568" opacity="0.85"/><rect x="5" y="16" width="18" height="9" rx="2.5" fill="white"/><text x="14" y="23" font-size="6.5" font-weight="900" font-family="system-ui,-apple-system,sans-serif" fill="#718096" text-anchor="middle">${label}</text></svg>`;
 };
 
 export const generateInlineImageHtml = (dataUrl: string, name: string): string => {
+  const safeSrc = escapeHtmlAttr(sanitizeMediaUrl(dataUrl));
+  const safeAlt = escapeHtmlAttr(name || 'Hình ảnh');
   return `<p><span class="apple-img-wrapper" contenteditable="false" data-media-type="image" style="position: relative; display: inline-flex; line-height: 0; font-size: 0; padding: 0; margin: 6px 0; max-width: 100%; vertical-align: middle; border-radius: 14px; overflow: hidden; box-shadow: 0 3px 12px rgba(0,0,0,0.08); border: 1px solid rgba(0,0,0,0.08); background: transparent;">
-    <img src="${dataUrl}" alt="${name}" class="apple-note-inline-img" style="max-width: 320px; max-height: 220px; width: auto; height: auto; object-fit: contain; border-radius: 13px; display: block; margin: 0; padding: 0; border: none; box-shadow: none; vertical-align: top; line-height: 0; cursor: zoom-in;" title="Nhấp để xem ảnh đầy đủ" />
+    <img src="${safeSrc}" alt="${safeAlt}" class="apple-note-inline-img" style="max-width: 320px; max-height: 220px; width: auto; height: auto; object-fit: contain; border-radius: 13px; display: block; margin: 0; padding: 0; border: none; box-shadow: none; vertical-align: top; line-height: 0; cursor: zoom-in;" title="Nhấp để xem ảnh đầy đủ" />
     <button type="button" class="apple-img-delete-btn" style="position: absolute; top: 8px; right: 8px; width: 28px; height: 28px; border-radius: 50%; background: rgba(24,24,27,0.88); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); color: #ffffff; border: 1.5px solid rgba(255,255,255,0.75); display: flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; margin: 0; outline: none; z-index: 25; box-shadow: 0 2px 10px rgba(0,0,0,0.5);" title="Xóa hình ảnh này"><svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"><line x1="2.5" y1="2.5" x2="11.5" y2="11.5" stroke="#ffffff" stroke-width="2.4"/><line x1="11.5" y1="2.5" x2="2.5" y2="11.5" stroke="#ffffff" stroke-width="2.4"/></svg></button>
   </span></p><p><br></p>`;
 };
@@ -314,19 +334,23 @@ export const generateInlineImageHtml = (dataUrl: string, name: string): string =
 export const generateFileCardHtml = (fileIdOrUrl: string, fileName: string, ext: string, sizeStr: string): string => {
   const docSvg = getAppleDocSvg(ext);
   const isAttachmentId = fileIdOrUrl.startsWith('att_');
-  const fileIdAttr = isAttachmentId ? `data-file-id="${fileIdOrUrl}"` : '';
-  const fileUrlAttr = !isAttachmentId ? `data-file-url="${fileIdOrUrl}"` : '';
-  const downloadHref = isAttachmentId ? '#' : fileIdOrUrl;
+  const safeIdOrUrl = escapeHtmlAttr(isAttachmentId ? fileIdOrUrl : sanitizeMediaUrl(fileIdOrUrl));
+  const safeName = escapeHtmlAttr(fileName || 'Tệp đính kèm');
+  const safeExt = escapeHtmlAttr((ext || '').replace(/[^a-z0-9._-]/gi, ''));
+  const safeSize = escapeHtmlAttr(sizeStr || '');
+  const fileIdAttr = isAttachmentId ? `data-file-id="${safeIdOrUrl}"` : '';
+  const fileUrlAttr = !isAttachmentId ? `data-file-url="${safeIdOrUrl}"` : '';
+  const downloadHref = isAttachmentId ? '#' : safeIdOrUrl;
 
-  return `<p><span class="apple-file-attachment" contenteditable="false" data-media-type="file" ${fileIdAttr} ${fileUrlAttr} data-file-name="${fileName}" data-file-ext="${ext}" data-file-size="${sizeStr}" style="display: inline-flex; align-items: center; gap: 10px; padding: 7px 12px; margin: 6px 0; border-radius: 16px; background: rgba(0,0,0,0.04); border: 1px solid rgba(0,0,0,0.08); font-size: 13px; font-weight: 500; text-decoration: none; user-select: none; box-shadow: 0 2px 6px rgba(0,0,0,0.03); vertical-align: middle; max-width: 100%;">
+  return `<p><span class="apple-file-attachment" contenteditable="false" data-media-type="file" ${fileIdAttr} ${fileUrlAttr} data-file-name="${safeName}" data-file-ext="${safeExt}" data-file-size="${safeSize}" style="display: inline-flex; align-items: center; gap: 10px; padding: 7px 12px; margin: 6px 0; border-radius: 16px; background: rgba(0,0,0,0.04); border: 1px solid rgba(0,0,0,0.08); font-size: 13px; font-weight: 500; text-decoration: none; user-select: none; box-shadow: 0 2px 6px rgba(0,0,0,0.03); vertical-align: middle; max-width: 100%;">
     ${docSvg}
     <span style="display: flex; flex-direction: column; min-width: 0; max-width: 220px; line-height: 1.25;">
-      <span class="apple-file-attachment-title" style="font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px;" title="${fileName}">${fileName}</span>
-      <span class="apple-file-attachment-size" style="font-size: 10.5px; font-family: ui-monospace, SFMono-Regular, monospace; margin-top: 1px;">${sizeStr}</span>
+      <span class="apple-file-attachment-title" style="font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px;" title="${safeName}">${safeName}</span>
+      <span class="apple-file-attachment-size" style="font-size: 10.5px; font-family: ui-monospace, SFMono-Regular, monospace; margin-top: 1px;">${safeSize}</span>
     </span>
     <span style="display: inline-flex; align-items: center; gap: 4px; margin-left: 6px;">
       <button type="button" class="apple-file-preview-btn" style="display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 50%; background: rgba(0,0,0,0.04); color: #48484a; border: 1px solid rgba(0,0,0,0.08); cursor: pointer; padding: 0; outline: none; transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1); box-shadow: 0 1px 2px rgba(0,0,0,0.02);" title="Xem trước tệp (Quick Look)"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M1 8s3-5 7-5 7 5 7 5-3 5-7 5-7-5-7-5z"/><circle cx="8" cy="8" r="2.5"/></svg></button>
-      <a href="${downloadHref}" download="${fileName}" class="apple-file-download-btn" style="display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 50%; background: rgba(0,0,0,0.04); color: #48484a; border: 1px solid rgba(0,0,0,0.08); text-decoration: none; cursor: pointer; padding: 0; outline: none; transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1); box-shadow: 0 1px 2px rgba(0,0,0,0.02);" title="Tải xuống tệp ${fileName}"><svg width="11" height="11" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 2v8M3.5 7L7 10.5 10.5 7M2 12h10"/></svg></a>
+      <a href="${downloadHref}" download="${safeName}" class="apple-file-download-btn" style="display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 50%; background: rgba(0,0,0,0.04); color: #48484a; border: 1px solid rgba(0,0,0,0.08); text-decoration: none; cursor: pointer; padding: 0; outline: none; transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1); box-shadow: 0 1px 2px rgba(0,0,0,0.02);" title="Tải xuống tệp ${safeName}"><svg width="11" height="11" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 2v8M3.5 7L7 10.5 10.5 7M2 12h10"/></svg></a>
       <button type="button" class="apple-file-delete-btn" style="display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 50%; background: rgba(0,0,0,0.04); color: #48484a; border: 1px solid rgba(0,0,0,0.08); cursor: pointer; padding: 0; outline: none; transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1); box-shadow: 0 1px 2px rgba(0,0,0,0.02);" title="Xóa tệp đính kèm"><svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4h12M5.333 4V2.667a1.333 1.333 0 0 1 1.334-1.334h2.666a1.333 1.333 0 0 1 1.334 1.334V4m2 0v9.333a1.333 1.333 0 0 1-1.334 1.334H4.667a1.333 1.333 0 0 1-1.334-1.334V4"/><line x1="6.5" y1="7" x2="6.5" y2="12"/><line x1="9.5" y1="7" x2="9.5" y2="12"/></svg></button>
     </span>
   </span></p><p><br></p>`;
@@ -375,13 +399,14 @@ export const ensureHtml = (content: string, noteImages?: NoteImageAttachment[]):
 
         if (!img.closest('.apple-img-wrapper')) {
           modified = true;
-          const alt = img.getAttribute('alt') || 'Hình ảnh';
+          const safeSrc = escapeHtmlAttr(sanitizeMediaUrl(src));
+          const safeAlt = escapeHtmlAttr(img.getAttribute('alt') || 'Hình ảnh');
           const span = document.createElement('span');
           span.className = 'apple-img-wrapper';
           span.setAttribute('contenteditable', 'false');
           span.setAttribute('data-media-type', 'image');
           span.setAttribute('style', 'position: relative; display: inline-flex; line-height: 0; font-size: 0; padding: 0; margin: 6px 0; max-width: 100%; vertical-align: middle; border-radius: 14px; overflow: hidden; box-shadow: 0 3px 12px rgba(0,0,0,0.08); border: 1px solid rgba(0,0,0,0.08); background: transparent;');
-          span.innerHTML = `<img src="${src}" alt="${alt}" class="apple-note-inline-img" style="max-width: 320px; max-height: 220px; width: auto; height: auto; object-fit: contain; border-radius: 13px; display: block; margin: 0; padding: 0; border: none; box-shadow: none; vertical-align: top; line-height: 0; cursor: zoom-in;" title="Nhấp để xem ảnh đầy đủ" /><button type="button" class="apple-img-delete-btn" style="position: absolute; top: 8px; right: 8px; width: 28px; height: 28px; border-radius: 50%; background: rgba(24,24,27,0.88); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); color: #ffffff; border: 1.5px solid rgba(255,255,255,0.75); display: flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; margin: 0; outline: none; z-index: 25; box-shadow: 0 2px 10px rgba(0,0,0,0.5);" title="Xóa hình ảnh này"><svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"><line x1="2.5" y1="2.5" x2="11.5" y2="11.5" stroke="#ffffff" stroke-width="2.4"/><line x1="11.5" y1="2.5" x2="2.5" y2="11.5" stroke="#ffffff" stroke-width="2.4"/></svg></button>`;
+          span.innerHTML = `<img src="${safeSrc}" alt="${safeAlt}" class="apple-note-inline-img" style="max-width: 320px; max-height: 220px; width: auto; height: auto; object-fit: contain; border-radius: 13px; display: block; margin: 0; padding: 0; border: none; box-shadow: none; vertical-align: top; line-height: 0; cursor: zoom-in;" title="Nhấp để xem ảnh đầy đủ" /><button type="button" class="apple-img-delete-btn" style="position: absolute; top: 8px; right: 8px; width: 28px; height: 28px; border-radius: 50%; background: rgba(24,24,27,0.88); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); color: #ffffff; border: 1.5px solid rgba(255,255,255,0.75); display: flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; margin: 0; outline: none; z-index: 25; box-shadow: 0 2px 10px rgba(0,0,0,0.5);" title="Xóa hình ảnh này"><svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"><line x1="2.5" y1="2.5" x2="11.5" y2="11.5" stroke="#ffffff" stroke-width="2.4"/><line x1="11.5" y1="2.5" x2="2.5" y2="11.5" stroke="#ffffff" stroke-width="2.4"/></svg></button>`;
           img.replaceWith(span);
         } else {
           const wrapper = img.closest('.apple-img-wrapper');

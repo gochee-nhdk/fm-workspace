@@ -119,6 +119,8 @@ export const SnippingToolOverlay: React.FC<SnippingToolOverlayProps> = ({
     ctx.drawImage(img, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
 
     const croppedDataUrl = canvas.toDataURL('image/jpeg', 0.92);
+    canvas.width = 0;
+    canvas.height = 0;
     const estimatedSize = Math.round((croppedDataUrl.length - 'data:image/jpeg;base64,'.length) * 0.75);
 
     const now = new Date();
@@ -143,6 +145,8 @@ export const SnippingToolOverlay: React.FC<SnippingToolOverlayProps> = ({
 
     ctx.drawImage(img, 0, 0);
     const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+    canvas.width = 0;
+    canvas.height = 0;
     const estimatedSize = Math.round((dataUrl.length - 'data:image/jpeg;base64,'.length) * 0.75);
 
     const now = new Date();
@@ -155,16 +159,18 @@ export const SnippingToolOverlay: React.FC<SnippingToolOverlayProps> = ({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
+        e.stopPropagation();
         onCancel();
       } else if (e.key === 'Enter') {
         if (selection && selection.w >= 15 && selection.h >= 15) {
           e.preventDefault();
+          e.stopPropagation();
           handleConfirmCrop();
         }
       }
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
   }, [onCancel, selection, handleConfirmCrop]);
 
   const handleMouseDown = (e: React.MouseEvent) => {

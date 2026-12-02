@@ -530,6 +530,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     );
 
     const croppedDataUrl = cropCanvas.toDataURL('image/png');
+    cropCanvas.width = 0;
+    cropCanvas.height = 0;
     const newImg = new Image();
     newImg.crossOrigin = 'anonymous';
     newImg.onload = () => {
@@ -958,6 +960,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
 
       if (e.key === 'Escape') {
         e.preventDefault();
+        e.stopPropagation();
         if (activeInlineText) {
           commitActiveInlineText();
         } else if (activeTool !== 'select') {
@@ -1033,8 +1036,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
       }
     };
 
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
   }, [shouldRender, isExiting, activeInlineText, handleUndo, handleRedo, annotations, activeTool, selectedAnnotationId, onClose]);
 
   // Export full-res dataURL from canvas

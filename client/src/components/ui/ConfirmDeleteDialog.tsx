@@ -37,6 +37,7 @@ export const ConfirmDeleteDialog: React.FC<ConfirmDeleteDialogProps> = ({
   const loading = isLoading || internalLoading;
 
   const handleClose = () => {
+    if (loading) return;
     if (onClose) onClose();
     if (onCancel) onCancel();
   };
@@ -45,7 +46,8 @@ export const ConfirmDeleteDialog: React.FC<ConfirmDeleteDialogProps> = ({
     try {
       setInternalLoading(true);
       await onConfirm();
-      handleClose();
+      if (onClose) onClose();
+      if (onCancel) onCancel();
     } catch (err) {
       console.error(err);
     } finally {
@@ -59,6 +61,8 @@ export const ConfirmDeleteDialog: React.FC<ConfirmDeleteDialogProps> = ({
     <AppleLiquidDialog
       isOpen={isOpen}
       onClose={handleClose}
+      closeOnEsc={!loading}
+      closeOnBackdropClick={!loading}
       zIndex={10030}
       title={title}
       overlayClassName="p-3 sm:p-4"

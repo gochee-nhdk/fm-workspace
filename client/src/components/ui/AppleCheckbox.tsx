@@ -66,7 +66,7 @@ export const AppleCheckbox: React.FC<AppleCheckboxProps> = ({
         <SFCheckmark
           size={isSm ? 10 : 12}
           className={cn(
-            'stroke-[3] text-white transition-colors duration-150 ease-spring drop-shadow-xs',
+            'stroke-[3] text-white transition-[transform,opacity] duration-150 ease-spring drop-shadow-xs',
             checked ? 'opacity-100 scale-100' : 'opacity-0 scale-50'
           )}
         />

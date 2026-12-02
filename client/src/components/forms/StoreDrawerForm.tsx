@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import { StoreItem } from '@/types/workspace';
-import { SFMappinAndEllipse, SFLocationFill, SFArrowUpRightSquare } from 'sf-symbols-lib';
+import { SFMappinAndEllipse, SFLocationFill } from 'sf-symbols-lib';
 import { AppleListbox } from '@/components/ui/AppleListbox';
 import { getMapEmbedUrl } from '@/components/ui/MapPreviewModal';
 import { dataService } from '@/services/dataService';
@@ -50,8 +50,14 @@ export const StoreDrawerForm: React.FC<StoreDrawerFormProps> = ({
       setGoogleMaps('');
       setType('Standard');
     }
+    setShowMapPreview(false);
     setErrors({});
   }, [initialData, isOpen]);
+
+  const handleClose = () => {
+    if (saving) return;
+    onClose();
+  };
 
   const validate = () => {
     const errs: { storeCode?: string; address?: string } = {};
@@ -107,7 +113,7 @@ export const StoreDrawerForm: React.FC<StoreDrawerFormProps> = ({
   return (
     <Drawer
       isOpen={isOpen}
-      onClose={onClose}
+      onClose={handleClose}
       title={initialData ? 'Chỉnh sửa cửa hàng' : 'Thêm cửa hàng mới'}
       description="Quản lý mã cửa hàng, địa chỉ và định vị Google Maps"
       width="md"
