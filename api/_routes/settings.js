@@ -56,6 +56,14 @@ async function setUserSetting(userId, settingKey, plaintextValue) {
   });
 }
 
+async function deleteUserSetting(userId, settingKey) {
+  const db = await getDb();
+  await db.execute({
+    sql: 'DELETE FROM user_settings WHERE user_id = ? AND setting_key = ?',
+    args: [userId, settingKey],
+  });
+}
+
 async function getUserGeminiPool(userId) {
   const raw = await getUserSetting(userId, GEMINI_POOL_KEY);
   if (raw) {
@@ -106,7 +114,8 @@ async function handleSettingsRoute(req, res, pathname) {
     const maskedPool = pool.map((item) => ({
       ...item,
       key: item.key ? maskSecret(item.key, 6, 4) : '',
-      rawKeyPreview: item.key ? `${item.key.substring(0, 8)}...` : '',
+      rawKeyPreview:
+        item.key && item.key.length > 12 ? `${item.key.substring(0, 8)}...` : item.key ? '••••••••' : '',
     }));
     return res.status(200).json({ success: true, data: maskedPool });
   }
@@ -125,28 +134,32 @@ async function handleSettingsRoute(req, res, pathname) {
     });
 
     const now = new Date().toISOString();
-    const sanitizedPool = parsed.data.pool.map((item, idx) => {
-      let finalKey = (item.key || '').trim();
-      if (finalKey.includes('••••') && item.id && existingMap.has(item.id)) {
-        finalKey = existingMap.get(item.id);
-      }
-      return {
-        id: item.id || `key_${Date.now()}_${idx}`,
-        name: item.name || (idx === 0 ? 'Khóa chính' : `Khóa dự phòng #${idx}`),
-        key: finalKey,
-        provider: item.provider,
-        isActive: item.isActive !== false,
-        status: item.status || 'unchecked',
-        statusMessage: item.statusMessage || '',
-        model: item.model || 'gemini-2.0-flash',
-        lastCheckedAt: item.lastCheckedAt || now,
-      };
-    });
+    const sanitizedPool = parsed.data.pool
+      .map((item, idx) => {
+        let finalKey = (item.key || '').trim();
+        if (finalKey.includes('••••') && item.id && existingMap.has(item.id)) {
+          finalKey = existingMap.get(item.id);
+        }
+        return {
+          id: item.id || `key_${Date.now()}_${idx}`,
+          name: item.name || (idx === 0 ? 'Khóa chính' : `Khóa dự phòng #${idx}`),
+          key: finalKey,
+          provider: item.provider,
+          isActive: item.isActive !== false,
+          status: item.status || 'unchecked',
+          statusMessage: item.statusMessage || '',
+          model: item.model || 'gemini-2.0-flash',
+          lastCheckedAt: item.lastCheckedAt || now,
+        };
+      })
+      .filter((item) => item.key && !item.key.includes('••••'));
 
     await setUserSetting(userId, GEMINI_POOL_KEY, JSON.stringify(sanitizedPool));
     const activePrimary = sanitizedPool.find((k) => k.isActive && k.key && !k.key.includes('••••'));
     if (activePrimary) {
       await setUserSetting(userId, GEMINI_SINGLE_KEY, activePrimary.key);
+    } else {
+      await deleteUserSetting(userId, GEMINI_SINGLE_KEY);
     }
 
     return res.status(200).json({

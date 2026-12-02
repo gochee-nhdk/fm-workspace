@@ -2,22 +2,30 @@ const crypto = require('crypto');
 
 const DEV_FALLBACK_SECRET = 'dev_secret_farmers_market_local_development_only_2026';
 
+function isProductionWithoutLocalDev() {
+  return (
+    (process.env.VERCEL === '1' || Boolean(process.env.VERCEL_ENV) || process.env.NODE_ENV === 'production') &&
+    !process.env.LOCAL_DEV
+  );
+}
+
 function getJwtSecret() {
   const secret = process.env.JWT_SECRET?.trim();
   if (secret) return secret;
-  if (process.env.VERCEL === '1' || process.env.NODE_ENV === 'production') {
-    if (!process.env.LOCAL_DEV) {
-      throw new Error('[Security] JWT_SECRET environment variable is required in production.');
-    }
+  if (isProductionWithoutLocalDev()) {
+    throw new Error('[Security] JWT_SECRET environment variable is required in production.');
   }
   return DEV_FALLBACK_SECRET;
 }
 
 function getEncryptionKeyBytes() {
-  const raw =
-    process.env.ENCRYPTION_KEY?.trim() ||
-    process.env.JWT_SECRET?.trim() ||
-    DEV_FALLBACK_SECRET;
+  const raw = process.env.ENCRYPTION_KEY?.trim() || process.env.JWT_SECRET?.trim();
+  if (!raw) {
+    if (isProductionWithoutLocalDev()) {
+      throw new Error('[Security] ENCRYPTION_KEY or JWT_SECRET environment variable is required in production.');
+    }
+    return crypto.createHash('sha256').update(DEV_FALLBACK_SECRET).digest();
+  }
   return crypto.createHash('sha256').update(raw).digest();
 }
 
@@ -38,13 +46,18 @@ function decryptSecret(ciphertext) {
   if (!ciphertext.startsWith('enc:v1:')) return ciphertext;
   const parts = ciphertext.split(':');
   if (parts.length !== 5) return '';
-  const iv = Buffer.from(parts[2], 'base64');
-  const tag = Buffer.from(parts[3], 'base64');
-  const data = Buffer.from(parts[4], 'base64');
-  const key = getEncryptionKeyBytes();
-  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
-  decipher.setAuthTag(tag);
-  return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
+  try {
+    const iv = Buffer.from(parts[2], 'base64');
+    const tag = Buffer.from(parts[3], 'base64');
+    const data = Buffer.from(parts[4], 'base64');
+    if (iv.length !== 12 || tag.length !== 16) return '';
+    const key = getEncryptionKeyBytes();
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
+  } catch (_) {
+    return '';
+  }
 }
 
 function hashPassword(password) {
@@ -64,11 +77,14 @@ function verifyPassword(password, storedHash) {
   return crypto.timingSafeEqual(expectedBuf, actualBuf);
 }
 
-// Constant-time dummy check to mitigate timing-based user enumeration
-const DUMMY_SCRYPT_HASH = hashPassword('dummy_constant_time_password_2026');
+// Constant-time dummy check to mitigate timing-based user enumeration (lazy-initialized)
+let dummyScryptHash = null;
 function dummyPasswordCheck(password) {
   try {
-    verifyPassword(password || 'dummy', DUMMY_SCRYPT_HASH);
+    if (!dummyScryptHash) {
+      dummyScryptHash = hashPassword('dummy_constant_time_password_2026');
+    }
+    verifyPassword(password || 'dummy', dummyScryptHash);
   } catch (_) {}
 }
 
@@ -111,11 +127,24 @@ function verifyJwt(token) {
   }
 
   try {
-    let base64 = payloadB64.replace(/-/g, '+').replace(/_/g, '/');
-    while (base64.length % 4) base64 += '=';
-    const payload = JSON.parse(Buffer.from(base64, 'base64').toString('utf8'));
-    if (payload.exp && Date.now() >= payload.exp * 1000) {
+    const header = JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf8'));
+    if (!header || header.alg !== 'HS256') {
+      return { valid: false, error: 'Thuật toán JWT không hợp lệ' };
+    }
+
+    const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+    if (!payload || typeof payload !== 'object') {
+      return { valid: false, error: 'Nội dung payload token không hợp lệ' };
+    }
+    if (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp)) {
+      return { valid: false, error: 'Token thiếu thời hạn sử dụng hợp lệ' };
+    }
+    const nowMs = Date.now();
+    if (nowMs >= payload.exp * 1000) {
       return { valid: false, error: 'Phiên đăng nhập đã hết hạn' };
+    }
+    if (typeof payload.nbf === 'number' && Number.isFinite(payload.nbf) && nowMs < payload.nbf * 1000) {
+      return { valid: false, error: 'Token chưa có hiệu lực' };
     }
     return { valid: true, user: payload, rawToken: token };
   } catch (_) {

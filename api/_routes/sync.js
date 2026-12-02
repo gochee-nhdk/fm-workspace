@@ -2,11 +2,13 @@ const crypto = require('crypto');
 const zlib = require('zlib');
 const { z } = require('zod');
 const { getDb } = require('../_lib/db');
-const { sendError, parseZodError, verifyAuth } = require('../_lib/http');
+const { sendError, parseZodError, checkRateLimit, verifyAuth } = require('../_lib/http');
 
 // Vercel Hobby serverless request body limit is 4.5 MB
 const MAX_VERCEL_BODY_BYTES = 4.5 * 1024 * 1024;
 const MAX_STORED_PAYLOAD_BYTES = 16 * 1024 * 1024;
+const MAX_ITEM_COUNTS_BYTES = 16 * 1024;
+const SAFE_BACKUP_ID_RE = /^[a-zA-Z0-9_-]{1,120}$/;
 
 const backupBodySchema = z.object({
   backupType: z.enum(['auto', 'manual', 'snapshot']).optional().default('auto'),
@@ -22,7 +24,9 @@ function decodeStoredPayload(payload, encoding) {
   if (!payload || typeof payload !== 'string') return '';
   if (encoding === 'gzip-base64') {
     const compressedBuf = Buffer.from(payload, 'base64');
-    return zlib.gunzipSync(compressedBuf).toString('utf8');
+    return zlib
+      .gunzipSync(compressedBuf, { maxOutputLength: MAX_STORED_PAYLOAD_BYTES })
+      .toString('utf8');
   }
   return payload;
 }
@@ -55,6 +59,9 @@ async function handleSyncRoute(req, res, pathname) {
 
   // POST /sync/backup
   if (pathname === '/sync/backup' && req.method === 'POST') {
+    if (!checkRateLimit(req, res, 'sync:backup', { max: 30, windowMs: 5 * 60 * 1000, keySuffix: userId })) {
+      return;
+    }
     const parsed = backupBodySchema.safeParse(req.body || {});
     if (!parsed.success) {
       return sendError(res, 400, 'ValidationError', parseZodError(parsed.error));
@@ -62,6 +69,12 @@ async function handleSyncRoute(req, res, pathname) {
 
     const { backupType, deviceName, checksum, itemCounts, payload, payloadEncoding, isEncrypted } =
       parsed.data;
+
+    const itemCountsStr =
+      typeof itemCounts === 'string' ? itemCounts : JSON.stringify(itemCounts || {});
+    if (Buffer.byteLength(itemCountsStr, 'utf8') > MAX_ITEM_COUNTS_BYTES) {
+      return sendError(res, 400, 'ValidationError', 'Dữ liệu thống kê bản sao lưu quá lớn.');
+    }
 
     const rawPayloadStr = typeof payload === 'string' ? payload : JSON.stringify(payload);
     const incomingBytes = Buffer.byteLength(rawPayloadStr, 'utf8');
@@ -91,7 +104,15 @@ async function handleSyncRoute(req, res, pathname) {
             'Dung lượng dữ liệu giải nén vượt quá giới hạn cho phép.'
           );
         }
-      } catch (_) {
+      } catch (err) {
+        if (err && err.code === 'ERR_BUFFER_TOO_LARGE') {
+          return sendError(
+            res,
+            413,
+            'PayloadTooLarge',
+            'Dung lượng dữ liệu giải nén vượt quá giới hạn cho phép.'
+          );
+        }
         return sendError(res, 400, 'ValidationError', 'Dữ liệu nén gzip-base64 không hợp lệ.');
       }
     } else if (incomingBytes > 512 * 1024) {
@@ -103,8 +124,6 @@ async function handleSyncRoute(req, res, pathname) {
     const db = await getDb();
     const id = `backup-${crypto.randomUUID()}`;
     const now = new Date().toISOString();
-    const itemCountsStr =
-      typeof itemCounts === 'string' ? itemCounts : JSON.stringify(itemCounts || {});
 
     await db.execute({
       sql: `INSERT INTO user_backups (
@@ -170,7 +189,12 @@ async function handleSyncRoute(req, res, pathname) {
       });
     }
 
-    const decodedPayload = decodeStoredPayload(latest.payload, latest.encoding);
+    let decodedPayload;
+    try {
+      decodedPayload = decodeStoredPayload(latest.payload, latest.encoding);
+    } catch (_) {
+      return sendError(res, 500, 'BackupDecodeError', 'Không thể giải mã bản sao lưu mới nhất.');
+    }
     return res.status(200).json({
       success: true,
       data: {
@@ -218,9 +242,15 @@ async function handleSyncRoute(req, res, pathname) {
 
   // GET /sync/download/:id
   if (pathname.startsWith('/sync/download/') && req.method === 'GET') {
-    const downloadId = pathname.replace('/sync/download/', '').trim();
-    if (!downloadId) {
-      return sendError(res, 400, 'ValidationError', 'Thiếu ID bản sao lưu');
+    const rawId = pathname.slice('/sync/download/'.length).trim();
+    let downloadId = rawId;
+    try {
+      downloadId = decodeURIComponent(rawId);
+    } catch (_) {
+      return sendError(res, 400, 'ValidationError', 'ID bản sao lưu không hợp lệ');
+    }
+    if (!downloadId || !SAFE_BACKUP_ID_RE.test(downloadId)) {
+      return sendError(res, 400, 'ValidationError', 'ID bản sao lưu không hợp lệ');
     }
 
     const db = await getDb();
@@ -237,7 +267,12 @@ async function handleSyncRoute(req, res, pathname) {
       return sendError(res, 404, 'NotFound', 'Không tìm thấy bản sao lưu được yêu cầu');
     }
 
-    const decodedPayload = decodeStoredPayload(target.payload, target.encoding);
+    let decodedPayload;
+    try {
+      decodedPayload = decodeStoredPayload(target.payload, target.encoding);
+    } catch (_) {
+      return sendError(res, 500, 'BackupDecodeError', 'Không thể giải mã bản sao lưu được yêu cầu.');
+    }
     return res.status(200).json({
       success: true,
       data: {

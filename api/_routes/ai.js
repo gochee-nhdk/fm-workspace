@@ -1,8 +1,11 @@
 const { z } = require('zod');
-const { sendError, parseZodError, verifyAuth } = require('../_lib/http');
+const { hashToken } = require('../_lib/crypto');
+const { sendError, parseZodError, checkRateLimit, verifyAuth } = require('../_lib/http');
 const { getUserGeminiKeysList } = require('./settings');
 
 const serverModelCache = new Map();
+const MAX_MODEL_CACHE_SIZE = 100;
+const SAFE_MODEL_NAME_RE = /^[a-zA-Z0-9._-]{1,120}$/;
 
 const verifyKeySchema = z.object({
   apiKey: z.string().trim().max(500).optional(),
@@ -58,26 +61,33 @@ async function discoverBestGeminiModels(apiKey) {
     return ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
   }
   const cleanKey = apiKey.trim();
-  const cached = serverModelCache.get(cleanKey);
+  const cacheKey = hashToken(cleanKey);
+  const cached = serverModelCache.get(cacheKey);
   if (cached && Date.now() - cached.timestamp < 10 * 60 * 1000 && cached.models.length > 0) {
     return cached.models;
   }
 
   const foundModels = new Set();
   const endpoints = [
-    `https://generativelanguage.googleapis.com/v1beta/models?key=${cleanKey}`,
-    `https://generativelanguage.googleapis.com/v1/models?key=${cleanKey}`,
+    'https://generativelanguage.googleapis.com/v1beta/models',
+    'https://generativelanguage.googleapis.com/v1/models',
   ];
 
   for (const url of endpoints) {
     try {
-      const res = await fetch(url, { headers: { 'Content-Type': 'application/json' } });
+      const res = await fetch(url, {
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': cleanKey,
+        },
+        signal: AbortSignal.timeout(8000),
+      });
       if (res.ok) {
         const data = await res.json();
         const models = (data.models || [])
           .filter((m) => m.supportedGenerationMethods?.includes('generateContent'))
           .map((m) => (m.name || '').replace(/^models\//, ''))
-          .filter((m) => (m || '').toLowerCase().startsWith('gemini'));
+          .filter((m) => (m || '').toLowerCase().startsWith('gemini') && SAFE_MODEL_NAME_RE.test(m));
         for (const m of models) foundModels.add(m);
       }
     } catch (_) {}
@@ -88,15 +98,21 @@ async function discoverBestGeminiModels(apiKey) {
       ? sortGeminiModelsNewestFirst(Array.from(foundModels))
       : ['gemini-2.0-flash', 'gemini-2.5-flash', 'gemini-1.5-flash', 'gemini-2.0-flash-lite'];
 
-  serverModelCache.set(cleanKey, { models: finalModels, timestamp: Date.now() });
+  if (serverModelCache.size >= MAX_MODEL_CACHE_SIZE) {
+    const oldestKey = serverModelCache.keys().next().value;
+    if (oldestKey) serverModelCache.delete(oldestKey);
+  }
+  serverModelCache.set(cacheKey, { models: finalModels, timestamp: Date.now() });
   return finalModels;
 }
 
 async function resolveCandidateKeys(req, { apiKeys, apiKey }) {
   let storedUserKeys = [];
+  let isAuthenticated = false;
   try {
     const auth = await verifyAuth(req);
     if (auth.valid && auth.user?.id) {
+      isAuthenticated = true;
       storedUserKeys = await getUserGeminiKeysList(auth.user.id);
     }
   } catch (_) {}
@@ -105,7 +121,8 @@ async function resolveCandidateKeys(req, { apiKeys, apiKey }) {
     ...(Array.isArray(apiKeys) ? apiKeys : []),
     apiKey,
     ...storedUserKeys,
-    process.env.GEMINI_API_KEY,
+    // Only allow server-level GEMINI_API_KEY fallback for authenticated sessions
+    ...(isAuthenticated ? [process.env.GEMINI_API_KEY] : []),
   ];
   return Array.from(
     new Set(
@@ -118,6 +135,10 @@ async function resolveCandidateKeys(req, { apiKeys, apiKey }) {
 }
 
 async function handleAiRoute(req, res, pathname) {
+  if (!checkRateLimit(req, res, 'ai:proxy', { max: 40, windowMs: 5 * 60 * 1000 })) {
+    return;
+  }
+
   // POST /ai/verify-key
   if (pathname === '/ai/verify-key' && req.method === 'POST') {
     const parsed = verifyKeySchema.safeParse(req.body || {});
@@ -125,69 +146,68 @@ async function handleAiRoute(req, res, pathname) {
       return sendError(res, 400, 'ValidationError', parseZodError(parsed.error));
     }
 
-    const key = parsed.data.apiKey || process.env.GEMINI_API_KEY;
+    let key = parsed.data.apiKey;
+    if (!key) {
+      // Only allow fallback to server env key if authenticated
+      const auth = await verifyAuth(req).catch(() => ({ valid: false }));
+      if (auth.valid) {
+        key = process.env.GEMINI_API_KEY;
+      }
+    }
     if (!key || typeof key !== 'string' || !key.trim()) {
       return sendError(res, 400, 'ValidationError', 'Vui lòng cung cấp API key để kiểm tra');
     }
 
     const cleanKey = key.trim();
     const cleanProvider = (parsed.data.provider || '').toLowerCase().trim();
-    const model = parsed.data.model;
+    const model = parsed.data.model && SAFE_MODEL_NAME_RE.test(parsed.data.model)
+      ? parsed.data.model
+      : undefined;
 
-    // DeepSeek
-    if (
-      cleanProvider === 'deepseek' ||
-      (!cleanProvider && (cleanKey.startsWith('sk-') || /^[a-f0-9]{32}$/i.test(cleanKey)))
-    ) {
+    // Anthropic Claude (check sk-ant- before generic sk-)
+    if (cleanProvider === 'claude' || cleanProvider === 'anthropic' || (!cleanProvider && cleanKey.startsWith('sk-ant-'))) {
       try {
-        const dsModel = model || 'deepseek-chat';
-        const fetchRes = await fetch('https://api.deepseek.com/chat/completions', {
+        const claudeModel = model || 'claude-3-5-haiku-20241022';
+        const fetchRes = await fetch('https://api.anthropic.com/v1/messages', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${cleanKey}`,
+            'x-api-key': cleanKey,
+            'anthropic-version': '2023-06-01',
           },
           body: JSON.stringify({
-            model: dsModel,
-            messages: [{ role: 'user', content: 'Ping' }],
+            model: claudeModel,
             max_tokens: 5,
+            messages: [{ role: 'user', content: 'Ping' }],
           }),
+          signal: AbortSignal.timeout(10000),
         });
 
         if (fetchRes.ok) {
           return res.status(200).json({
             success: true,
-            provider: 'deepseek',
-            model: dsModel,
-            message: `Khóa API DeepSeek hoạt động chính xác! (Model: ${dsModel})`,
-          });
-        }
-        if (fetchRes.status === 429) {
-          return res.status(200).json({
-            success: false,
-            status: 'quota_exceeded',
-            provider: 'deepseek',
-            model: dsModel,
-            message: 'Hết hạn mức DeepSeek (429) — Sẵn sàng chuyển dự phòng.',
+            provider: 'claude',
+            model: claudeModel,
+            message: `Khóa API Anthropic Claude hoạt động chính xác! (Model: ${claudeModel})`,
           });
         }
         const errJson = await fetchRes.json().catch(() => ({}));
         return res.status(400).json({
           success: false,
-          provider: 'deepseek',
-          message: errJson.error?.message || `Xác thực DeepSeek thất bại (Mã lỗi ${fetchRes.status})`,
+          provider: 'claude',
+          message: errJson.error?.message || `Xác thực Claude thất bại (Mã lỗi ${fetchRes.status})`,
         });
-      } catch (dsErr) {
+      } catch (_) {
         return res.status(400).json({
           success: false,
-          provider: 'deepseek',
-          message: `Lỗi kết nối tới máy chủ DeepSeek: ${dsErr.message}`,
+          provider: 'claude',
+          message: 'Không thể kết nối tới máy chủ Anthropic.',
         });
       }
     }
 
-    // OpenAI
-    if (cleanProvider === 'openai' || cleanKey.startsWith('sk-proj-')) {
+    // OpenAI (check sk-proj- before generic sk-)
+    if (cleanProvider === 'openai' || (!cleanProvider && cleanKey.startsWith('sk-proj-'))) {
       try {
         const oaiModel = model || 'gpt-4o-mini';
         const fetchRes = await fetch('https://api.openai.com/v1/chat/completions', {
@@ -201,6 +221,7 @@ async function handleAiRoute(req, res, pathname) {
             messages: [{ role: 'user', content: 'Ping' }],
             max_tokens: 5,
           }),
+          signal: AbortSignal.timeout(10000),
         });
 
         if (fetchRes.ok) {
@@ -226,52 +247,64 @@ async function handleAiRoute(req, res, pathname) {
           provider: 'openai',
           message: errJson.error?.message || `Xác thực OpenAI thất bại (Mã lỗi ${fetchRes.status})`,
         });
-      } catch (oaiErr) {
+      } catch (_) {
         return res.status(400).json({
           success: false,
           provider: 'openai',
-          message: `Lỗi kết nối tới máy chủ OpenAI: ${oaiErr.message}`,
+          message: 'Không thể kết nối tới máy chủ OpenAI.',
         });
       }
     }
 
-    // Anthropic Claude
-    if (cleanProvider === 'claude' || cleanProvider === 'anthropic' || cleanKey.startsWith('sk-ant-')) {
+    // DeepSeek
+    if (
+      cleanProvider === 'deepseek' ||
+      (!cleanProvider && (cleanKey.startsWith('sk-') || /^[a-f0-9]{32}$/i.test(cleanKey)))
+    ) {
       try {
-        const claudeModel = model || 'claude-3-5-haiku-20241022';
-        const fetchRes = await fetch('https://api.anthropic.com/v1/messages', {
+        const dsModel = model || 'deepseek-chat';
+        const fetchRes = await fetch('https://api.deepseek.com/chat/completions', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'x-api-key': cleanKey,
-            'anthropic-version': '2023-06-01',
+            Authorization: `Bearer ${cleanKey}`,
           },
           body: JSON.stringify({
-            model: claudeModel,
-            max_tokens: 5,
+            model: dsModel,
             messages: [{ role: 'user', content: 'Ping' }],
+            max_tokens: 5,
           }),
+          signal: AbortSignal.timeout(10000),
         });
 
         if (fetchRes.ok) {
           return res.status(200).json({
             success: true,
-            provider: 'claude',
-            model: claudeModel,
-            message: `Khóa API Anthropic Claude hoạt động chính xác! (Model: ${claudeModel})`,
+            provider: 'deepseek',
+            model: dsModel,
+            message: `Khóa API DeepSeek hoạt động chính xác! (Model: ${dsModel})`,
+          });
+        }
+        if (fetchRes.status === 429) {
+          return res.status(200).json({
+            success: false,
+            status: 'quota_exceeded',
+            provider: 'deepseek',
+            model: dsModel,
+            message: 'Hết hạn mức DeepSeek (429) — Sẵn sàng chuyển dự phòng.',
           });
         }
         const errJson = await fetchRes.json().catch(() => ({}));
         return res.status(400).json({
           success: false,
-          provider: 'claude',
-          message: errJson.error?.message || `Xác thực Claude thất bại (Mã lỗi ${fetchRes.status})`,
+          provider: 'deepseek',
+          message: errJson.error?.message || `Xác thực DeepSeek thất bại (Mã lỗi ${fetchRes.status})`,
         });
-      } catch (cErr) {
+      } catch (_) {
         return res.status(400).json({
           success: false,
-          provider: 'claude',
-          message: `Lỗi kết nối tới máy chủ Anthropic: ${cErr.message}`,
+          provider: 'deepseek',
+          message: 'Không thể kết nối tới máy chủ DeepSeek.',
         });
       }
     }
@@ -279,13 +312,16 @@ async function handleAiRoute(req, res, pathname) {
     // Google Gemini
     try {
       try {
-        const listRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${cleanKey}`);
+        const listRes = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
+          headers: { 'x-goog-api-key': cleanKey },
+          signal: AbortSignal.timeout(8000),
+        });
         if (listRes.ok) {
           const data = await listRes.json();
           const models = (data.models || [])
             .filter((m) => m.supportedGenerationMethods?.includes('generateContent'))
             .map((m) => (m.name || '').replace(/^models\//, ''))
-            .filter((m) => (m || '').toLowerCase().startsWith('gemini'));
+            .filter((m) => (m || '').toLowerCase().startsWith('gemini') && SAFE_MODEL_NAME_RE.test(m));
           const sorted =
             models.length > 0
               ? sortGeminiModelsNewestFirst(models)
@@ -318,14 +354,18 @@ async function handleAiRoute(req, res, pathname) {
       } catch (_) {}
 
       const fetchRes = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${cleanKey}`,
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent',
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': cleanKey,
+          },
           body: JSON.stringify({
             contents: [{ parts: [{ text: 'OK' }] }],
             generationConfig: { maxOutputTokens: 5 },
           }),
+          signal: AbortSignal.timeout(10000),
         }
       );
 
@@ -351,11 +391,11 @@ async function handleAiRoute(req, res, pathname) {
         provider: 'gemini',
         message: `Xác thực API Key Gemini thất bại: ${errJson.error?.message || `Mã lỗi ${fetchRes.status}`}`,
       });
-    } catch (gErr) {
+    } catch (_) {
       return res.status(400).json({
         success: false,
         provider: 'gemini',
-        message: `Lỗi kết nối tới máy chủ Google Gemini: ${gErr.message}`,
+        message: 'Không thể kết nối tới máy chủ Google Gemini.',
       });
     }
   }
@@ -394,12 +434,16 @@ async function handleAiRoute(req, res, pathname) {
 
       const models = await discoverBestGeminiModels(k);
       for (const model of models) {
+        if (!SAFE_MODEL_NAME_RE.test(model)) continue;
         for (const apiVer of ['v1beta', 'v1']) {
           try {
-            const url = `https://generativelanguage.googleapis.com/${apiVer}/models/${model}:generateContent?key=${k}`;
+            const url = `https://generativelanguage.googleapis.com/${apiVer}/models/${encodeURIComponent(model)}:generateContent`;
             const fetchRes = await fetch(url, {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers: {
+                'Content-Type': 'application/json',
+                'x-goog-api-key': k,
+              },
               body: JSON.stringify({
                 contents: [
                   {
@@ -408,6 +452,7 @@ async function handleAiRoute(req, res, pathname) {
                 ],
                 generationConfig: { temperature: 0.1 },
               }),
+              signal: AbortSignal.timeout(25000),
             });
 
             if (!fetchRes.ok) {
@@ -479,6 +524,7 @@ async function handleAiRoute(req, res, pathname) {
               ],
               temperature: 0.2,
             }),
+            signal: AbortSignal.timeout(25000),
           });
           if (dsRes.ok) {
             const data = await dsRes.json();
@@ -496,17 +542,22 @@ async function handleAiRoute(req, res, pathname) {
         } else {
           const gModels = await discoverBestGeminiModels(k);
           for (const gm of gModels) {
+            if (!SAFE_MODEL_NAME_RE.test(gm)) continue;
             for (const apiVer of ['v1beta', 'v1']) {
               try {
                 const gRes = await fetch(
-                  `https://generativelanguage.googleapis.com/${apiVer}/models/${gm}:generateContent?key=${k}`,
+                  `https://generativelanguage.googleapis.com/${apiVer}/models/${encodeURIComponent(gm)}:generateContent`,
                   {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: {
+                      'Content-Type': 'application/json',
+                      'x-goog-api-key': k,
+                    },
                     body: JSON.stringify({
                       contents: [{ parts: [{ text: prompt }] }],
                       generationConfig: { temperature: 0.2 },
                     }),
+                    signal: AbortSignal.timeout(25000),
                   }
                 );
                 if (gRes.ok) {
@@ -557,12 +608,16 @@ async function handleAiRoute(req, res, pathname) {
 
     const chatModels = await discoverBestGeminiModels(validKey);
     for (const chatModel of chatModels) {
+      if (!SAFE_MODEL_NAME_RE.test(chatModel)) continue;
       for (const apiVer of ['v1beta', 'v1']) {
         try {
-          const url = `https://generativelanguage.googleapis.com/${apiVer}/models/${chatModel}:generateContent?key=${validKey}`;
+          const url = `https://generativelanguage.googleapis.com/${apiVer}/models/${encodeURIComponent(chatModel)}:generateContent`;
           const chatRes = await fetch(url, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': validKey,
+            },
             body: JSON.stringify({
               contents: [{ parts: [{ text: message }] }],
               systemInstruction: {
@@ -573,6 +628,7 @@ async function handleAiRoute(req, res, pathname) {
                 ],
               },
             }),
+            signal: AbortSignal.timeout(25000),
           });
           if (chatRes.ok) {
             const chatData = await chatRes.json();

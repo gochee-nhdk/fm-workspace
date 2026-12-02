@@ -6,6 +6,7 @@ const {
   verifyPassword,
   dummyPasswordCheck,
   signJwt,
+  verifyJwt,
   hashToken,
 } = require('../_lib/crypto');
 const {
@@ -13,6 +14,7 @@ const {
   parseZodError,
   getClientIp,
   isLoopbackIp,
+  checkRateLimit,
   verifyAuth,
 } = require('../_lib/http');
 
@@ -34,7 +36,12 @@ const googleSchema = z.object({
 const quickProfileSchema = z.object({
   email: z.string().trim().email('Email không hợp lệ. Vui lòng nhập đúng định dạng email.').max(254),
   full_name: z.string().trim().max(120).optional(),
-  avatar_url: z.string().trim().max(1000).optional(),
+  avatar_url: z
+    .string()
+    .trim()
+    .max(1000)
+    .refine((val) => !val || /^https?:\/\//i.test(val), 'URL ảnh đại diện không hợp lệ')
+    .optional(),
 });
 
 function formatUserPayload(row) {
@@ -51,6 +58,9 @@ function formatUserPayload(row) {
 async function handleAuthRoute(req, res, pathname) {
   // POST /auth/register
   if (pathname === '/auth/register' && req.method === 'POST') {
+    if (!checkRateLimit(req, res, 'auth:register', { max: 15, windowMs: 15 * 60 * 1000 })) {
+      return;
+    }
     const parsed = registerSchema.safeParse(req.body || {});
     if (!parsed.success) {
       return sendError(res, 400, 'ValidationError', parseZodError(parsed.error));
@@ -59,12 +69,12 @@ async function handleAuthRoute(req, res, pathname) {
     const cleanEmail = parsed.data.email.toLowerCase();
     const db = await getDb();
     const existingRes = await db.execute({
-      sql: 'SELECT id, password_hash FROM users WHERE email = ? LIMIT 1',
+      sql: 'SELECT id FROM users WHERE email = ? LIMIT 1',
       args: [cleanEmail],
     });
     const existing = existingRes.rows[0];
 
-    if (existing && existing.password_hash) {
+    if (existing) {
       return sendError(
         res,
         409,
@@ -81,24 +91,13 @@ async function handleAuthRoute(req, res, pathname) {
     const now = new Date().toISOString();
     const pwHash = hashPassword(parsed.data.password);
     const assignedRole = 'staff';
+    const userId = crypto.randomUUID();
 
-    let userId;
-    if (existing) {
-      userId = existing.id;
-      await db.execute({
-        sql: `UPDATE users
-              SET password_hash = ?, full_name = COALESCE(?, full_name), avatar_url = COALESCE(?, avatar_url), updated_at = ?
-              WHERE id = ?`,
-        args: [pwHash, name, avatarUrl, now, userId],
-      });
-    } else {
-      userId = crypto.randomUUID();
-      await db.execute({
-        sql: `INSERT INTO users (id, email, full_name, password_hash, role, avatar_url, is_active, created_at, updated_at)
-              VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`,
-        args: [userId, cleanEmail, name, pwHash, assignedRole, avatarUrl, now, now],
-      });
-    }
+    await db.execute({
+      sql: `INSERT INTO users (id, email, full_name, password_hash, role, avatar_url, is_active, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+      args: [userId, cleanEmail, name, pwHash, assignedRole, avatarUrl, now, now],
+    });
 
     const userPayload = {
       id: userId,
@@ -127,6 +126,9 @@ async function handleAuthRoute(req, res, pathname) {
 
   // POST /auth/login
   if (pathname === '/auth/login' && req.method === 'POST') {
+    if (!checkRateLimit(req, res, 'auth:login', { max: 20, windowMs: 15 * 60 * 1000 })) {
+      return;
+    }
     const parsed = loginSchema.safeParse(req.body || {});
     if (!parsed.success) {
       return sendError(res, 400, 'ValidationError', parseZodError(parsed.error));
@@ -140,18 +142,12 @@ async function handleAuthRoute(req, res, pathname) {
     });
     const user = userRes.rows[0];
 
-    if (!user || Number(user.is_active) === 0) {
+    if (!user || Number(user.is_active) === 0 || !user.password_hash) {
       dummyPasswordCheck(parsed.data.password);
       return sendError(res, 401, 'Unauthorized', 'Email hoặc mật khẩu không chính xác');
     }
 
-    if (!user.password_hash) {
-      const newHash = hashPassword(parsed.data.password);
-      await db.execute({
-        sql: 'UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?',
-        args: [newHash, new Date().toISOString(), user.id],
-      });
-    } else if (!verifyPassword(parsed.data.password, user.password_hash)) {
+    if (!verifyPassword(parsed.data.password, user.password_hash)) {
       return sendError(res, 401, 'Unauthorized', 'Email hoặc mật khẩu không chính xác');
     }
 
@@ -175,10 +171,19 @@ async function handleAuthRoute(req, res, pathname) {
 
   // POST /auth/google
   if (pathname === '/auth/google' && req.method === 'POST') {
+    if (!checkRateLimit(req, res, 'auth:google', { max: 20, windowMs: 15 * 60 * 1000 })) {
+      return;
+    }
     const parsed = googleSchema.safeParse(req.body || {});
     if (!parsed.success) {
       return sendError(res, 400, 'ValidationError', parseZodError(parsed.error));
     }
+
+    const expectedGoogleClientId = (
+      process.env.GOOGLE_CLIENT_ID ||
+      process.env.VITE_GOOGLE_CLIENT_ID ||
+      ''
+    ).trim();
 
     let googleProfile = null;
     try {
@@ -188,12 +193,29 @@ async function handleAuthRoute(req, res, pathname) {
       );
       if (verifyRes.ok) {
         const data = await verifyRes.json();
-        if (data.email && data.sub && (data.email_verified === true || data.email_verified === 'true')) {
+        const validIssuer =
+          data.iss === 'https://accounts.google.com' || data.iss === 'accounts.google.com';
+        const notExpired = data.exp && Number(data.exp) * 1000 > Date.now();
+        const validAudience =
+          !expectedGoogleClientId || String(data.aud || '').trim() === expectedGoogleClientId;
+        const safePicture =
+          typeof data.picture === 'string' && /^https:\/\//i.test(data.picture)
+            ? data.picture
+            : null;
+
+        if (
+          validIssuer &&
+          notExpired &&
+          validAudience &&
+          data.email &&
+          data.sub &&
+          (data.email_verified === true || data.email_verified === 'true')
+        ) {
           googleProfile = {
             sub: String(data.sub),
             email: String(data.email).toLowerCase().trim(),
             name: data.name || String(data.email).split('@')[0],
-            picture: data.picture || null,
+            picture: safePicture,
           };
         }
       }
@@ -362,17 +384,25 @@ async function handleAuthRoute(req, res, pathname) {
       const token = authHeader.slice(7).trim();
       if (token) {
         try {
-          const auth = await verifyAuth(req);
-          const db = await getDb();
-          const tokenHash = hashToken(token);
-          const expiresAt = auth.user?.exp
-            ? new Date(auth.user.exp * 1000).toISOString()
-            : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
-          await db.execute({
-            sql: `INSERT OR IGNORE INTO revoked_tokens (token_hash, user_id, expires_at, created_at)
-                  VALUES (?, ?, ?, ?)`,
-            args: [tokenHash, auth.user?.id || null, expiresAt, new Date().toISOString()],
-          });
+          const check = verifyJwt(token);
+          if (check.valid && check.user) {
+            const db = await getDb();
+            const tokenHash = hashToken(token);
+            const nowIso = new Date().toISOString();
+            const expiresAt = check.user.exp
+              ? new Date(check.user.exp * 1000).toISOString()
+              : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+            await db.execute({
+              sql: `INSERT OR IGNORE INTO revoked_tokens (token_hash, user_id, expires_at, created_at)
+                    VALUES (?, ?, ?, ?)`,
+              args: [tokenHash, check.user.id || null, expiresAt, nowIso],
+            });
+            // Prune expired revocations so the table stays bounded
+            await db.execute({
+              sql: 'DELETE FROM revoked_tokens WHERE expires_at < ?',
+              args: [nowIso],
+            });
+          }
         } catch (_) {}
       }
     }

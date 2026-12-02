@@ -1,4 +1,4 @@
-const { checkDbHealth } = require('./_lib/db');
+const { checkDbHealth, isHostedEnvironment } = require('./_lib/db');
 const {
   sanitizeObject,
   applyCorsAndSecurityHeaders,
@@ -9,6 +9,8 @@ const { handleSettingsRoute } = require('./_routes/settings');
 const { handleAiRoute } = require('./_routes/ai');
 const { handleNotificationsRoute } = require('./_routes/notifications');
 const { handleSyncRoute } = require('./_routes/sync');
+
+const MAX_RAW_BODY_BYTES = 5 * 1024 * 1024;
 
 function resolvePathname(req, forcedPath) {
   let pathname = forcedPath || '';
@@ -29,6 +31,9 @@ function resolvePathname(req, forcedPath) {
   if (!pathname.startsWith('/')) {
     pathname = '/' + pathname;
   }
+  if (pathname.length > 1) {
+    pathname = pathname.replace(/\/+$/, '');
+  }
   return pathname;
 }
 
@@ -46,8 +51,11 @@ module.exports = async function handler(req, res, forcedPath) {
     return sendError(res, 403, 'Forbidden', 'Origin không nằm trong danh sách cho phép');
   }
 
-  // Parse string body if received as raw text
+  // Parse string body if received as raw text (with size guard)
   if (req.body && typeof req.body === 'string') {
+    if (Buffer.byteLength(req.body, 'utf8') > MAX_RAW_BODY_BYTES) {
+      return sendError(res, 413, 'PayloadTooLarge', 'Dung lượng yêu cầu vượt quá giới hạn cho phép');
+    }
     try {
       req.body = JSON.parse(req.body);
     } catch (_) {
@@ -119,11 +127,12 @@ module.exports = async function handler(req, res, forcedPath) {
     );
   } catch (error) {
     console.error('API Serverless Error:', error?.message || error);
+    const hideDetails = isHostedEnvironment();
     return sendError(
       res,
       500,
-      error?.name || 'ServerError',
-      error?.message || 'Lỗi xử lý yêu cầu phía máy chủ'
+      hideDetails ? 'ServerError' : error?.name || 'ServerError',
+      hideDetails ? 'Lỗi xử lý yêu cầu phía máy chủ' : error?.message || 'Lỗi xử lý yêu cầu phía máy chủ'
     );
   }
 };
