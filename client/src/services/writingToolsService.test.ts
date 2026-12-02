@@ -4,6 +4,9 @@ import {
   localTransform,
   WritingToolAction,
   sanitizeAiWritingOutput,
+  isStableFlashGeminiModel,
+  sortGeminiModelsNewestFirst,
+  extractGeminiCandidateText,
 } from './writingToolsService.js';
 
 let passed = 0;
@@ -212,6 +215,111 @@ Kiểm tra tiến độ giao hàng trước 17h.`;
     sanitized77.includes('Chúng tôi xin gửi Quý Công ty đơn đặt hàng số PO-123.') &&
     sanitized77.includes('Kính mong Quý Công ty kiểm tra và phản hồi xác nhận.'),
     'Sanitizer extracts replacement text into a complete coherent document'
+  );
+
+  // Case 7.8: Exact leaked prompt pattern (* Input text:, * Task:, * Constraint 1:, <think>...</think>)
+  const rawLeakedPromptAndThink = `<think>
+Let's analyze the user's request step by step.
+We need to proofread the Vietnamese sentence carefully.
+</think>
+* Input text: "gủi báo cáp tồn kho cho ncc"
+* Task: Proofread Vietnamese spelling
+* Constraint 1: Return only the final text
+* Constraint 2: Do not add explanations
+
+Gửi báo cáo tồn kho cho nhà cung cấp.`;
+  const sanitized78 = sanitizeAiWritingOutput(rawLeakedPromptAndThink);
+  assert(
+    sanitized78 === 'Gửi báo cáo tồn kho cho nhà cung cấp.',
+    'Sanitizer strips <think> blocks and leaked * Input text: / * Task: / * Constraint lines'
+  );
+  assert(!sanitized78.includes('<think>'), 'Sanitizer removes <think> tags');
+  assert(!sanitized78.includes('* Input text:'), 'Sanitizer removes * Input text: line');
+  assert(!sanitized78.includes('* Task:'), 'Sanitizer removes * Task: line');
+
+  // Case 7.9: Blank line normalization
+  const rawExcessiveBlanks = 'Đoạn một.\n\n\n\nĐoạn hai.';
+  const sanitized79 = sanitizeAiWritingOutput(rawExcessiveBlanks);
+  assert(
+    sanitized79 === 'Đoạn một.\n\nĐoạn hai.',
+    'Sanitizer normalizes 3+ consecutive newlines to double newline'
+  );
+
+  // Test 8: Stable Flash Model Filtering & Sorting
+  console.log('\n--- TEST GROUP 8: Stable Flash Model Filtering & Sorting ---');
+  const mixedModels = [
+    'gemini-2.5-pro',
+    'gemini-2.5-flash-preview-05-20',
+    'gemini-2.0-flash-exp',
+    'gemini-2.0-flash-thinking-exp-01-21',
+    'gemini-2.5-flash-preview-tts',
+    'gemini-2.0-flash-preview-image-generation',
+    'gemini-2.0-flash-live-001',
+    'gemini-embedding-001',
+    'gemini-robotics-er-1.5-preview',
+    'gemini-2.5-computer-use-preview',
+    'gemini-2.0-flash-lite',
+    'gemini-2.0-flash',
+    'gemini-2.5-flash-lite',
+    'gemini-2.5-flash',
+    'gemini-1.5-flash',
+  ];
+
+  assert(isStableFlashGeminiModel('gemini-2.5-flash'), 'Accepts gemini-2.5-flash');
+  assert(isStableFlashGeminiModel('gemini-2.0-flash'), 'Accepts gemini-2.0-flash');
+  assert(isStableFlashGeminiModel('gemini-2.0-flash-lite'), 'Accepts gemini-2.0-flash-lite');
+  assert(!isStableFlashGeminiModel('gemini-2.5-flash-preview-05-20'), 'Excludes preview models');
+  assert(!isStableFlashGeminiModel('gemini-2.0-flash-exp'), 'Excludes exp models');
+  assert(!isStableFlashGeminiModel('gemini-2.0-flash-thinking-exp'), 'Excludes thinking models');
+  assert(!isStableFlashGeminiModel('gemini-2.5-pro'), 'Excludes pro models');
+  assert(!isStableFlashGeminiModel('gemini-2.5-flash-tts'), 'Excludes tts models');
+  assert(!isStableFlashGeminiModel('gemini-2.0-flash-image'), 'Excludes image models');
+  assert(!isStableFlashGeminiModel('gemini-2.0-flash-live-001'), 'Excludes live models');
+  assert(!isStableFlashGeminiModel('gemini-embedding-001'), 'Excludes embedding models');
+  assert(!isStableFlashGeminiModel('gemini-robotics-er-1.5'), 'Excludes robotics models');
+  assert(!isStableFlashGeminiModel('gemini-2.5-flash-computer-use'), 'Excludes computer-use models');
+
+  const sortedStable = sortGeminiModelsNewestFirst(mixedModels);
+  assert(
+    JSON.stringify(sortedStable) ===
+      JSON.stringify([
+        'gemini-2.5-flash',
+        'gemini-2.5-flash-lite',
+        'gemini-2.0-flash',
+        'gemini-2.0-flash-lite',
+        'gemini-1.5-flash',
+      ]),
+    `sortGeminiModelsNewestFirst filters & orders stable Flash models correctly: ${JSON.stringify(sortedStable)}`
+  );
+
+  // Test 9: Extracting non-thought parts from Gemini candidates
+  console.log('\n--- TEST GROUP 9: Gemini Candidate Thought-Part Filtering ---');
+  const candidateWithThought = {
+    candidates: [
+      {
+        content: {
+          parts: [
+            { thought: true, text: 'Internal chain-of-thought reasoning that must not leak.' },
+            { text: 'Báo cáo tồn kho đã hoàn tất.' },
+            { thought: true, text: 'Double-checking formatting.' },
+            { text: ' Sẵn sàng gửi duyệt.' },
+          ],
+        },
+      },
+    ],
+  };
+  const extractedText = extractGeminiCandidateText(candidateWithThought);
+  assert(
+    extractedText === 'Báo cáo tồn kho đã hoàn tất. Sẵn sàng gửi duyệt.',
+    `extractGeminiCandidateText ignores thought parts and concatenates visible text: "${extractedText}"`
+  );
+  assert(
+    extractGeminiCandidateText({ candidates: [{ content: { parts: [{ thought: true, text: 'only thought' }] } }] }) === '',
+    'extractGeminiCandidateText returns empty string when only thought parts exist'
+  );
+  assert(
+    extractGeminiCandidateText(null) === '',
+    'extractGeminiCandidateText safely handles null/malformed response'
   );
 
   console.log(`\n=== TỔNG KẾT KIỂM THỬ WRITING TOOLS: ${passed} ĐẠT, ${failed} THẤT BẠI ===`);

@@ -39,40 +39,63 @@ export const sanitizeAiWritingOutput = (rawText: string): string => {
   if (!rawText || typeof rawText !== 'string') return '';
   let text = rawText.trim();
 
+  // 0. Strip <think>...</think> reasoning blocks (closed or truncated)
+  text = text
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/<think>[\s\S]*$/gi, '')
+    .trim();
+
   // 1. Remove outer markdown code fence if wrapped
   if (text.startsWith('```') && text.endsWith('```')) {
     text = text.replace(/^```[a-zA-Z]*\n?/, '').replace(/\n?```$/, '').trim();
   }
 
-  // 2. Check for meta analysis blocks containing Input / Goal / Constraint / Analysis / Output / Result
-  const metaRegex = /(?:^|\n)(?:[*•-]\s*)?(?:\*{1,2})?(?:Input|Goal|Constraints?|Constraint\s*\d+|Analysis|Target|Context|Instruction|Yêu cầu|Mục tiêu|Ràng buộc|Phân tích)(?:\*{1,2})?\s*:/i;
+  // 2. Check for meta analysis blocks containing Input text / Input / Task / Goal / Constraint / Analysis / Output / Result
+  const metaHeaderPattern =
+    '(?:Input(?:\\s+text)?|Task|Goal|Constraints?|Constraint\\s*\\d+|Analysis|Reasoning|Target|Context|Instruction|Yêu cầu|Mục tiêu|Ràng buộc|Phân tích)';
+  const metaRegex = new RegExp(
+    `(?:^|\\n)(?:[*•-]\\s*)?(?:\\*{1,2})?${metaHeaderPattern}(?:\\*{1,2})?\\s*:`,
+    'i'
+  );
 
   if (metaRegex.test(text)) {
     // Check if there is an explicit "Output:", "Result:", "Kết quả:" label after the meta section
-    const outputMatch = text.match(/(?:^|\n)(?:[*•-]\s*)?(?:\*{1,2})?(?:Output|Result|Processed Text|Văn bản sau khi xử lý|Kết quả)(?:\*{1,2})?\s*:\s*([\s\S]+)$/i);
+    const outputMatch = text.match(
+      /(?:^|\n)(?:[*•-]\s*)?(?:\*{1,2})?(?:Output|Result|Final\s+(?:Text|Output|Result)|Processed\s+Text|Văn bản sau khi xử lý|Kết quả)(?:\*{1,2})?\s*:\s*([\s\S]+)$/i
+    );
     if (outputMatch && outputMatch[1]?.trim()) {
       text = outputMatch[1].trim();
     } else {
       // Split by lines and filter out any lines that are part of the meta analysis preamble
+      const metaLineRe = new RegExp(
+        `^(?:[*•-]\\s*)?(?:\\*{1,2})?${metaHeaderPattern}(?:\\*{1,2})?\\s*:`,
+        'i'
+      );
+      const outputLineRe =
+        /^(?:[*•-]\s*)?(?:\*{1,2})?(?:Output|Result|Final\s+(?:Text|Output|Result)|Processed\s+Text|Kết quả)(?:\*{1,2})?\s*:\s*/i;
       const lines = text.split('\n');
       const filteredLines: string[] = [];
       let skippingMetaBlock = true;
 
       for (const line of lines) {
         const trimmedLine = line.trim();
-        // Check if line starts a meta item
-        if (/^(?:[*•-]\s*)?(?:\*{1,2})?(?:Input|Goal|Constraints?|Constraint\s*\d+|Analysis|Target|Context|Instruction|Yêu cầu|Mục tiêu|Ràng buộc|Phân tích)(?:\*{1,2})?\s*:/i.test(trimmedLine)) {
+        if (metaLineRe.test(trimmedLine)) {
           skippingMetaBlock = true;
           continue;
         }
         // If line is another meta-list sub-item or constraint continuation
-        if (skippingMetaBlock && /^(?:[*•-]\s*)?(?:\*{1,2})?(?:Ensure|Maintain|Do not|Keep|Only|Giữ|Không|Chỉ)(?:\*{1,2})?/i.test(trimmedLine)) {
+        if (
+          skippingMetaBlock &&
+          /^(?:[*•-]\s*)?(?:\*{1,2})?(?:Ensure|Maintain|Do not|Keep|Only|No\s+|Must\s+|Language:|Tone:|Format:|Giữ|Không|Chỉ)(?:\*{1,2})?/i.test(
+            trimmedLine
+          )
+        ) {
           continue;
         }
         // If line starts with "Output:" or "Result:"
-        if (/^(?:[*•-]\s*)?(?:\*{1,2})?(?:Output|Result|Processed Text|Kết quả)(?:\*{1,2})?\s*:\s*/i.test(trimmedLine)) {
+        if (outputLineRe.test(trimmedLine)) {
           skippingMetaBlock = false;
-          const cleanedLine = trimmedLine.replace(/^(?:[*•-]\s*)?(?:\*{1,2})?(?:Output|Result|Processed Text|Kết quả)(?:\*{1,2})?\s*:\s*/i, '');
+          const cleanedLine = trimmedLine.replace(outputLineRe, '');
           if (cleanedLine) filteredLines.push(cleanedLine);
           continue;
         }
@@ -81,6 +104,8 @@ export const sanitizeAiWritingOutput = (rawText: string): string => {
         if (trimmedLine.length > 0) {
           skippingMetaBlock = false;
           filteredLines.push(line);
+        } else if (!skippingMetaBlock && filteredLines.length > 0) {
+          filteredLines.push('');
         }
       }
       if (filteredLines.length > 0) {
@@ -134,7 +159,13 @@ export const sanitizeAiWritingOutput = (rawText: string): string => {
     }
   }
 
-  return text.trim();
+  // 6. Normalize trailing spaces and excessive blank lines
+  text = text
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+  return text;
 };
 
 export const detectProvider = (key: string): AIProvider => {
@@ -410,9 +441,30 @@ export const freeTranslate = async (text: string, targetLang: 'vi' | 'en'): Prom
   return offlineDictionaryTranslate(trimmed, targetLang);
 };
 
+const BACKEND_TIMEOUT_MS = 20_000;
+const BACKEND_UNAVAILABLE_TTL_MS = 5 * 60 * 1000;
+let backendUnavailableUntil = 0;
+
+const isBackendTemporarilyUnavailable = (): boolean => Date.now() < backendUnavailableUntil;
+
+const markBackendUnavailableIfAppropriate = (err: any): void => {
+  const status = err?.response?.status;
+  const code = err?.code;
+  if (
+    status === 404 ||
+    status === 502 ||
+    status === 503 ||
+    !err?.response ||
+    code === 'ERR_NETWORK' ||
+    code === 'ECONNREFUSED'
+  ) {
+    backendUnavailableUntil = Date.now() + BACKEND_UNAVAILABLE_TTL_MS;
+  }
+};
+
 /**
  * Call backend AI proxy endpoint (/api/ai/writing-tool)
- * Benefit: Zero CORS issues, uses Google GenAI SDK, supports multiple backup keys failover
+ * Benefit: Zero CORS issues, server-side failover, 20s timeout & 5m circuit breaker on 404/network error
  */
 const callBackendWritingTool = async (
   text: string,
@@ -420,40 +472,103 @@ const callBackendWritingTool = async (
   apiKeys?: string[],
   signal?: AbortSignal
 ): Promise<{ result: string; usedKeyIndex?: number; fallbackKeyUsed?: boolean }> => {
-  const res = await api.post(
-    '/ai/writing-tool',
-    {
-      text,
-      action,
-      apiKeys: apiKeys && apiKeys.length > 0 ? apiKeys : undefined,
-      apiKey: apiKeys?.[0] || undefined,
-    },
-    { signal }
-  );
-  if (res.data?.success && res.data?.result) {
-    return {
-      result: res.data.result.trim(),
-      usedKeyIndex: res.data.usedKeyIndex,
-      fallbackKeyUsed: res.data.fallbackKeyUsed,
-    };
+  if (isBackendTemporarilyUnavailable()) {
+    throw new Error('Backend AI temporarily unavailable');
   }
-  throw new Error(res.data?.message || 'Không thể tạo nội dung từ máy chủ AI');
+  try {
+    const res = await api.post(
+      '/ai/writing-tool',
+      {
+        text,
+        action,
+        apiKeys: apiKeys && apiKeys.length > 0 ? apiKeys : undefined,
+        apiKey: apiKeys?.[0] || undefined,
+      },
+      { signal, timeout: BACKEND_TIMEOUT_MS }
+    );
+    if (res.data?.success && res.data?.result) {
+      backendUnavailableUntil = 0;
+      return {
+        result: res.data.result.trim(),
+        usedKeyIndex: res.data.usedKeyIndex,
+        fallbackKeyUsed: res.data.fallbackKeyUsed,
+      };
+    }
+    throw new Error(res.data?.message || 'Không thể tạo nội dung từ máy chủ AI');
+  } catch (err: any) {
+    if (!signal?.aborted) {
+      markBackendUnavailableIfAppropriate(err);
+    }
+    throw err;
+  }
+};
+
+const EXCLUDED_GEMINI_MODEL_TOKENS = [
+  'preview',
+  'exp',
+  'thinking',
+  'pro',
+  'tts',
+  'image',
+  'live',
+  'embedding',
+  'robotics',
+  'computer-use',
+];
+
+const FALLBACK_STABLE_FLASH_MODELS = [
+  'gemini-2.5-flash',
+  'gemini-2.0-flash',
+  'gemini-2.0-flash-lite',
+];
+
+/**
+ * Chỉ chấp nhận các mô hình Gemini Flash ổn định (gemini-2.5-flash, gemini-2.0-flash, *-flash-lite).
+ * Loại bỏ preview, exp, thinking, pro, tts, image, live, embedding, robotics, computer-use.
+ */
+export const isStableFlashGeminiModel = (name: string): boolean => {
+  if (!name || typeof name !== 'string') return false;
+  const clean = name.trim();
+  if (!/^[a-zA-Z0-9._-]{1,120}$/.test(clean)) return false;
+  const lower = clean.toLowerCase();
+  if (!lower.startsWith('gemini-')) return false;
+  if (!lower.includes('flash')) return false;
+  return !EXCLUDED_GEMINI_MODEL_TOKENS.some((token) => lower.includes(token));
 };
 
 /**
- * Call Gemini API directly from browser if key is set
+ * Trích xuất văn bản thuần từ phản hồi Gemini candidates, bỏ qua hoàn toàn các thought parts.
+ */
+export const extractGeminiCandidateText = (data: any): string => {
+  const parts = data?.candidates?.[0]?.content?.parts;
+  if (!Array.isArray(parts)) return '';
+  return parts
+    .filter((p: any) => p && !p.thought && typeof p.text === 'string')
+    .map((p: any) => p.text)
+    .join('')
+    .trim();
+};
+
+const buildGeminiGenerationConfig = (
+  model: string,
+  options: { temperature?: number; maxOutputTokens?: number; responseMimeType?: string } = {}
+) => {
+  const { temperature = 0.2, maxOutputTokens = 2048, responseMimeType } = options;
+  const is25 = /^gemini-2\.5/i.test(model || '');
+  return {
+    temperature,
+    ...(maxOutputTokens ? { maxOutputTokens } : {}),
+    ...(responseMimeType ? { responseMimeType } : {}),
+    ...(is25 ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+  };
+};
+
 /**
- * Sắp xếp danh sách mô hình Gemini theo thứ tự mới nhất (phiên bản cao nhất trước, ưu tiên Flash cho tốc độ)
+ * Lọc các mô hình Gemini Flash ổn định và sắp xếp theo phiên bản mới nhất trước (2.5 > 2.0 > 1.5, non-lite trước lite).
  */
 export const sortGeminiModelsNewestFirst = (models: string[]): string[] => {
-  return [...models].sort((a, b) => {
-    // Ưu tiên gemini-2.0-flash lên hàng đầu vì đây là mô hình GA chính thức của Google,
-    // tốc độ xử lý nhanh nhất và có hạn mức miễn phí 15 RPM / 1500 RPD rộng rãi nhất
-    const isA20Flash = a.toLowerCase() === 'gemini-2.0-flash';
-    const isB20Flash = b.toLowerCase() === 'gemini-2.0-flash';
-    if (isA20Flash && !isB20Flash) return -1;
-    if (!isA20Flash && isB20Flash) return 1;
-
+  const stable = Array.from(new Set((models || []).filter(isStableFlashGeminiModel)));
+  return stable.sort((a, b) => {
     const extractVersion = (name: string): number => {
       const match = name.match(/gemini-(\d+(?:\.\d+)?)/i) || name.match(/(\d+(?:\.\d+)?)/);
       return match ? parseFloat(match[1]) : 0;
@@ -461,13 +576,17 @@ export const sortGeminiModelsNewestFirst = (models: string[]): string[] => {
     const verA = extractVersion(a);
     const verB = extractVersion(b);
     if (verB !== verA) {
-      return verB - verA; // Phiên bản cao hơn ưu tiên trước (VD: 2.5 > 2.0 > 1.5)
+      return verB - verA;
     }
-    // Nếu cùng phiên bản, ưu tiên dòng Flash cho tác vụ thời gian thực
-    const isFlashA = a.toLowerCase().includes('flash') ? 1 : 0;
-    const isFlashB = b.toLowerCase().includes('flash') ? 1 : 0;
-    if (isFlashB !== isFlashA) {
-      return isFlashB - isFlashA;
+    const aIsLite = a.toLowerCase().includes('lite') ? 1 : 0;
+    const bIsLite = b.toLowerCase().includes('lite') ? 1 : 0;
+    if (aIsLite !== bIsLite) {
+      return aIsLite - bIsLite;
+    }
+    const aIsCanonical = /^gemini-\d+(?:\.\d+)?-flash(?:-lite)?$/i.test(a) ? 0 : 1;
+    const bIsCanonical = /^gemini-\d+(?:\.\d+)?-flash(?:-lite)?$/i.test(b) ? 0 : 1;
+    if (aIsCanonical !== bIsCanonical) {
+      return aIsCanonical - bIsCanonical;
     }
     return a.localeCompare(b);
   });
@@ -476,13 +595,12 @@ export const sortGeminiModelsNewestFirst = (models: string[]): string[] => {
 const dynamicModelCache = new Map<string, { models: string[]; timestamp: number }>();
 
 /**
- * Tự động truy vấn và nhận diện mô hình mới nhất của từng API Key từ Google ModelService,
- * không ràng buộc vào bất kỳ model cố định nào.
+ * Tự động truy vấn và nhận diện mô hình Flash ổn định mới nhất của từng API Key từ Google ModelService.
  */
 export const discoverBestFlashModels = async (apiKey: string): Promise<string[]> => {
   const cleanKey = apiKey.trim();
   if (!cleanKey || cleanKey.includes('••••')) {
-    return ['gemini-2.0-flash', 'gemini-1.5-flash', 'gemini-2.0-flash-lite'];
+    return [...FALLBACK_STABLE_FLASH_MODELS];
   }
 
   // Tận dụng cache ngắn hạn (10 phút) tránh gọi thừa
@@ -490,12 +608,6 @@ export const discoverBestFlashModels = async (apiKey: string): Promise<string[]>
   if (cached && Date.now() - cached.timestamp < 10 * 60 * 1000) {
     return cached.models;
   }
-
-  const fallbackFlashModels = [
-    'gemini-2.0-flash',
-    'gemini-1.5-flash',
-    'gemini-2.0-flash-lite',
-  ];
 
   try {
     const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${cleanKey}`);
@@ -505,7 +617,7 @@ export const discoverBestFlashModels = async (apiKey: string): Promise<string[]>
       const supported = models
         .filter((m) => m.supportedGenerationMethods?.includes('generateContent'))
         .map((m) => m.name?.replace(/^models\//, ''))
-        .filter((name: string) => Boolean(name) && !name.includes('2.5') && !name.includes('preview') && !name.includes('pro'));
+        .filter((name: string) => isStableFlashGeminiModel(name));
 
       if (supported.length > 0) {
         const sorted = sortGeminiModelsNewestFirst(supported);
@@ -524,14 +636,19 @@ export const discoverBestFlashModels = async (apiKey: string): Promise<string[]>
 
   let preferred: string | null = null;
   try {
-    preferred = localStorage.getItem('gemini_preferred_model');
+    const rawPreferred = localStorage.getItem('gemini_preferred_model');
+    if (rawPreferred && isStableFlashGeminiModel(rawPreferred)) {
+      preferred = rawPreferred;
+    }
   } catch (_) {}
 
-  return preferred ? [preferred, ...fallbackFlashModels.filter((m) => m !== preferred)] : fallbackFlashModels;
+  return preferred
+    ? [preferred, ...FALLBACK_STABLE_FLASH_MODELS.filter((m) => m !== preferred)]
+    : [...FALLBACK_STABLE_FLASH_MODELS];
 };
 
 /**
- * Direct Gemini API call from client with dynamic Flash model fallback
+ * Direct Gemini API call from client with dynamic stable Flash model fallback
  */
 const callGeminiApi = async (
   prompt: string,
@@ -544,11 +661,16 @@ const callGeminiApi = async (
   }
   let preferredModel: string | null = null;
   try {
-    preferredModel = localStorage.getItem('gemini_preferred_model');
+    const rawPreferred = localStorage.getItem('gemini_preferred_model');
+    if (rawPreferred && isStableFlashGeminiModel(rawPreferred)) {
+      preferredModel = rawPreferred;
+    }
   } catch (_) {}
 
   const discoveredModels = await discoverBestFlashModels(apiKey);
-  const models = Array.from(new Set([preferredModel, ...discoveredModels])).filter(Boolean) as string[];
+  const models = Array.from(new Set([preferredModel, ...discoveredModels]))
+    .filter((m): m is string => typeof m === 'string' && isStableFlashGeminiModel(m))
+    .slice(0, 3);
   let lastError: Error | null = null;
 
   for (const model of models) {
@@ -569,10 +691,10 @@ const callGeminiApi = async (
                 },
               }
             : {}),
-          generationConfig: {
+          generationConfig: buildGeminiGenerationConfig(model, {
             temperature: 0.2,
             maxOutputTokens: 2048,
-          },
+          }),
         }),
         signal,
       });
@@ -583,8 +705,11 @@ const callGeminiApi = async (
       }
 
       const data = await response.json();
-      const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+      const text = extractGeminiCandidateText(data);
       if (!text) throw new Error('Không nhận được nội dung từ Gemini');
+      try {
+        localStorage.setItem('gemini_preferred_model', model);
+      } catch (_) {}
       return sanitizeAiWritingOutput(text);
     } catch (err: any) {
       lastError = err;
@@ -614,13 +739,13 @@ export const testGeminiApiKey = async (
       const supported = models
         .filter((m) => m.supportedGenerationMethods?.includes('generateContent'))
         .map((m) => m.name?.replace(/^models\//, ''))
-        .filter((m) => m && m.toLowerCase().startsWith('gemini'));
+        .filter((m) => isStableFlashGeminiModel(m));
 
       const sorted = supported.length > 0
         ? sortGeminiModelsNewestFirst(supported)
-        : ['gemini-2.0-flash', 'gemini-2.5-flash', 'gemini-1.5-flash'];
+        : [...FALLBACK_STABLE_FLASH_MODELS];
 
-      const bestModel = sorted[0] || 'gemini-2.0-flash';
+      const bestModel = sorted[0] || 'gemini-2.5-flash';
       try {
         localStorage.setItem('gemini_preferred_model', bestModel);
       } catch (_) {}
@@ -1491,7 +1616,10 @@ export const extractTextFromImageDirect = async (
               ],
             },
           ],
-          generationConfig: { temperature: 0.1 },
+          generationConfig: buildGeminiGenerationConfig(model, {
+            temperature: 0.1,
+            maxOutputTokens: 4096,
+          }),
         }),
         signal,
       });
@@ -1503,7 +1631,7 @@ export const extractTextFromImageDirect = async (
       }
 
       const data = await res.json();
-      const extracted = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '';
+      const extracted = extractGeminiCandidateText(data);
       return extracted;
     } catch (err: any) {
       if (signal?.aborted) throw err;
@@ -1613,4 +1741,119 @@ export const extractTextFromImageWithFailover = async (
   }
 
   throw new Error(lastErr || 'Không thể trích xuất văn bản từ ảnh qua các khóa API hiện có');
+};
+
+const parseRefinedOcrLinesResponse = (rawText: string, expectedLength: number): string[] | null => {
+  if (!rawText || typeof rawText !== 'string') return null;
+  let cleaned = rawText.trim();
+  if (cleaned.startsWith('```') && cleaned.endsWith('```')) {
+    cleaned = cleaned.replace(/^```[a-zA-Z]*\n?/, '').replace(/\n?```$/, '').trim();
+  }
+  try {
+    const parsed = JSON.parse(cleaned);
+    const arr = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.lines) ? parsed.lines : null;
+    if (!arr || arr.length !== expectedLength) return null;
+    if (!arr.every((item: any) => typeof item === 'string')) return null;
+    return arr;
+  } catch (_) {
+    return null;
+  }
+};
+
+/**
+ * Hiệu đính dấu tiếng Việt & lỗi chính tả OCR theo từng dòng cho Live Text.
+ * Luôn đảm bảo trả về mảng có ĐÚNG số phần tử bằng đầu vào để không lệch bounding box.
+ * Trả về `null` một cách êm ái nếu không có API key hoặc có lỗi để Live Text không bị gián đoạn.
+ */
+export const refineOcrLinesWithAi = async (
+  lines: string[],
+  signal?: AbortSignal
+): Promise<string[] | null> => {
+  if (signal?.aborted) return null;
+  if (!Array.isArray(lines) || lines.length === 0 || lines.length > 200) return null;
+
+  const activeKeys = getActiveGeminiKeys();
+  const geminiKeyItems = activeKeys.filter(
+    (k) =>
+      k.provider === 'gemini' ||
+      k.key.trim().startsWith('AIzaSy') ||
+      k.key.trim().startsWith('AQ.') ||
+      !k.key.trim().startsWith('sk-')
+  );
+  const rawGeminiKeys = geminiKeyItems.map((k) => k.key.trim()).filter(Boolean);
+
+  // Tier 1: Backend proxy (/api/ai/refine-ocr-lines) unless marked unavailable
+  if (!isBackendTemporarilyUnavailable()) {
+    try {
+      const res = await api.post(
+        '/ai/refine-ocr-lines',
+        {
+          lines,
+          apiKeys: rawGeminiKeys.length > 0 ? rawGeminiKeys : undefined,
+          apiKey: rawGeminiKeys[0] || undefined,
+        },
+        { signal, timeout: BACKEND_TIMEOUT_MS }
+      );
+      if (
+        res.data?.success &&
+        Array.isArray(res.data.lines) &&
+        res.data.lines.length === lines.length &&
+        res.data.lines.every((l: any) => typeof l === 'string')
+      ) {
+        backendUnavailableUntil = 0;
+        return res.data.lines;
+      }
+    } catch (err: any) {
+      if (signal?.aborted) return null;
+      markBackendUnavailableIfAppropriate(err);
+    }
+  }
+
+  // Tier 2: Direct Gemini API fallback if user has an active Gemini key
+  if (rawGeminiKeys.length === 0) return null;
+
+  const systemInstruction =
+    'Bạn là chuyên gia hiệu đính OCR tiếng Việt. Nhận một mảng JSON gồm N dòng OCR và sửa lỗi dấu tiếng Việt, lỗi chính tả do OCR. ' +
+    'Trả về DUY NHẤT một mảng JSON gồm ĐÚNG N chuỗi theo thứ tự 1-1 với đầu vào. Tuyệt đối không gộp dòng, không tách dòng, không thêm/bớt phần tử, không giải thích.';
+  const prompt = `Hiệu đính chính tả và dấu tiếng Việt cho đúng ${lines.length} dòng OCR sau và trả về mảng JSON gồm đúng ${lines.length} phần tử:\n${JSON.stringify(lines)}`;
+
+  for (const apiKey of rawGeminiKeys.slice(0, 2)) {
+    if (signal?.aborted) return null;
+    try {
+      const models = (await discoverBestFlashModels(apiKey)).slice(0, 2);
+      for (const model of models) {
+        if (signal?.aborted) return null;
+        try {
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+          const res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: systemInstruction }] },
+              contents: [{ parts: [{ text: prompt }] }],
+              generationConfig: buildGeminiGenerationConfig(model, {
+                temperature: 0.1,
+                maxOutputTokens: 4096,
+                responseMimeType: 'application/json',
+              }),
+            }),
+            signal,
+          });
+          if (!res.ok) continue;
+          const data = await res.json();
+          const rawText = extractGeminiCandidateText(data);
+          const refined = parseRefinedOcrLinesResponse(rawText, lines.length);
+          if (refined) {
+            return refined;
+          }
+        } catch (_) {
+          if (signal?.aborted) return null;
+        }
+      }
+    } catch (_) {
+      if (signal?.aborted) return null;
+    }
+  }
+
+  return null;
 };

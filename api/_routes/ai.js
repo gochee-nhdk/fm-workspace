@@ -1,11 +1,41 @@
 const { z } = require('zod');
 const { hashToken } = require('../_lib/crypto');
 const { sendError, parseZodError, checkRateLimit, verifyAuth } = require('../_lib/http');
+const {
+  SYSTEM_INSTRUCTION,
+  buildWritingPrompt,
+  OCR_REFINE_SYSTEM_INSTRUCTION,
+  buildOcrRefinePrompt,
+} = require('../_lib/writingPrompts');
 const { getUserGeminiKeysList } = require('./settings');
 
 const serverModelCache = new Map();
+const workingModelCache = new Map();
 const MAX_MODEL_CACHE_SIZE = 100;
+const MODEL_CACHE_TTL_MS = 10 * 60 * 1000;
+const PER_ATTEMPT_TIMEOUT_MS = 12000;
+const OVERALL_TIME_BUDGET_MS = 20000;
+const MAX_AI_ATTEMPTS = 3;
 const SAFE_MODEL_NAME_RE = /^[a-zA-Z0-9._-]{1,120}$/;
+
+const FALLBACK_STABLE_FLASH_MODELS = [
+  'gemini-2.5-flash',
+  'gemini-2.0-flash',
+  'gemini-2.0-flash-lite',
+];
+
+const EXCLUDED_GEMINI_MODEL_TOKENS = [
+  'preview',
+  'exp',
+  'thinking',
+  'pro',
+  'tts',
+  'image',
+  'live',
+  'embedding',
+  'robotics',
+  'computer-use',
+];
 
 const verifyKeySchema = z.object({
   apiKey: z.string().trim().max(500).optional(),
@@ -16,6 +46,15 @@ const verifyKeySchema = z.object({
 const writingToolSchema = z.object({
   text: z.string().min(1, 'Nội dung văn bản không được để trống').max(100000),
   action: z.string().trim().max(80).optional(),
+  apiKeys: z.array(z.string().max(500)).max(20).optional(),
+  apiKey: z.string().max(500).optional(),
+});
+
+const refineOcrLinesSchema = z.object({
+  lines: z
+    .array(z.string().max(2000))
+    .min(1, 'Danh sách dòng OCR không được để trống')
+    .max(200, 'Tối đa 200 dòng mỗi lần hiệu đính'),
   apiKeys: z.array(z.string().max(500)).max(20).optional(),
   apiKey: z.string().max(500).optional(),
 });
@@ -33,13 +72,45 @@ const chatSchema = z.object({
   apiKey: z.string().max(500).optional(),
 });
 
-function sortGeminiModelsNewestFirst(models) {
-  return [...models].sort((a, b) => {
-    const isA20Flash = (a || '').toLowerCase() === 'gemini-2.0-flash';
-    const isB20Flash = (b || '').toLowerCase() === 'gemini-2.0-flash';
-    if (isA20Flash && !isB20Flash) return -1;
-    if (!isA20Flash && isB20Flash) return 1;
+function setBoundedCache(map, key, value) {
+  if (map.size >= MAX_MODEL_CACHE_SIZE && !map.has(key)) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey) map.delete(oldestKey);
+  }
+  map.set(key, value);
+}
 
+function getCachedWorkingModel(apiKey) {
+  const cacheKey = hashToken(apiKey.trim());
+  const entry = workingModelCache.get(cacheKey);
+  if (entry && Date.now() - entry.timestamp < MODEL_CACHE_TTL_MS && isStableFlashGeminiModel(entry.model)) {
+    return entry.model;
+  }
+  return null;
+}
+
+function setCachedWorkingModel(apiKey, model) {
+  if (!apiKey || !isStableFlashGeminiModel(model)) return;
+  const cacheKey = hashToken(apiKey.trim());
+  setBoundedCache(workingModelCache, cacheKey, { model, timestamp: Date.now() });
+}
+
+function isStableFlashGeminiModel(name) {
+  if (!name || typeof name !== 'string') return false;
+  const clean = name.trim();
+  if (!SAFE_MODEL_NAME_RE.test(clean)) return false;
+  const lower = clean.toLowerCase();
+  if (!lower.startsWith('gemini-')) return false;
+  if (!lower.includes('flash')) return false;
+  for (const token of EXCLUDED_GEMINI_MODEL_TOKENS) {
+    if (lower.includes(token)) return false;
+  }
+  return true;
+}
+
+function sortGeminiModelsNewestFirst(models) {
+  const stable = Array.from(new Set((models || []).filter(isStableFlashGeminiModel)));
+  return stable.sort((a, b) => {
     const parseVer = (name) => {
       const match = (name || '').match(/gemini-(\d+(?:\.\d+)?)/i);
       return match ? parseFloat(match[1]) : 0;
@@ -48,62 +119,135 @@ function sortGeminiModelsNewestFirst(models) {
     const vB = parseVer(b);
     if (vB !== vA) return vB - vA;
 
-    const aIsFlash = (a || '').toLowerCase().includes('flash');
-    const bIsFlash = (b || '').toLowerCase().includes('flash');
-    if (aIsFlash && !bIsFlash) return -1;
-    if (!aIsFlash && bIsFlash) return 1;
+    const aIsLite = (a || '').toLowerCase().includes('lite') ? 1 : 0;
+    const bIsLite = (b || '').toLowerCase().includes('lite') ? 1 : 0;
+    if (aIsLite !== bIsLite) return aIsLite - bIsLite;
+
+    // Prefer canonical alias (e.g. gemini-2.5-flash) over dated/numbered revision (e.g. gemini-2.5-flash-001)
+    const aIsCanonical = /^gemini-\d+(?:\.\d+)?-flash(?:-lite)?$/i.test(a) ? 0 : 1;
+    const bIsCanonical = /^gemini-\d+(?:\.\d+)?-flash(?:-lite)?$/i.test(b) ? 0 : 1;
+    if (aIsCanonical !== bIsCanonical) return aIsCanonical - bIsCanonical;
+
     return (a || '').localeCompare(b || '');
+  });
+}
+
+function buildGeminiGenerationConfig(model, options = {}) {
+  const { temperature = 0.2, maxOutputTokens = 2048, responseMimeType } = options;
+  const is25 = /^gemini-2\.5/i.test(model || '');
+  return {
+    temperature,
+    ...(maxOutputTokens ? { maxOutputTokens } : {}),
+    ...(responseMimeType ? { responseMimeType } : {}),
+    ...(is25 ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+  };
+}
+
+function extractGeminiText(data) {
+  const parts = data?.candidates?.[0]?.content?.parts;
+  if (!Array.isArray(parts)) return '';
+  return parts
+    .filter((p) => p && !p.thought && typeof p.text === 'string')
+    .map((p) => p.text)
+    .join('')
+    .trim();
+}
+
+function classifyAiError(status, message, err) {
+  const msg = String(message || err?.message || '');
+  if (err?.name === 'TimeoutError' || err?.name === 'AbortError' || /timeout|timed out|aborted/i.test(msg)) {
+    return 'TIMEOUT';
+  }
+  if (status === 429 || /429|quota|rate.?limit|resource_exhausted|exhausted/i.test(msg)) {
+    return 'QUOTA';
+  }
+  if (
+    status === 401 ||
+    status === 403 ||
+    /API_KEY_INVALID|key not valid|PERMISSION_DENIED|invalid.?api.?key|unauthorized/i.test(msg)
+  ) {
+    return 'INVALID_KEY';
+  }
+  return 'UPSTREAM_ERROR';
+}
+
+function sendAiFailure(res, errorCode, message) {
+  const statusMap = {
+    NO_KEY: 400,
+    INVALID_KEY: 401,
+    QUOTA: 429,
+    TIMEOUT: 504,
+  };
+  const status = statusMap[errorCode] || 500;
+  return res.status(status).json({
+    success: false,
+    error: 'AIProcessingError',
+    errorCode: errorCode || 'UPSTREAM_ERROR',
+    ...(errorCode === 'NO_KEY' ? { needsApiKey: true } : {}),
+    message: message || 'Lỗi xử lý AI',
   });
 }
 
 async function discoverBestGeminiModels(apiKey) {
   if (!apiKey || apiKey.includes('••••')) {
-    return ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
+    return [...FALLBACK_STABLE_FLASH_MODELS];
   }
   const cleanKey = apiKey.trim();
   const cacheKey = hashToken(cleanKey);
+  const workingModel = getCachedWorkingModel(cleanKey);
+
   const cached = serverModelCache.get(cacheKey);
-  if (cached && Date.now() - cached.timestamp < 10 * 60 * 1000 && cached.models.length > 0) {
-    return cached.models;
+  if (cached && Date.now() - cached.timestamp < MODEL_CACHE_TTL_MS && cached.models.length > 0) {
+    return workingModel
+      ? [workingModel, ...cached.models.filter((m) => m !== workingModel)]
+      : cached.models;
   }
 
   const foundModels = new Set();
-  const endpoints = [
-    'https://generativelanguage.googleapis.com/v1beta/models',
-    'https://generativelanguage.googleapis.com/v1/models',
-  ];
-
-  for (const url of endpoints) {
-    try {
-      const res = await fetch(url, {
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': cleanKey,
-        },
-        signal: AbortSignal.timeout(8000),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        const models = (data.models || [])
-          .filter((m) => m.supportedGenerationMethods?.includes('generateContent'))
-          .map((m) => (m.name || '').replace(/^models\//, ''))
-          .filter((m) => (m || '').toLowerCase().startsWith('gemini') && SAFE_MODEL_NAME_RE.test(m));
-        for (const m of models) foundModels.add(m);
-      }
-    } catch (_) {}
-  }
+  try {
+    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': cleanKey,
+      },
+      signal: AbortSignal.timeout(6000),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      const models = (data.models || [])
+        .filter((m) => m.supportedGenerationMethods?.includes('generateContent'))
+        .map((m) => (m.name || '').replace(/^models\//, ''))
+        .filter(isStableFlashGeminiModel);
+      for (const m of models) foundModels.add(m);
+    }
+  } catch (_) {}
 
   const finalModels =
     foundModels.size > 0
       ? sortGeminiModelsNewestFirst(Array.from(foundModels))
-      : ['gemini-2.0-flash', 'gemini-2.5-flash', 'gemini-1.5-flash', 'gemini-2.0-flash-lite'];
+      : [...FALLBACK_STABLE_FLASH_MODELS];
 
-  if (serverModelCache.size >= MAX_MODEL_CACHE_SIZE) {
-    const oldestKey = serverModelCache.keys().next().value;
-    if (oldestKey) serverModelCache.delete(oldestKey);
+  setBoundedCache(serverModelCache, cacheKey, { models: finalModels, timestamp: Date.now() });
+  return workingModel
+    ? [workingModel, ...finalModels.filter((m) => m !== workingModel)]
+    : finalModels;
+}
+
+function parseRefinedOcrJson(rawText, expectedLength) {
+  if (!rawText || typeof rawText !== 'string') return null;
+  let cleaned = rawText.trim();
+  if (cleaned.startsWith('```') && cleaned.endsWith('```')) {
+    cleaned = cleaned.replace(/^```[a-zA-Z]*\n?/, '').replace(/\n?```$/, '').trim();
   }
-  serverModelCache.set(cacheKey, { models: finalModels, timestamp: Date.now() });
-  return finalModels;
+  try {
+    const parsed = JSON.parse(cleaned);
+    const arr = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.lines) ? parsed.lines : null;
+    if (!arr || arr.length !== expectedLength) return null;
+    if (!arr.every((item) => typeof item === 'string')) return null;
+    return arr;
+  } catch (_) {
+    return null;
+  }
 }
 
 async function resolveCandidateKeys(req, { apiKeys, apiKey }) {
@@ -148,7 +292,6 @@ async function handleAiRoute(req, res, pathname) {
 
     let key = parsed.data.apiKey;
     if (!key) {
-      // Only allow fallback to server env key if authenticated
       const auth = await verifyAuth(req).catch(() => ({ valid: false }));
       if (auth.valid) {
         key = process.env.GEMINI_API_KEY;
@@ -160,9 +303,10 @@ async function handleAiRoute(req, res, pathname) {
 
     const cleanKey = key.trim();
     const cleanProvider = (parsed.data.provider || '').toLowerCase().trim();
-    const model = parsed.data.model && SAFE_MODEL_NAME_RE.test(parsed.data.model)
-      ? parsed.data.model
-      : undefined;
+    const model =
+      parsed.data.model && SAFE_MODEL_NAME_RE.test(parsed.data.model)
+        ? parsed.data.model
+        : undefined;
 
     // Anthropic Claude (check sk-ant- before generic sk-)
     if (cleanProvider === 'claude' || cleanProvider === 'anthropic' || (!cleanProvider && cleanKey.startsWith('sk-ant-'))) {
@@ -321,12 +465,13 @@ async function handleAiRoute(req, res, pathname) {
           const models = (data.models || [])
             .filter((m) => m.supportedGenerationMethods?.includes('generateContent'))
             .map((m) => (m.name || '').replace(/^models\//, ''))
-            .filter((m) => (m || '').toLowerCase().startsWith('gemini') && SAFE_MODEL_NAME_RE.test(m));
+            .filter(isStableFlashGeminiModel);
           const sorted =
             models.length > 0
               ? sortGeminiModelsNewestFirst(models)
-              : ['gemini-2.0-flash', 'gemini-2.5-flash', 'gemini-1.5-flash'];
-          const bestModel = sorted[0] || 'gemini-2.0-flash';
+              : [...FALLBACK_STABLE_FLASH_MODELS];
+          const bestModel = sorted[0] || 'gemini-2.5-flash';
+          setCachedWorkingModel(cleanKey, bestModel);
           return res.status(200).json({
             success: true,
             provider: 'gemini',
@@ -353,8 +498,9 @@ async function handleAiRoute(req, res, pathname) {
         }
       } catch (_) {}
 
+      const pingModel = 'gemini-2.5-flash';
       const fetchRes = await fetch(
-        'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent',
+        `https://generativelanguage.googleapis.com/v1beta/models/${pingModel}:generateContent`,
         {
           method: 'POST',
           headers: {
@@ -363,18 +509,19 @@ async function handleAiRoute(req, res, pathname) {
           },
           body: JSON.stringify({
             contents: [{ parts: [{ text: 'OK' }] }],
-            generationConfig: { maxOutputTokens: 5 },
+            generationConfig: buildGeminiGenerationConfig(pingModel, { maxOutputTokens: 5 }),
           }),
           signal: AbortSignal.timeout(10000),
         }
       );
 
       if (fetchRes.ok) {
+        setCachedWorkingModel(cleanKey, pingModel);
         return res.status(200).json({
           success: true,
           provider: 'gemini',
-          model: 'gemini-2.0-flash',
-          message: 'Khóa API hoạt động chính xác với Google Gemini! (Model: gemini-2.0-flash)',
+          model: pingModel,
+          message: `Khóa API hoạt động chính xác với Google Gemini! (Model: ${pingModel})`,
         });
       }
       if (fetchRes.status === 429) {
@@ -409,12 +556,13 @@ async function handleAiRoute(req, res, pathname) {
 
     const { imageDataUrl, apiKeys, apiKey } = parsed.data;
     const uniqueKeys = await resolveCandidateKeys(req, { apiKeys, apiKey });
-    if (uniqueKeys.length === 0) {
-      return res.status(400).json({
-        success: false,
-        needsApiKey: true,
-        message: 'Chưa cấu hình Gemini API Key. Vui lòng cài đặt khóa API trong Cài đặt → API Key.',
-      });
+    const geminiKeys = uniqueKeys.filter((k) => !k.startsWith('sk-'));
+    if (geminiKeys.length === 0) {
+      return sendAiFailure(
+        res,
+        'NO_KEY',
+        'Chưa cấu hình Gemini API Key. Vui lòng cài đặt khóa API trong Cài đặt → API Key.'
+      );
     }
 
     const dataUrlMatch = imageDataUrl.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/s);
@@ -427,62 +575,176 @@ async function handleAiRoute(req, res, pathname) {
     const ocrPrompt =
       'Bạn là chuyên gia OCR văn bản chuyên nghiệp. Hãy trích xuất TOÀN BỘ nội dung chữ/văn bản xuất hiện trong hình ảnh một cách đầy đủ và chính xác 100%:\n- Nhận diện chính xác từng từ tiếng Việt có dấu, số hiệu, mã chứng từ (PO, SKU), ngày tháng, giờ giấc, tên riêng, email, số điện thoại.\n- Giữ nguyên trật tự trên-dưới, cấu trúc từng dòng, đoạn văn và các danh sách có đánh số.\n- Không tự ý tóm tắt, không sửa từ, không bỏ qua các dòng chữ nhỏ, chữ ký hay ghi chú ở cuối.\n- Nếu trong ảnh hoàn toàn không có bất kỳ ký tự chữ hay số nào, hãy trả về chính xác: [KHÔNG CÓ VĂN BẢN]\n- Chỉ trả về duy nhất nội dung văn bản thuần túy được trích xuất, tuyệt đối không thêm lời mở đầu hay giải thích.';
 
+    const deadline = Date.now() + OVERALL_TIME_BUDGET_MS;
+    let attempts = 0;
     let lastErr = null;
-    for (let kIdx = 0; kIdx < uniqueKeys.length; kIdx++) {
-      const k = uniqueKeys[kIdx];
-      if (k.startsWith('sk-')) continue;
+    let lastErrorCode = 'UPSTREAM_ERROR';
 
+    for (let kIdx = 0; kIdx < geminiKeys.length && attempts < MAX_AI_ATTEMPTS; kIdx++) {
+      const k = geminiKeys[kIdx];
       const models = await discoverBestGeminiModels(k);
       for (const model of models) {
-        if (!SAFE_MODEL_NAME_RE.test(model)) continue;
-        for (const apiVer of ['v1beta', 'v1']) {
-          try {
-            const url = `https://generativelanguage.googleapis.com/${apiVer}/models/${encodeURIComponent(model)}:generateContent`;
-            const fetchRes = await fetch(url, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'x-goog-api-key': k,
-              },
-              body: JSON.stringify({
-                contents: [
-                  {
-                    parts: [{ text: ocrPrompt }, { inlineData: { mimeType, data: base64Data } }],
-                  },
-                ],
-                generationConfig: { temperature: 0.1 },
+        if (attempts >= MAX_AI_ATTEMPTS) break;
+        const remaining = deadline - Date.now();
+        if (remaining <= 500) {
+          lastErrorCode = 'TIMEOUT';
+          lastErr = 'Quá thời gian chờ xử lý OCR';
+          break;
+        }
+        attempts++;
+        try {
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+          const fetchRes = await fetch(url, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': k,
+            },
+            body: JSON.stringify({
+              contents: [
+                {
+                  parts: [{ text: ocrPrompt }, { inlineData: { mimeType, data: base64Data } }],
+                },
+              ],
+              generationConfig: buildGeminiGenerationConfig(model, {
+                temperature: 0.1,
+                maxOutputTokens: 4096,
               }),
-              signal: AbortSignal.timeout(25000),
-            });
+            }),
+            signal: AbortSignal.timeout(Math.min(PER_ATTEMPT_TIMEOUT_MS, remaining)),
+          });
 
-            if (!fetchRes.ok) {
-              const err = await fetchRes.json().catch(() => ({}));
-              lastErr = err.error?.message || `HTTP ${fetchRes.status}`;
-              continue;
-            }
-
-            const data = await fetchRes.json();
-            const extracted = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '';
-            return res.status(200).json({
-              success: true,
-              text: extracted === '[KHÔNG CÓ VĂN BẢN]' ? '' : extracted,
-              noText: !extracted || extracted === '[KHÔNG CÓ VĂN BẢN]',
-              model,
-              usedKeyIndex: kIdx,
-              fallbackKeyUsed: kIdx > 0,
-            });
-          } catch (err) {
-            lastErr = err.message;
+          if (!fetchRes.ok) {
+            const err = await fetchRes.json().catch(() => ({}));
+            const msg = err.error?.message || `HTTP ${fetchRes.status}`;
+            lastErr = msg;
+            lastErrorCode = classifyAiError(fetchRes.status, msg);
+            if (lastErrorCode === 'INVALID_KEY') break;
+            continue;
           }
+
+          const data = await fetchRes.json();
+          const extracted = extractGeminiText(data);
+          setCachedWorkingModel(k, model);
+          return res.status(200).json({
+            success: true,
+            text: extracted === '[KHÔNG CÓ VĂN BẢN]' ? '' : extracted,
+            noText: !extracted || extracted === '[KHÔNG CÓ VĂN BẢN]',
+            model,
+            usedKeyIndex: kIdx,
+            fallbackKeyUsed: kIdx > 0,
+          });
+        } catch (err) {
+          lastErr = err.message;
+          lastErrorCode = classifyAiError(0, err.message, err);
         }
       }
+      if (Date.now() >= deadline) break;
     }
 
-    return sendError(
+    return sendAiFailure(
       res,
-      500,
-      'AIProcessingError',
+      lastErrorCode,
       `Không thể trích xuất nội dung: ${lastErr || 'Lỗi xử lý hình ảnh'}`
+    );
+  }
+
+  // POST /ai/refine-ocr-lines
+  if (pathname === '/ai/refine-ocr-lines' && req.method === 'POST') {
+    const parsed = refineOcrLinesSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return sendError(res, 400, 'ValidationError', parseZodError(parsed.error));
+    }
+
+    const { lines, apiKeys, apiKey } = parsed.data;
+    const uniqueKeys = await resolveCandidateKeys(req, { apiKeys, apiKey });
+    const geminiKeys = uniqueKeys.filter((k) => !k.startsWith('sk-'));
+    if (geminiKeys.length === 0) {
+      return sendAiFailure(
+        res,
+        'NO_KEY',
+        'Chưa cấu hình Gemini API Key để hiệu đính OCR.'
+      );
+    }
+
+    const prompt = buildOcrRefinePrompt(lines);
+    const deadline = Date.now() + OVERALL_TIME_BUDGET_MS;
+    let attempts = 0;
+    let lastErr = null;
+    let lastErrorCode = 'UPSTREAM_ERROR';
+
+    for (let kIdx = 0; kIdx < geminiKeys.length && attempts < MAX_AI_ATTEMPTS; kIdx++) {
+      const k = geminiKeys[kIdx];
+      const models = await discoverBestGeminiModels(k);
+      for (const model of models) {
+        if (attempts >= MAX_AI_ATTEMPTS) break;
+        const remaining = deadline - Date.now();
+        if (remaining <= 500) {
+          lastErrorCode = 'TIMEOUT';
+          lastErr = 'Quá thời gian chờ hiệu đính OCR';
+          break;
+        }
+        attempts++;
+        try {
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+          const fetchRes = await fetch(url, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': k,
+            },
+            body: JSON.stringify({
+              systemInstruction: {
+                parts: [{ text: OCR_REFINE_SYSTEM_INSTRUCTION }],
+              },
+              contents: [{ parts: [{ text: prompt }] }],
+              generationConfig: buildGeminiGenerationConfig(model, {
+                temperature: 0.1,
+                maxOutputTokens: 4096,
+                responseMimeType: 'application/json',
+              }),
+            }),
+            signal: AbortSignal.timeout(Math.min(PER_ATTEMPT_TIMEOUT_MS, remaining)),
+          });
+
+          if (!fetchRes.ok) {
+            const err = await fetchRes.json().catch(() => ({}));
+            const msg = err.error?.message || `HTTP ${fetchRes.status}`;
+            lastErr = msg;
+            lastErrorCode = classifyAiError(fetchRes.status, msg);
+            if (lastErrorCode === 'INVALID_KEY') break;
+            continue;
+          }
+
+          const data = await fetchRes.json();
+          const rawText = extractGeminiText(data);
+          const refinedLines = parseRefinedOcrJson(rawText, lines.length);
+          if (!refinedLines) {
+            lastErr = 'Số lượng dòng OCR sau hiệu đính không khớp với đầu vào';
+            lastErrorCode = 'LENGTH_MISMATCH';
+            continue;
+          }
+
+          setCachedWorkingModel(k, model);
+          return res.status(200).json({
+            success: true,
+            lines: refinedLines,
+            model,
+            usedKeyIndex: kIdx,
+            fallbackKeyUsed: kIdx > 0,
+          });
+        } catch (err) {
+          lastErr = err.message;
+          lastErrorCode = classifyAiError(0, err.message, err);
+        }
+      }
+      if (Date.now() >= deadline) break;
+    }
+
+    return sendAiFailure(
+      res,
+      lastErrorCode,
+      lastErr || 'Không thể hiệu đính các dòng OCR'
     );
   }
 
@@ -496,20 +758,76 @@ async function handleAiRoute(req, res, pathname) {
     const { text, action = 'proofread', apiKeys, apiKey } = parsed.data;
     const uniqueKeys = await resolveCandidateKeys(req, { apiKeys, apiKey });
     if (uniqueKeys.length === 0) {
-      return res.status(400).json({
-        success: false,
-        needsApiKey: true,
-        message: 'Chưa cấu hình API Key. Vui lòng cài đặt khóa API.',
-      });
+      return sendAiFailure(
+        res,
+        'NO_KEY',
+        'Chưa cấu hình API Key. Vui lòng cài đặt khóa API.'
+      );
     }
 
-    const prompt = `Xử lý văn bản sau (${action}): ${text}`;
+    const prompt = buildWritingPrompt(action, text);
+    const deadline = Date.now() + OVERALL_TIME_BUDGET_MS;
+    let attempts = 0;
     let lastErr = null;
+    let lastErrorCode = 'UPSTREAM_ERROR';
 
-    for (let kIdx = 0; kIdx < uniqueKeys.length; kIdx++) {
+    for (let kIdx = 0; kIdx < uniqueKeys.length && attempts < MAX_AI_ATTEMPTS; kIdx++) {
       const k = uniqueKeys[kIdx];
-      try {
-        if (k.startsWith('sk-')) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 500) {
+        lastErrorCode = 'TIMEOUT';
+        lastErr = 'Quá thời gian chờ xử lý văn bản';
+        break;
+      }
+
+      if (k.startsWith('sk-proj-')) {
+        attempts++;
+        try {
+          const oaiRes = await fetch('https://api.openai.com/v1/chat/completions', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${k}`,
+            },
+            body: JSON.stringify({
+              model: 'gpt-4o-mini',
+              messages: [
+                { role: 'system', content: SYSTEM_INSTRUCTION },
+                { role: 'user', content: prompt },
+              ],
+              temperature: 0.2,
+              max_tokens: 2048,
+            }),
+            signal: AbortSignal.timeout(Math.min(PER_ATTEMPT_TIMEOUT_MS, remaining)),
+          });
+          if (oaiRes.ok) {
+            const data = await oaiRes.json();
+            const result = data.choices?.[0]?.message?.content?.trim();
+            if (result) {
+              return res.status(200).json({
+                success: true,
+                result,
+                model: 'gpt-4o-mini',
+                usedKeyIndex: kIdx,
+                fallbackKeyUsed: kIdx > 0,
+              });
+            }
+          } else {
+            const errJson = await oaiRes.json().catch(() => ({}));
+            const msg = errJson.error?.message || `HTTP ${oaiRes.status}`;
+            lastErr = msg;
+            lastErrorCode = classifyAiError(oaiRes.status, msg);
+          }
+        } catch (err) {
+          lastErr = err.message;
+          lastErrorCode = classifyAiError(0, err.message, err);
+        }
+        continue;
+      }
+
+      if (k.startsWith('sk-')) {
+        attempts++;
+        try {
           const dsRes = await fetch('https://api.deepseek.com/chat/completions', {
             method: 'POST',
             headers: {
@@ -519,12 +837,13 @@ async function handleAiRoute(req, res, pathname) {
             body: JSON.stringify({
               model: 'deepseek-chat',
               messages: [
-                { role: 'system', content: 'Bạn là trợ lý soạn thảo tiếng Việt. Chỉ trả về kết quả xử lý.' },
+                { role: 'system', content: SYSTEM_INSTRUCTION },
                 { role: 'user', content: prompt },
               ],
               temperature: 0.2,
+              max_tokens: 2048,
             }),
-            signal: AbortSignal.timeout(25000),
+            signal: AbortSignal.timeout(Math.min(PER_ATTEMPT_TIMEOUT_MS, remaining)),
           });
           if (dsRes.ok) {
             const data = await dsRes.json();
@@ -538,51 +857,82 @@ async function handleAiRoute(req, res, pathname) {
                 fallbackKeyUsed: kIdx > 0,
               });
             }
+          } else {
+            const errJson = await dsRes.json().catch(() => ({}));
+            const msg = errJson.error?.message || `HTTP ${dsRes.status}`;
+            lastErr = msg;
+            lastErrorCode = classifyAiError(dsRes.status, msg);
           }
-        } else {
-          const gModels = await discoverBestGeminiModels(k);
-          for (const gm of gModels) {
-            if (!SAFE_MODEL_NAME_RE.test(gm)) continue;
-            for (const apiVer of ['v1beta', 'v1']) {
-              try {
-                const gRes = await fetch(
-                  `https://generativelanguage.googleapis.com/${apiVer}/models/${encodeURIComponent(gm)}:generateContent`,
-                  {
-                    method: 'POST',
-                    headers: {
-                      'Content-Type': 'application/json',
-                      'x-goog-api-key': k,
-                    },
-                    body: JSON.stringify({
-                      contents: [{ parts: [{ text: prompt }] }],
-                      generationConfig: { temperature: 0.2 },
-                    }),
-                    signal: AbortSignal.timeout(25000),
-                  }
-                );
-                if (gRes.ok) {
-                  const data = await gRes.json();
-                  const result = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-                  if (result) {
-                    return res.status(200).json({
-                      success: true,
-                      result,
-                      model: gm,
-                      usedKeyIndex: kIdx,
-                      fallbackKeyUsed: kIdx > 0,
-                    });
-                  }
-                }
-              } catch (_) {}
-            }
-          }
+        } catch (err) {
+          lastErr = err.message;
+          lastErrorCode = classifyAiError(0, err.message, err);
         }
-      } catch (err) {
-        lastErr = err.message;
+        continue;
       }
+
+      const gModels = await discoverBestGeminiModels(k);
+      for (const gm of gModels) {
+        if (attempts >= MAX_AI_ATTEMPTS) break;
+        const attemptRemaining = deadline - Date.now();
+        if (attemptRemaining <= 500) {
+          lastErrorCode = 'TIMEOUT';
+          lastErr = 'Quá thời gian chờ xử lý văn bản';
+          break;
+        }
+        attempts++;
+        try {
+          const gRes = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(gm)}:generateContent`,
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'x-goog-api-key': k,
+              },
+              body: JSON.stringify({
+                systemInstruction: {
+                  parts: [{ text: SYSTEM_INSTRUCTION }],
+                },
+                contents: [{ parts: [{ text: prompt }] }],
+                generationConfig: buildGeminiGenerationConfig(gm, {
+                  temperature: 0.2,
+                  maxOutputTokens: 2048,
+                }),
+              }),
+              signal: AbortSignal.timeout(Math.min(PER_ATTEMPT_TIMEOUT_MS, attemptRemaining)),
+            }
+          );
+          if (gRes.ok) {
+            const data = await gRes.json();
+            const result = extractGeminiText(data);
+            if (result) {
+              setCachedWorkingModel(k, gm);
+              return res.status(200).json({
+                success: true,
+                result,
+                model: gm,
+                usedKeyIndex: kIdx,
+                fallbackKeyUsed: kIdx > 0,
+              });
+            }
+            lastErr = 'Không nhận được nội dung từ Gemini';
+            lastErrorCode = 'UPSTREAM_ERROR';
+          } else {
+            const errJson = await gRes.json().catch(() => ({}));
+            const msg = errJson.error?.message || `HTTP ${gRes.status}`;
+            lastErr = msg;
+            lastErrorCode = classifyAiError(gRes.status, msg);
+            if (lastErrorCode === 'INVALID_KEY') break;
+          }
+        } catch (err) {
+          lastErr = err.message;
+          lastErrorCode = classifyAiError(0, err.message, err);
+        }
+      }
+      if (Date.now() >= deadline) break;
     }
 
-    return sendError(res, 500, 'AIProcessingError', lastErr || 'Lỗi xử lý văn bản');
+    return sendAiFailure(res, lastErrorCode, lastErr || 'Lỗi xử lý văn bản');
   }
 
   // POST /ai/chat
@@ -594,11 +944,11 @@ async function handleAiRoute(req, res, pathname) {
 
     const { message, conversationId, apiKeys, apiKey } = parsed.data;
     const uniqueKeys = await resolveCandidateKeys(req, { apiKeys, apiKey });
-    const validKey = uniqueKeys.find(
+    const geminiKeys = uniqueKeys.filter(
       (k) => k.startsWith('AIzaSy') || k.startsWith('AQ.') || (!k.startsWith('sk-') && k.length >= 20)
     );
 
-    if (!validKey) {
+    if (geminiKeys.length === 0) {
       return res.status(200).json({
         success: true,
         response:
@@ -606,12 +956,25 @@ async function handleAiRoute(req, res, pathname) {
       });
     }
 
-    const chatModels = await discoverBestGeminiModels(validKey);
-    for (const chatModel of chatModels) {
-      if (!SAFE_MODEL_NAME_RE.test(chatModel)) continue;
-      for (const apiVer of ['v1beta', 'v1']) {
+    const deadline = Date.now() + OVERALL_TIME_BUDGET_MS;
+    let attempts = 0;
+    let lastErr = null;
+    let lastErrorCode = 'UPSTREAM_ERROR';
+
+    for (let kIdx = 0; kIdx < geminiKeys.length && attempts < MAX_AI_ATTEMPTS; kIdx++) {
+      const validKey = geminiKeys[kIdx];
+      const chatModels = await discoverBestGeminiModels(validKey);
+      for (const chatModel of chatModels) {
+        if (attempts >= MAX_AI_ATTEMPTS) break;
+        const remaining = deadline - Date.now();
+        if (remaining <= 500) {
+          lastErrorCode = 'TIMEOUT';
+          lastErr = 'Quá thời gian chờ phản hồi từ AI Copilot';
+          break;
+        }
+        attempts++;
         try {
-          const url = `https://generativelanguage.googleapis.com/${apiVer}/models/${encodeURIComponent(chatModel)}:generateContent`;
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(chatModel)}:generateContent`;
           const chatRes = await fetch(url, {
             method: 'POST',
             headers: {
@@ -627,26 +990,52 @@ async function handleAiRoute(req, res, pathname) {
                   },
                 ],
               },
+              generationConfig: buildGeminiGenerationConfig(chatModel, {
+                temperature: 0.3,
+                maxOutputTokens: 2048,
+              }),
             }),
-            signal: AbortSignal.timeout(25000),
+            signal: AbortSignal.timeout(Math.min(PER_ATTEMPT_TIMEOUT_MS, remaining)),
           });
           if (chatRes.ok) {
             const chatData = await chatRes.json();
-            const replyText = chatData.candidates?.[0]?.content?.parts?.[0]?.text || 'Không có phản hồi.';
+            const replyText = extractGeminiText(chatData) || 'Không có phản hồi.';
+            setCachedWorkingModel(validKey, chatModel);
             return res.status(200).json({
               success: true,
               response: replyText,
+              model: chatModel,
               conversationId: conversationId || `conv_${Date.now()}`,
             });
+          } else {
+            const errJson = await chatRes.json().catch(() => ({}));
+            const msg = errJson.error?.message || `HTTP ${chatRes.status}`;
+            lastErr = msg;
+            lastErrorCode = classifyAiError(chatRes.status, msg);
+            if (lastErrorCode === 'INVALID_KEY') break;
           }
-        } catch (_) {}
+        } catch (err) {
+          lastErr = err.message;
+          lastErrorCode = classifyAiError(0, err.message, err);
+        }
       }
+      if (Date.now() >= deadline) break;
     }
 
-    return sendError(res, 500, 'AIProcessingError', 'Không thể kết nối đến Gemini AI với các mô hình hiện có.');
+    return sendAiFailure(
+      res,
+      lastErrorCode,
+      lastErr || 'Không thể kết nối đến Gemini AI với các mô hình hiện có.'
+    );
   }
 
   return sendError(res, 404, 'NotFound', `Endpoint ${pathname} không tồn tại`);
 }
 
-module.exports = { handleAiRoute };
+module.exports = {
+  handleAiRoute,
+  isStableFlashGeminiModel,
+  sortGeminiModelsNewestFirst,
+  extractGeminiText,
+  buildGeminiGenerationConfig,
+};
