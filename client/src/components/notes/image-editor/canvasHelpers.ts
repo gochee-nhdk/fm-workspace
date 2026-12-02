@@ -1,6 +1,5 @@
 import type {
   Annotation,
-  NoteAnnotation,
   PathAnnotation,
   Point,
   ShapeAnnotation,
@@ -155,11 +154,6 @@ export function findAnnotationAt(
         ) {
           return a;
         }
-      }
-    } else if (a.type === 'note') {
-      const n = a as NoteAnnotation;
-      if (Math.hypot(pt.x - n.anchorX, pt.y - n.anchorY) <= 20) {
-        return a;
       }
     }
   }
@@ -354,46 +348,15 @@ export function renderEditorCanvas(params: {
         ctx.fillText(line, getLineX(), textItem.y + index * lineHeight);
       });
       ctx.restore();
-    } else if (item.type === 'note') {
-      const noteItem = item as NoteAnnotation;
-      ctx.save();
-      ctx.fillStyle = '#F59E0B';
-      ctx.beginPath();
-      ctx.arc(noteItem.anchorX, noteItem.anchorY, 6, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#FFFFFF';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-
-      ctx.fillStyle = '#FFFFFF';
-      ctx.beginPath();
-      ctx.arc(noteItem.anchorX, noteItem.anchorY, 2, 0, Math.PI * 2);
-      ctx.fill();
-
-      if (selectedAnnotationId === noteItem.id) {
-        const targetX = noteItem.side === 'left' ? 10 : targetW - 10;
-        const targetY = Math.max(
-          20,
-          Math.min(targetH - 60, noteItem.anchorY + (noteItem.yOffset || 0))
-        );
-        ctx.strokeStyle = 'rgba(245, 158, 11, 0.75)';
-        ctx.lineWidth = 1.5;
-        ctx.setLineDash([4, 4]);
-        ctx.beginPath();
-        ctx.moveTo(noteItem.anchorX, noteItem.anchorY);
-        ctx.lineTo(targetX, targetY + 20);
-        ctx.stroke();
-      }
-      ctx.restore();
     }
 
     if (selectedAnnotationId === item.id) {
       ctx.save();
-      ctx.strokeStyle = '#0071e3';
-      ctx.lineWidth = 2;
-      ctx.setLineDash([5, 5]);
+      ctx.strokeStyle = '#007AFF';
+      ctx.lineWidth = 1.5;
 
       if (item.type === 'rect') {
+        ctx.setLineDash([5, 5]);
         const s = item as ShapeAnnotation;
         ctx.strokeRect(
           Math.min(s.startX, s.endX) - 6,
@@ -404,20 +367,23 @@ export function renderEditorCanvas(params: {
       } else if (item.type === 'text') {
         const t = item as TextAnnotation;
         const { textW, textH } = measureTextBox(ctx, t);
-        ctx.strokeRect(t.x - 6, t.y - 6, textW + 12, textH + 12);
-
-        ctx.setLineDash([]);
-        ctx.fillStyle = '#0071e3';
         ctx.beginPath();
-        ctx.arc(t.x + textW + 6, t.y + textH + 6, 7, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 1.5;
+        ctx.roundRect(t.x - 6, t.y - 6, textW + 12, textH + 12, 8);
         ctx.stroke();
 
+        // Bottom-right circular resize handle (Apple style: white fill, #007AFF border)
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.arc(t.x + textW + 6, t.y + textH + 6, 6.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#007AFF';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // Top-right close/delete badge
         const closeX = t.x + textW + 6;
         const closeY = t.y - 6;
-        ctx.fillStyle = '#EF4444';
+        ctx.fillStyle = '#FF3B30';
         ctx.beginPath();
         ctx.arc(closeX, closeY, 8, 0, Math.PI * 2);
         ctx.fill();
@@ -427,19 +393,12 @@ export function renderEditorCanvas(params: {
 
         ctx.strokeStyle = '#FFFFFF';
         ctx.lineWidth = 1.8;
+        ctx.lineCap = 'round';
         ctx.beginPath();
-        ctx.moveTo(closeX - 3.5, closeY - 3.5);
-        ctx.lineTo(closeX + 3.5, closeY + 3.5);
-        ctx.moveTo(closeX + 3.5, closeY - 3.5);
-        ctx.lineTo(closeX - 3.5, closeY + 3.5);
-        ctx.stroke();
-      } else if (item.type === 'note') {
-        const n = item as NoteAnnotation;
-        ctx.strokeStyle = '#F59E0B';
-        ctx.lineWidth = 2;
-        ctx.setLineDash([3, 3]);
-        ctx.beginPath();
-        ctx.arc(n.anchorX, n.anchorY, 14, 0, Math.PI * 2);
+        ctx.moveTo(closeX - 3, closeY - 3);
+        ctx.lineTo(closeX + 3, closeY + 3);
+        ctx.moveTo(closeX + 3, closeY - 3);
+        ctx.lineTo(closeX - 3, closeY + 3);
         ctx.stroke();
       }
       ctx.restore();

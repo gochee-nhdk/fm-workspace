@@ -8,17 +8,10 @@ import {
   SFArrowRight,
   SFTextformat,
   SFEraser,
-  SFArrowUturnBackward,
-  SFArrowUturnForward,
   SFArrowClockwise,
-  SFArrowCounterclockwise,
   SFCheckmark,
   SFXmark,
-  SFArrowDownToLine,
-  SFSquareOnSquare,
   SFTrash,
-  SFPhoto,
-  SFTextBubble,
   SFBold,
   SFItalic,
   SFChevronDown,
@@ -26,12 +19,10 @@ import {
   SFTextAlignleft,
   SFTextAligncenter,
   SFTextAlignright,
-  SFSliderHorizontal3,
   SFSparkles,
 } from '@/components/ui/AppleIcon';
 import { downloadImage, copyImageToClipboard } from '@/services/noteImageService';
 import { ConfirmDeleteDialog } from '@/components/ui/ConfirmDeleteDialog';
-import { CloseButton } from '@/components/ui/close-button';
 import { AppleSwitch } from '@/components/ui/AppleCheckbox';
 import { motionTokens } from '@/lib/motion';
 import { useAnimatedPresence } from '@/hooks/useAnimatedPresence';
@@ -45,7 +36,6 @@ import {
   type ShapeAnnotation,
   type TextEffects,
   type TextAnnotation,
-  type NoteAnnotation,
   type Annotation,
   type ImageEditorModalProps,
   PRESET_COLORS,
@@ -68,7 +58,6 @@ export type {
   ShapeAnnotation,
   TextEffects,
   TextAnnotation,
-  NoteAnnotation,
   Annotation,
   ImageEditorModalProps,
 };
@@ -162,12 +151,25 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     width: number;
     text: string;
   } | null>(null);
+  const [isInlineColorOpen, setIsInlineColorOpen] = useState<boolean>(false);
+  const [inlineDragMode, setInlineDragMode] = useState<'move' | 'resize-x' | 'resize-xy' | null>(null);
+  const inlineDragStartRef = useRef<{
+    clientX: number;
+    clientY: number;
+    canvasX: number;
+    canvasY: number;
+    width: number;
+    fontSize: number;
+  } | null>(null);
 
   // Loaded Image state
   const [imgLoaded, setImgLoaded] = useState<boolean>(false);
+  const [hasCropped, setHasCropped] = useState<boolean>(false);
   const imageElementRef = useRef<HTMLImageElement | null>(null);
   const originalImageUrlRef = useRef<string>('');
   const [naturalSize, setNaturalSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
+
+  const supportsEyeDropper = typeof window !== 'undefined' && 'EyeDropper' in window;
 
   // Crop states
   const [cropBox, setCropBox] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
@@ -248,11 +250,13 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     if (!isOpen || !image.url) return;
 
     setImgLoaded(false);
+    setHasCropped(false);
     setAnnotations([]);
     setHistory([[]]);
     setHistoryIndex(0);
     setRotation(0);
     setActiveInlineText(null);
+    setIsInlineColorOpen(false);
     setSelectedAnnotationId(null);
     setCropBox(null);
     setCropAspectRatio(null);
@@ -272,12 +276,64 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     img.src = image.url;
   }, [isOpen, image.url]);
 
-  // Focus inline textarea when opened
+  // Focus inline textarea when newly opened (not on every keystroke/drag)
+  const activeInlineTextIdKey = activeInlineText ? `${activeInlineText.id || 'new'}` : null;
   useEffect(() => {
-    if (activeInlineText && inlineTextareaRef.current) {
+    if (activeInlineTextIdKey && inlineTextareaRef.current) {
       inlineTextareaRef.current.focus();
     }
-  }, [activeInlineText]);
+  }, [activeInlineTextIdKey]);
+
+  // Global pointer tracking for smooth inline text box drag-to-move & circular resize handles
+  useEffect(() => {
+    if (!inlineDragMode) return;
+
+    const handleMove = (clientX: number, clientY: number) => {
+      const start = inlineDragStartRef.current;
+      const canvas = canvasRef.current;
+      if (!start || !canvas) return;
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const scaleX = canvas.width / rect.width;
+      const scaleY = canvas.height / rect.height;
+      const dx = (clientX - start.clientX) * scaleX;
+      const dy = (clientY - start.clientY) * scaleY;
+
+      if (inlineDragMode === 'move') {
+        const nextX = Math.max(0, Math.min(canvas.width - 40, start.canvasX + dx));
+        const nextY = Math.max(0, Math.min(canvas.height - 24, start.canvasY + dy));
+        setActiveInlineText((prev) => (prev ? { ...prev, canvasX: nextX, canvasY: nextY } : null));
+      } else if (inlineDragMode === 'resize-x') {
+        const nextW = Math.max(100, Math.min(canvas.width - start.canvasX, Math.round(start.width + dx)));
+        setActiveInlineText((prev) => (prev ? { ...prev, width: nextW } : null));
+      } else if (inlineDragMode === 'resize-xy') {
+        const nextW = Math.max(100, Math.min(canvas.width - start.canvasX, Math.round(start.width + dx)));
+        const nextFont = Math.min(80, Math.max(10, Math.round(start.fontSize + dy * 0.2)));
+        setActiveInlineText((prev) => (prev ? { ...prev, width: nextW } : null));
+        setSelectedFontSize(nextFont);
+      }
+    };
+
+    const onMouseMove = (e: MouseEvent) => handleMove(e.clientX, e.clientY);
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches[0]) handleMove(e.touches[0].clientX, e.touches[0].clientY);
+    };
+    const onEnd = () => {
+      setInlineDragMode(null);
+      inlineDragStartRef.current = null;
+    };
+
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onEnd);
+    window.addEventListener('touchmove', onTouchMove, { passive: true });
+    window.addEventListener('touchend', onEnd);
+    return () => {
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onEnd);
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('touchend', onEnd);
+    };
+  }, [inlineDragMode]);
 
   // Handle undo/redo state management
   const pushState = useCallback((newAnnotations: Annotation[]) => {
@@ -322,6 +378,9 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
       setHistory([[]]);
       setHistoryIndex(0);
       setRotation(0);
+      setHasCropped(false);
+      setActiveInlineText(null);
+      setIsInlineColorOpen(false);
       setSelectedAnnotationId(null);
       setCropBox(null);
       setCropAspectRatio(null);
@@ -541,6 +600,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
       setHistory([[]]);
       setHistoryIndex(0);
       setRotation(0);
+      setHasCropped(true);
       setCropBox(null);
       setCropAspectRatio(null);
       setActiveTool('select');
@@ -589,6 +649,63 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
       );
       pushState(updated);
     }
+  };
+
+  const handleFontSizeChange = (nextSize: number) => {
+    const clamped = Math.min(80, Math.max(10, Math.round(nextSize)));
+    setSelectedFontSize(clamped);
+    if (selectedAnnotationId) {
+      const updated = annotations.map((a) =>
+        a.id === selectedAnnotationId && a.type === 'text' ? { ...a, fontSize: clamped } : a
+      );
+      pushState(updated);
+    }
+  };
+
+  const updateTextEffects = (updater: (prev: TextEffects) => TextEffects) => {
+    setTextEffects((prev) => {
+      const next = updater(prev);
+      if (selectedAnnotationId) {
+        const updated = annotations.map((a) =>
+          a.id === selectedAnnotationId && a.type === 'text' ? { ...a, effects: { ...next } } : a
+        );
+        pushState(updated);
+      }
+      return next;
+    });
+  };
+
+  const syncTextToolbarFromAnnotation = (t: TextAnnotation) => {
+    setSelectedColor(t.color);
+    setCustomHexInput(t.color);
+    setSelectedFontSize(t.fontSize || 24);
+    setSelectedFontFamily(t.fontFamily || FONT_FAMILIES[0].value);
+    setSelectedTextAlign(t.textAlign || 'left');
+    setIsBold(Boolean(t.isBold));
+    setIsItalic(Boolean(t.isItalic));
+    if (t.effects) {
+      setTextEffects((prev) => ({ ...prev, ...t.effects }));
+    }
+  };
+
+  const startInlineDrag = (
+    e: React.MouseEvent | React.TouchEvent,
+    mode: 'move' | 'resize-x' | 'resize-xy'
+  ) => {
+    e.stopPropagation();
+    if (!('touches' in e)) e.preventDefault();
+    if (!activeInlineText) return;
+    const clientX = 'touches' in e ? e.touches[0]?.clientX ?? 0 : e.clientX;
+    const clientY = 'touches' in e ? e.touches[0]?.clientY ?? 0 : e.clientY;
+    setInlineDragMode(mode);
+    inlineDragStartRef.current = {
+      clientX,
+      clientY,
+      canvasX: activeInlineText.canvasX,
+      canvasY: activeInlineText.canvasY,
+      width: activeInlineText.width,
+      fontSize: selectedFontSize,
+    };
   };
 
   // Convert mouse/touch event coordinates into canvas natural image coordinates
@@ -680,6 +797,9 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
       const hit = findAnnotationAt(pt);
       if (hit) {
         setSelectedAnnotationId(hit.id);
+        if (hit.type === 'text') {
+          syncTextToolbarFromAnnotation(hit as TextAnnotation);
+        }
         setIsDraggingSelected(true);
         dragStartPointRef.current = pt;
         dragOriginalAnnotationRef.current = JSON.parse(JSON.stringify(hit));
@@ -701,6 +821,9 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
 
       if (hit && hit.type === 'text') {
         const t = hit as TextAnnotation;
+        syncTextToolbarFromAnnotation(t);
+        setSelectedAnnotationId(null);
+        setIsInlineColorOpen(false);
         setActiveInlineText({
           id: t.id,
           type: 'text',
@@ -712,6 +835,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
         setAnnotations((prev) => prev.filter((a) => a.id !== t.id));
       } else {
         // Direct inline in-image text box
+        setSelectedAnnotationId(null);
+        setIsInlineColorOpen(false);
         setActiveInlineText({
           type: 'text',
           canvasX: pt.x,
@@ -720,31 +845,6 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
           text: '',
         });
       }
-      return;
-    }
-
-    // ── NOTE (SIDE CALLOUT STICKY) MODE ──
-    if (activeTool === 'note') {
-      const isRotated90or270 = rotation === 90 || rotation === 270;
-      const targetW = isRotated90or270 ? naturalSize.h : naturalSize.w;
-      const side = pt.x < (targetW / 2) ? 'left' : 'right';
-
-      const newNote: NoteAnnotation = {
-        id: 'ann_note_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
-        type: 'note',
-        anchorX: pt.x,
-        anchorY: pt.y,
-        side,
-        yOffset: 0,
-        color: '#FEF3C7',
-        strokeWidth: 1,
-        text: 'Nhập ghi chú mới...',
-        fontSize: 14,
-      };
-
-      pushState([...annotations, newNote]);
-      setSelectedAnnotationId(newNote.id);
-      toast.success(side === 'left' ? 'Đã thêm thẻ ghi chú cạnh trái' : 'Đã thêm thẻ ghi chú cạnh phải');
       return;
     }
 
@@ -840,13 +940,6 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
               x: tOrig.x + dx,
               y: tOrig.y + dy,
             };
-          } else if (orig.type === 'note') {
-            const nOrig = orig as NoteAnnotation;
-            return {
-              ...nOrig,
-              anchorX: nOrig.anchorX + dx,
-              anchorY: nOrig.anchorY + dy,
-            };
           }
           return item;
         })
@@ -924,12 +1017,36 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     }
   };
 
-  // Commit typed text
-  const commitActiveInlineText = () => {
-    if (!activeInlineText) return;
+  // Double-click existing text annotation in select mode to edit inline
+  const handleCanvasDoubleClick = (e: React.MouseEvent) => {
+    if (activeTool !== 'select') return;
+    const pt = getCanvasCoords(e);
+    if (!pt) return;
+    const hit = findAnnotationAt(pt);
+    if (hit && hit.type === 'text') {
+      const t = hit as TextAnnotation;
+      syncTextToolbarFromAnnotation(t);
+      setSelectedAnnotationId(null);
+      setIsInlineColorOpen(false);
+      setActiveInlineText({
+        id: t.id,
+        type: 'text',
+        canvasX: t.x,
+        canvasY: t.y,
+        width: t.width || 220,
+        text: t.text,
+      });
+      setAnnotations((prev) => prev.filter((a) => a.id !== t.id));
+    }
+  };
+
+  // Commit typed text and return the newly created annotation (if non-empty)
+  const commitActiveInlineText = (): TextAnnotation | null => {
+    if (!activeInlineText) return null;
     const trimmed = activeInlineText.text.trim();
+    let created: TextAnnotation | null = null;
     if (trimmed) {
-      const textAnn: TextAnnotation = {
+      created = {
         id: activeInlineText.id || 'ann_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
         type: 'text',
         color: selectedColor,
@@ -945,10 +1062,12 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
         isItalic,
         effects: { ...textEffects },
       };
-      pushState([...annotations, textAnn]);
-      setSelectedAnnotationId(textAnn.id);
+      pushState([...annotations, created]);
+      setSelectedAnnotationId(created.id);
     }
     setActiveInlineText(null);
+    setIsInlineColorOpen(false);
+    return created;
   };
 
   // Keyboard shortcuts
@@ -963,6 +1082,13 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
         e.stopPropagation();
         if (activeInlineText) {
           commitActiveInlineText();
+        } else if (activeTool === 'crop') {
+          handleCancelCrop();
+        } else if (isColorPickerOpen || isShapeMenuOpen || isFontDropdownOpen || isTextEffectsOpen) {
+          setIsColorPickerOpen(false);
+          setIsShapeMenuOpen(false);
+          setIsFontDropdownOpen(false);
+          setIsTextEffectsOpen(false);
         } else if (activeTool !== 'select') {
           setActiveTool('select');
         } else {
@@ -971,7 +1097,13 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
         return;
       }
 
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      if (!isTyping && e.key === 'Enter' && activeTool === 'crop' && cropBox) {
+        e.preventDefault();
+        handleApplyCrop();
+        return;
+      }
+
+      if (!isTyping && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         if (e.shiftKey) {
           handleRedo();
@@ -981,7 +1113,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
         return;
       }
 
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+      if (!isTyping && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
         e.preventDefault();
         handleRedo();
         return;
@@ -1012,12 +1144,10 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
         else if (k === 'u') handleSelectTool('rect');
         else if (k === 'a') handleSelectTool('arrow');
         else if (k === 't') handleSelectTool('text');
-        else if (k === 'n') handleSelectTool('note');
         else if (k === 'e') handleSelectTool('eraser');
         else if (k === 'c') {
           if (activeTool === 'crop') {
-            setActiveTool('select');
-            setCropBox(null);
+            handleCancelCrop();
           } else {
             setActiveTool('crop');
             const isRot90 = rotation === 90 || rotation === 270;
@@ -1038,20 +1168,51 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
 
     window.addEventListener('keydown', handleKeyDown, true);
     return () => window.removeEventListener('keydown', handleKeyDown, true);
-  }, [shouldRender, isExiting, activeInlineText, handleUndo, handleRedo, annotations, activeTool, selectedAnnotationId, onClose]);
+  }, [
+    shouldRender,
+    isExiting,
+    activeInlineText,
+    handleUndo,
+    handleRedo,
+    handleApplyCrop,
+    handleCancelCrop,
+    annotations,
+    activeTool,
+    cropBox,
+    selectedAnnotationId,
+    isColorPickerOpen,
+    isShapeMenuOpen,
+    isFontDropdownOpen,
+    isTextEffectsOpen,
+    onClose,
+  ]);
 
-  // Export full-res dataURL from canvas
-  const exportEditedImage = async (): Promise<{ dataUrl: string; size: number } | null> => {
+  // Export full-res dataURL from canvas (clean, without any selection frames/handles)
+  const exportEditedImage = async (
+    extraAnnotation?: Annotation | null
+  ): Promise<{ dataUrl: string; size: number } | null> => {
     const canvas = canvasRef.current;
-    if (!canvas) return null;
+    const img = imageElementRef.current;
+    if (!canvas || !img) return null;
 
     // Render final clean state without selection boxes or helper overlays
-    renderCanvas(null);
+    renderEditorCanvas({
+      canvas,
+      img,
+      naturalSize,
+      rotation,
+      annotations,
+      selectedAnnotationId: null,
+      extraAnnotation: extraAnnotation ?? null,
+    });
 
     const dataUrl = canvas.toDataURL('image/png', 0.95);
     const head = 'data:image/png;base64,';
     const base64Len = dataUrl.length - head.length;
     const size = Math.round((base64Len * 3) / 4);
+
+    // Restore interactive canvas view
+    renderCanvas(extraAnnotation ?? null);
 
     return { dataUrl, size };
   };
@@ -1060,9 +1221,9 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
   const handleSave = async () => {
     try {
       setIsSaving(true);
-      commitActiveInlineText();
+      const committed = commitActiveInlineText();
 
-      const res = await exportEditedImage();
+      const res = await exportEditedImage(committed);
       if (!res) {
         toast.error('Không thể xuất dữ liệu hình ảnh');
         setIsSaving(false);
@@ -1084,8 +1245,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
 
   // Action: Download
   const handleDownload = async () => {
-    commitActiveInlineText();
-    const res = await exportEditedImage();
+    const committed = commitActiveInlineText();
+    const res = await exportEditedImage(committed);
     if (!res) return;
     const filename = (image.name ? image.name.replace(/\.[^/.]+$/, '') : 'note-image') + '_markup.png';
     downloadImage(res.dataUrl, filename);
@@ -1094,8 +1255,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
 
   // Action: Copy to clipboard
   const handleCopy = async () => {
-    commitActiveInlineText();
-    const res = await exportEditedImage();
+    const committed = commitActiveInlineText();
+    const res = await exportEditedImage(committed);
     if (!res) return;
     await copyImageToClipboard(res.dataUrl);
     toast.success('Đã sao chép ảnh vào clipboard!');
@@ -1124,6 +1285,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
         annotationCount={annotations.length}
         canUndo={historyIndex > 0}
         canRedo={historyIndex < history.length - 1}
+        canReset={annotations.length > 0 || rotation !== 0 || hasCropped}
         hasSelectedAnnotation={Boolean(selectedAnnotationId)}
         isSaving={isSaving}
         onUndo={handleUndo}
@@ -1155,86 +1317,22 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                 : isDraggingSelected
                 ? 'grabbing'
                 : 'default'
-              : activeTool === 'pen'
-              ? 'crosshair'
-              : activeTool === 'highlighter'
+              : activeTool === 'pen' || activeTool === 'highlighter'
               ? 'crosshair'
               : activeTool === 'eraser'
               ? 'cell'
               : activeTool === 'text'
               ? 'text'
-              : activeTool === 'note'
-              ? 'copy'
               : 'crosshair',
         }}
       >
         <div className="relative inline-flex items-center justify-center max-w-full max-h-full">
-          {/* Left Side Sticky Notes - Anchored near clicked points outside the canvas */}
-          {annotations
-            .filter((a) => a.type === 'note' && (a as NoteAnnotation).side === 'left')
-            .map((item) => {
-              const note = item as NoteAnnotation;
-              const isSelected = selectedAnnotationId === note.id;
-              const topPos = note.anchorY * canvasScale;
-
-              return (
-                <div
-                  key={note.id}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setSelectedAnnotationId(note.id);
-                  }}
-                  style={{
-                    top: `${Math.max(10, topPos - 35)}px`,
-                  }}
-                  className={cn(
-                    "absolute right-[calc(100%+16px)] w-56 p-3 rounded-2xl transition-colors duration-200 cursor-pointer shadow-[0_12px_36px_rgba(0,0,0,0.18)] backdrop-blur-2xl border select-none group z-40 text-left",
-                    isSelected
-                      ? "bg-amber-100/95 dark:bg-amber-950/80 border-amber-400 dark:border-amber-500 ring-2 ring-amber-400/50 scale-[1.02]"
-                      : "bg-white/95 dark:bg-[#1e1e24]/95 hover:bg-amber-50/90 dark:hover:bg-[#282830] border-black/10 dark:border-white/15"
-                  )}
-                >
-                  <div className="flex items-center justify-between pb-1.5 mb-1.5 border-b border-black/10 dark:border-white/10 text-[11px] font-semibold text-[#1d1d1f] dark:text-white">
-                    <span className="flex items-center gap-1.5">
-                      <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
-                      <span>Ghi chú</span>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        const rem = annotations.filter((a) => a.id !== note.id);
-                        pushState(rem);
-                        if (selectedAnnotationId === note.id) setSelectedAnnotationId(null);
-                      }}
-                      className="w-5 h-5 rounded-full flex items-center justify-center text-[#86868b] hover:text-[#ff3b30] hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
-                      title="Xóa ghi chú"
-                    >
-                      <SFXmark size={11} />
-                    </button>
-                  </div>
-                  <textarea
-                    value={note.text}
-                    onChange={(e) => {
-                      const newText = e.target.value;
-                      setAnnotations((prev) =>
-                        prev.map((a) => (a.id === note.id ? { ...a, text: newText } : a))
-                      );
-                    }}
-                    onBlur={() => pushState([...annotations])}
-                    className="w-full bg-transparent border-none outline-none resize-none text-[12px] leading-relaxed text-[#1d1d1f] dark:text-[#f5f5f7] placeholder-[#86868b] font-sans"
-                    rows={Math.max(2, note.text.split('\n').length)}
-                    placeholder="Gõ nội dung ghi chú..."
-                  />
-                </div>
-              );
-            })}
-
           <canvas
             ref={canvasRef}
             onMouseDown={handlePointerDown}
             onMouseMove={handlePointerMove}
             onMouseUp={handlePointerUp}
+            onDoubleClick={handleCanvasDoubleClick}
             onTouchStart={handlePointerDown}
             onTouchMove={handlePointerMove}
             onTouchEnd={handlePointerUp}
@@ -1333,200 +1431,285 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
             </div>
           )}
 
-          {/* Right Side Sticky Notes - Anchored near clicked points outside the canvas */}
-          {annotations
-            .filter((a) => a.type === 'note' && (a as NoteAnnotation).side === 'right')
-            .map((item) => {
-              const note = item as NoteAnnotation;
-              const isSelected = selectedAnnotationId === note.id;
-              const topPos = note.anchorY * canvasScale;
+          {/* Direct In-Image Inline Textarea Editor — Apple Liquid Glass Floating Toolbar + Minimal #007AFF Selection Frame */}
+          {activeInlineText && inlineScreenPos && (() => {
+            const flipToolbarBelow = inlineScreenPos.y < 120;
+            const computedFontSizePx = Math.max(8, selectedFontSize * canvasScale);
+            const boxScreenWidth = Math.max(140, (activeInlineText.width || 220) * canvasScale);
+            const shadowStyle = textEffects.shadowEnabled
+              ? (() => {
+                  const rad = ((textEffects.shadowAngle || 45) * Math.PI) / 180;
+                  const dist = (textEffects.shadowOffset || 2) * canvasScale;
+                  const ox = Math.round(dist * Math.cos(rad));
+                  const oy = Math.round(dist * Math.sin(rad));
+                  const blur = Math.round((textEffects.shadowBlur ?? 4) * canvasScale);
+                  return `${ox}px ${oy}px ${blur}px ${textEffects.shadowColor || 'rgba(0,0,0,0.7)'}`;
+                })()
+              : undefined;
 
-              return (
-                <div
-                  key={note.id}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setSelectedAnnotationId(note.id);
-                  }}
-                  style={{
-                    top: `${Math.max(10, topPos - 35)}px`,
-                  }}
-                  className={cn(
-                    "absolute left-[calc(100%+16px)] w-56 p-3 rounded-2xl transition-colors duration-200 cursor-pointer shadow-[0_12px_36px_rgba(0,0,0,0.18)] backdrop-blur-2xl border select-none group z-40 text-left",
-                    isSelected
-                      ? "bg-amber-100/95 dark:bg-amber-950/80 border-amber-400 dark:border-amber-500 ring-2 ring-amber-400/50 scale-[1.02]"
-                      : "bg-white/95 dark:bg-[#1e1e24]/95 hover:bg-amber-50/90 dark:hover:bg-[#282830] border-black/10 dark:border-white/15"
+            const toolbarEl = (
+              <div
+                className={cn(
+                  'relative flex items-center gap-1 px-2 py-1.5 rounded-2xl bg-white/90 dark:bg-[#1c1c22]/90 backdrop-blur-2xl border border-black/10 dark:border-white/12 shadow-[0_12px_36px_rgba(0,0,0,0.22),inset_0_1px_0_rgba(255,255,255,0.45)] dark:shadow-[0_12px_36px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.1)] text-[#1d1d1f] dark:text-white w-max',
+                  flipToolbarBelow ? 'mt-2' : 'mb-2'
+                )}
+              >
+                {/* Color Swatch Trigger */}
+                <div className="relative flex items-center pr-1.5 border-r border-black/10 dark:border-white/12">
+                  <button
+                    type="button"
+                    onClick={() => setIsInlineColorOpen((prev) => !prev)}
+                    aria-label="Chọn màu chữ"
+                    title="Chọn màu chữ"
+                    className="w-7 h-7 rounded-lg flex items-center justify-center hover:bg-black/[0.06] dark:hover:bg-white/10 transition-colors cursor-pointer"
+                  >
+                    <span
+                      className="w-4 h-4 rounded-full border border-black/20 dark:border-white/30 shadow-2xs"
+                      style={{ backgroundColor: selectedColor }}
+                    />
+                  </button>
+
+                  {isInlineColorOpen && (
+                    <div className="absolute left-0 top-full mt-2 p-2.5 rounded-2xl bg-white/95 dark:bg-[#1c1c22]/95 backdrop-blur-2xl border border-black/10 dark:border-white/12 shadow-[0_16px_40px_rgba(0,0,0,0.28)] z-50 flex items-center gap-1.5 w-max">
+                      {PRESET_COLORS.map((col) => {
+                        const isActive = selectedColor.toLowerCase() === col.hex.toLowerCase();
+                        return (
+                          <button
+                            key={col.hex}
+                            type="button"
+                            onClick={() => {
+                              handleColorChange(col.hex);
+                              setIsInlineColorOpen(false);
+                            }}
+                            aria-label={`Màu ${col.name}`}
+                            title={col.name}
+                            className={cn(
+                              'w-5 h-5 rounded-full transition-transform duration-150 cursor-pointer border',
+                              isActive
+                                ? 'scale-115 ring-2 ring-[#007AFF] ring-offset-1 ring-offset-white dark:ring-offset-[#1c1c22] border-transparent'
+                                : 'border-black/20 dark:border-white/25 hover:scale-110'
+                            )}
+                            style={{ backgroundColor: col.hex }}
+                          />
+                        );
+                      })}
+                    </div>
                   )}
-                >
-                  <div className="flex items-center justify-between pb-1.5 mb-1.5 border-b border-black/10 dark:border-white/10 text-[11px] font-semibold text-[#1d1d1f] dark:text-white">
-                    <span className="flex items-center gap-1.5">
-                      <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
-                      <span>Ghi chú</span>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        const rem = annotations.filter((a) => a.id !== note.id);
-                        pushState(rem);
-                        if (selectedAnnotationId === note.id) setSelectedAnnotationId(null);
-                      }}
-                      className="w-5 h-5 rounded-full flex items-center justify-center text-[#86868b] hover:text-[#ff3b30] hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
-                      title="Xóa ghi chú"
-                    >
-                      <SFXmark size={11} />
-                    </button>
-                  </div>
-                  <textarea
-                    value={note.text}
-                    onChange={(e) => {
-                      const newText = e.target.value;
-                      setAnnotations((prev) =>
-                        prev.map((a) => (a.id === note.id ? { ...a, text: newText } : a))
-                      );
-                    }}
-                    onBlur={() => pushState([...annotations])}
-                    className="w-full bg-transparent border-none outline-none resize-none text-[12px] leading-relaxed text-[#1d1d1f] dark:text-[#f5f5f7] placeholder-[#86868b] font-sans"
-                    rows={Math.max(2, note.text.split('\n').length)}
-                    placeholder="Gõ nội dung ghi chú..."
-                  />
-                </div>
-              );
-            })}
-
-          {/* Direct In-Image Inline Textarea Editor (Designed to match Figure 4 - Floating Mini Toolbar + Dashed Selection Handle) */}
-          {activeInlineText && inlineScreenPos && (
-            <div
-              className="fixed z-50 transition-[transform,opacity,background-color,border-color,color,box-shadow] select-none"
-              style={{
-                left: inlineScreenPos.x - 6,
-                top: inlineScreenPos.y - 42,
-                minWidth: Math.max(180, (activeInlineText.width || 200) * canvasScale + 24),
-              }}
-              onClick={(e) => e.stopPropagation()}
-            >
-              {/* Apple Floating Quick Formatting Bar on Top (Figure 4) */}
-              <div className="flex items-center gap-1.5 px-3 py-1.5 mb-1.5 rounded-2xl bg-white/95 dark:bg-[#1e1e24]/95 backdrop-blur-2xl border border-black/10 dark:border-white/15 shadow-[0_12px_36px_rgba(0,0,0,0.22)] w-max">
-                {/* Font Color Preview Indicator */}
-                <div className="flex items-center gap-1 pr-1 border-r border-black/10 dark:border-white/10">
-                  <span className="text-[12px] font-bold text-[#1d1d1f] dark:text-white">A</span>
-                  <span
-                    className="w-3.5 h-1 rounded-full shadow-2xs"
-                    style={{ backgroundColor: selectedColor === '#1F2937' ? '#0071E3' : selectedColor }}
-                  />
                 </div>
 
-                {/* Font Size Up / Down */}
-                <div className="flex items-center gap-0.5 pr-1 border-r border-black/10 dark:border-white/10">
+                {/* Intuitive Font Size Stepper: [ − ] 24px [ + ] */}
+                <div className="flex items-center gap-0.5 pr-1.5 border-r border-black/10 dark:border-white/12">
                   <button
                     type="button"
-                    onClick={() => setSelectedFontSize((prev) => Math.min(80, prev + 2))}
-                    className="px-1.5 py-0.5 rounded-lg text-[11px] font-semibold text-[#1d1d1f] dark:text-white hover:bg-black/5 dark:hover:bg-white/10 active:scale-95 transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer"
-                    title="Tăng cỡ chữ"
-                  >
-                    A<span className="text-[9px] align-super">^</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedFontSize((prev) => Math.max(10, prev - 2))}
-                    className="px-1.5 py-0.5 rounded-lg text-[11px] font-semibold text-[#1d1d1f] dark:text-white hover:bg-black/5 dark:hover:bg-white/10 active:scale-95 transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer"
+                    onClick={() => handleFontSizeChange(selectedFontSize - 2)}
+                    disabled={selectedFontSize <= 10}
+                    aria-label="Giảm cỡ chữ"
                     title="Giảm cỡ chữ"
+                    className="w-6 h-6 rounded-lg flex items-center justify-center text-[14px] font-medium hover:bg-black/[0.06] dark:hover:bg-white/10 active:scale-90 disabled:opacity-35 disabled:pointer-events-none transition-colors cursor-pointer"
                   >
-                    A<span className="text-[9px] align-sub">v</span>
+                    −
+                  </button>
+                  <span className="min-w-[36px] text-center text-[11.5px] font-mono font-semibold tabular-nums select-none">
+                    {selectedFontSize}px
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleFontSizeChange(selectedFontSize + 2)}
+                    disabled={selectedFontSize >= 80}
+                    aria-label="Tăng cỡ chữ"
+                    title="Tăng cỡ chữ"
+                    className="w-6 h-6 rounded-lg flex items-center justify-center text-[14px] font-medium hover:bg-black/[0.06] dark:hover:bg-white/10 active:scale-90 disabled:opacity-35 disabled:pointer-events-none transition-colors cursor-pointer"
+                  >
+                    +
                   </button>
                 </div>
 
-                {/* Alignment */}
-                <div className="flex items-center gap-0.5 pr-1 border-r border-black/10 dark:border-white/10">
+                {/* Bold & Italic */}
+                <div className="flex items-center gap-0.5 pr-1.5 border-r border-black/10 dark:border-white/12">
+                  <button
+                    type="button"
+                    onClick={handleToggleBold}
+                    aria-label="In đậm"
+                    aria-pressed={isBold}
+                    title="In đậm (Bold)"
+                    className={cn(
+                      'w-7 h-7 rounded-lg flex items-center justify-center transition-colors active:scale-95 cursor-pointer',
+                      isBold
+                        ? 'bg-[#007AFF]/15 text-[#007AFF] dark:bg-[#007AFF]/25 dark:text-[#60a5fa]'
+                        : 'text-[#1d1d1f]/75 dark:text-white/75 hover:bg-black/[0.06] dark:hover:bg-white/10'
+                    )}
+                  >
+                    <SFBold size={12} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleToggleItalic}
+                    aria-label="In nghiêng"
+                    aria-pressed={isItalic}
+                    title="In nghiêng (Italic)"
+                    className={cn(
+                      'w-7 h-7 rounded-lg flex items-center justify-center transition-colors active:scale-95 cursor-pointer',
+                      isItalic
+                        ? 'bg-[#007AFF]/15 text-[#007AFF] dark:bg-[#007AFF]/25 dark:text-[#60a5fa]'
+                        : 'text-[#1d1d1f]/75 dark:text-white/75 hover:bg-black/[0.06] dark:hover:bg-white/10'
+                    )}
+                  >
+                    <SFItalic size={12} />
+                  </button>
+                </div>
+
+                {/* Alignment Toggle */}
+                <div className="flex items-center pr-1.5 border-r border-black/10 dark:border-white/12">
                   <button
                     type="button"
                     onClick={() =>
-                      setSelectedTextAlign((prev) =>
-                        prev === 'left' ? 'center' : prev === 'center' ? 'right' : 'left'
+                      handleTextAlignChange(
+                        selectedTextAlign === 'left'
+                          ? 'center'
+                          : selectedTextAlign === 'center'
+                          ? 'right'
+                          : 'left'
                       )
                     }
-                    className="p-1 rounded-lg text-[#1d1d1f] dark:text-white hover:bg-black/5 dark:hover:bg-white/10 active:scale-95 transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer text-[11px] font-semibold"
-                    title="Căn chỉnh lề văn bản"
+                    aria-label={
+                      selectedTextAlign === 'left'
+                        ? 'Căn lề trái'
+                        : selectedTextAlign === 'center'
+                        ? 'Căn giữa'
+                        : 'Căn lề phải'
+                    }
+                    title={
+                      selectedTextAlign === 'left'
+                        ? 'Căn lề trái (nhấn để chuyển)'
+                        : selectedTextAlign === 'center'
+                        ? 'Căn giữa (nhấn để chuyển)'
+                        : 'Căn lề phải (nhấn để chuyển)'
+                    }
+                    className="w-7 h-7 rounded-lg flex items-center justify-center text-[#1d1d1f]/80 dark:text-white/80 hover:bg-black/[0.06] dark:hover:bg-white/10 active:scale-95 transition-colors cursor-pointer"
                   >
-                    AV
+                    {selectedTextAlign === 'center' ? (
+                      <SFTextAligncenter size={13} />
+                    ) : selectedTextAlign === 'right' ? (
+                      <SFTextAlignright size={13} />
+                    ) : (
+                      <SFTextAlignleft size={13} />
+                    )}
                   </button>
                 </div>
 
                 {/* Delete / Cancel Button */}
                 <button
                   type="button"
-                  onClick={() => setActiveInlineText(null)}
-                  className="p-1 rounded-lg text-[#86868b] hover:text-[#ff3b30] hover:bg-rose-500/10 active:scale-95 transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer"
-                  title="Hủy bỏ văn bản này"
+                  onClick={() => {
+                    setActiveInlineText(null);
+                    setIsInlineColorOpen(false);
+                  }}
+                  aria-label="Xóa hộp văn bản"
+                  title="Xóa hộp văn bản này"
+                  className="w-7 h-7 rounded-lg flex items-center justify-center text-[#86868b] hover:text-[#FF3B30] hover:bg-red-500/10 active:scale-95 transition-colors cursor-pointer"
                 >
                   <SFTrash size={13} />
                 </button>
 
-                {/* Quick Confirm Checkmark Button */}
+                {/* Crisp Apple-blue Xong Pill Button */}
                 <button
                   type="button"
                   onClick={commitActiveInlineText}
-                  className="ml-0.5 px-2.5 py-0.5 rounded-full bg-[#0071e3] hover:bg-[#0077ed] text-white text-[11px] font-semibold shadow-xs active:scale-95 transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer"
+                  aria-label="Hoàn tất nhập chữ"
                   title="Hoàn tất nhập chữ (Ctrl+Enter)"
+                  className="ml-0.5 px-3 py-1 rounded-full bg-[#007AFF] hover:bg-[#0066D6] text-white text-[12px] font-semibold shadow-xs active:scale-95 transition-all cursor-pointer"
                 >
                   Xong
                 </button>
               </div>
+            );
 
-              {/* Text Input Container with Blue Drag Grip and Dashed Border (Figure 4) */}
-              <div className="relative flex items-stretch rounded-lg border-2 border-dashed border-[#0071e3] bg-white/10 dark:bg-black/20 backdrop-blur-2xs shadow-lg group">
-                {/* Drag Handle on Left with Dots */}
+            return (
+              <div
+                className="fixed z-50 select-none flex flex-col items-start"
+                style={{
+                  left: inlineScreenPos.x - 8,
+                  top: flipToolbarBelow ? inlineScreenPos.y - 8 : inlineScreenPos.y - 52,
+                }}
+                onClick={(e) => e.stopPropagation()}
+              >
+                {!flipToolbarBelow && toolbarEl}
+
+                {/* Minimal Apple #007AFF Selection Frame */}
                 <div
-                  className="w-5 bg-[#0071e3] rounded-l-[4px] flex items-center justify-center text-white shrink-0 cursor-move"
-                  title="Kéo di chuyển vị trí"
+                  style={{ width: boxScreenWidth + 16 }}
+                  className="relative rounded-xl border-[1.5px] border-[#007AFF] bg-black/20 dark:bg-black/30 backdrop-blur-[2px] shadow-[0_8px_28px_rgba(0,0,0,0.28)] px-2 py-1.5"
                 >
-                  <svg width="10" height="14" viewBox="0 0 10 14" fill="currentColor" className="opacity-90">
-                    <circle cx="2" cy="2" r="1.2" />
-                    <circle cx="8" cy="2" r="1.2" />
-                    <circle cx="2" cy="7" r="1.2" />
-                    <circle cx="8" cy="7" r="1.2" />
-                    <circle cx="2" cy="12" r="1.2" />
-                    <circle cx="8" cy="12" r="1.2" />
-                  </svg>
+                  {/* Top-Center Subtle Drag-to-Move Handle Pill */}
+                  <div
+                    onMouseDown={(e) => startInlineDrag(e, 'move')}
+                    onTouchStart={(e) => startInlineDrag(e, 'move')}
+                    title="Kéo để di chuyển hộp văn bản"
+                    className="absolute -top-2.5 left-1/2 -translate-x-1/2 h-3.5 px-3 rounded-full bg-[#007AFF] hover:bg-[#0066D6] shadow-xs flex items-center justify-center cursor-grab active:cursor-grabbing z-10"
+                  >
+                    <span className="w-5 h-[2px] rounded-full bg-white/90" />
+                  </div>
+
+                  {/* WYSIWYG Textarea */}
+                  <textarea
+                    ref={inlineTextareaRef}
+                    value={activeInlineText.text}
+                    onChange={(e) =>
+                      setActiveInlineText({ ...activeInlineText, text: e.target.value })
+                    }
+                    placeholder="Nhập văn bản..."
+                    rows={Math.max(1, activeInlineText.text.split('\n').length)}
+                    style={{
+                      color: selectedColor,
+                      fontSize: `${computedFontSizePx}px`,
+                      fontFamily: selectedFontFamily,
+                      textAlign: selectedTextAlign,
+                      fontWeight: isBold ? 700 : 500,
+                      fontStyle: isItalic ? 'italic' : 'normal',
+                      lineHeight: 1.35,
+                      textShadow: shadowStyle,
+                      WebkitTextStroke:
+                        textEffects.strokeEnabled && (textEffects.strokeWidth || 0) > 0
+                          ? `${(textEffects.strokeWidth || 2) * canvasScale}px ${textEffects.strokeColor || '#000000'}`
+                          : undefined,
+                      filter:
+                        textEffects.blurEnabled && (textEffects.blurRadius || 0) > 0
+                          ? `blur(${(textEffects.blurRadius || 0) * canvasScale}px)`
+                          : undefined,
+                    }}
+                    className="block w-full p-0 m-0 border-0 ring-0 focus:ring-0 focus:outline-none shadow-none bg-transparent resize-none placeholder:text-white/50 overflow-hidden"
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                        e.preventDefault();
+                        commitActiveInlineText();
+                      } else if (e.key === 'Escape') {
+                        e.preventDefault();
+                        commitActiveInlineText();
+                      }
+                    }}
+                  />
+
+                  {/* Right-Edge Circular Resize Handle (Width) */}
+                  <div
+                    onMouseDown={(e) => startInlineDrag(e, 'resize-x')}
+                    onTouchStart={(e) => startInlineDrag(e, 'resize-x')}
+                    title="Kéo ngang để thay đổi chiều rộng"
+                    className="absolute -right-[7px] top-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full bg-white border-2 border-[#007AFF] shadow-sm cursor-ew-resize z-10 hover:scale-125 transition-transform"
+                  />
+
+                  {/* Bottom-Right Corner Circular Resize Handle (Width & Font Size) */}
+                  <div
+                    onMouseDown={(e) => startInlineDrag(e, 'resize-xy')}
+                    onTouchStart={(e) => startInlineDrag(e, 'resize-xy')}
+                    title="Kéo góc để thay đổi chiều rộng và cỡ chữ"
+                    className="absolute -right-[7px] -bottom-[7px] w-3.5 h-3.5 rounded-full bg-white border-2 border-[#007AFF] shadow-sm cursor-nwse-resize z-10 hover:scale-125 transition-transform"
+                  />
                 </div>
 
-                {/* Pure Input Area with custom Typography */}
-                <textarea
-                  ref={inlineTextareaRef}
-                  value={activeInlineText.text}
-                  onChange={(e) =>
-                    setActiveInlineText({ ...activeInlineText, text: e.target.value })
-                  }
-                  placeholder="Start typing here..."
-                  rows={Math.max(1, activeInlineText.text.split('\n').length)}
-                  style={{
-                    color: selectedColor === '#1F2937' ? '#FFFFFF' : selectedColor,
-                    fontSize: `${Math.max(14, selectedFontSize * canvasScale)}px`,
-                    fontFamily: selectedFontFamily,
-                    textAlign: selectedTextAlign,
-                    fontWeight: isBold ? 700 : 500,
-                    fontStyle: isItalic ? 'italic' : 'normal',
-                  }}
-                  className="flex-1 min-w-[140px] bg-transparent outline-none resize-none leading-relaxed border-none focus:ring-0 px-2.5 py-1.5 placeholder-white/50 text-white"
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-                      e.preventDefault();
-                      commitActiveInlineText();
-                    } else if (e.key === 'Escape') {
-                      e.preventDefault();
-                      commitActiveInlineText();
-                    }
-                  }}
-                />
-
-                {/* Circle Resize Handle on Right Edge (Figure 4) */}
-                <div
-                  className="absolute right-[-8px] top-1/2 -translate-y-1/2 w-4 h-4 rounded-full bg-white border-2 border-[#0071e3] shadow-xs cursor-ew-resize flex items-center justify-center z-10"
-                  title="Kéo thay đổi chiều rộng ô nhập"
-                />
+                {flipToolbarBelow && toolbarEl}
               </div>
-            </div>
-          )}
+            );
+          })()}
         </div>
       </main>
 
@@ -1537,10 +1720,12 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
           <button
             type="button"
             onClick={() => setActiveTool('select')}
+            aria-label="Chọn và di chuyển"
+            aria-pressed={activeTool === 'select'}
             className={cn(
               "w-9 h-9 rounded-full flex items-center justify-center transition-[transform,opacity] duration-200 active:scale-90 cursor-pointer",
               activeTool === 'select'
-                ? "bg-[#0071e3] text-white scale-105 shadow-[0_4px_16px_rgba(0,113,227,0.45),inset_0_1px_1px_rgba(255,255,255,0.3)]"
+                ? "bg-[#007AFF] text-white scale-105 shadow-[0_4px_16px_rgba(0,122,255,0.45),inset_0_1px_1px_rgba(255,255,255,0.3)]"
                 : "text-white/70 hover:text-white hover:bg-white/10"
             )}
             title="Công cụ chọn & di chuyển (Phím V hoặc S)"
@@ -1555,10 +1740,12 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
           <button
             type="button"
             onClick={() => handleSelectTool('pen')}
+            aria-label="Bút vẽ tự do"
+            aria-pressed={activeTool === 'pen'}
             className={cn(
               "w-9 h-9 rounded-full flex items-center justify-center transition-[transform,opacity] duration-200 active:scale-90 cursor-pointer",
               activeTool === 'pen'
-                ? "bg-[#0071e3] text-white scale-105 shadow-[0_4px_16px_rgba(0,113,227,0.45),inset_0_1px_1px_rgba(255,255,255,0.3)]"
+                ? "bg-[#007AFF] text-white scale-105 shadow-[0_4px_16px_rgba(0,122,255,0.45),inset_0_1px_1px_rgba(255,255,255,0.3)]"
                 : "text-white/70 hover:text-white hover:bg-white/10"
             )}
             title="Bút vẽ tự do (Phím P)"
@@ -1570,10 +1757,12 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
           <button
             type="button"
             onClick={() => handleSelectTool('highlighter')}
+            aria-label="Bút dạ quang"
+            aria-pressed={activeTool === 'highlighter'}
             className={cn(
               "w-9 h-9 rounded-full flex items-center justify-center transition-[transform,opacity] duration-200 active:scale-90 cursor-pointer",
               activeTool === 'highlighter'
-                ? "bg-[#0071e3] text-white scale-105 shadow-[0_4px_16px_rgba(0,113,227,0.45),inset_0_1px_1px_rgba(255,255,255,0.3)]"
+                ? "bg-[#007AFF] text-white scale-105 shadow-[0_4px_16px_rgba(0,122,255,0.45),inset_0_1px_1px_rgba(255,255,255,0.3)]"
                 : "text-white/70 hover:text-white hover:bg-white/10"
             )}
             title="Bút dạ quang (Phím H)"
@@ -1593,10 +1782,13 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                   setIsShapeMenuOpen(true);
                 }
               }}
+              aria-label="Kẻ khung hình học"
+              aria-pressed={activeTool === 'rect'}
+              aria-expanded={isShapeMenuOpen}
               className={cn(
                 "w-9 h-9 rounded-full flex items-center justify-center transition-[transform,opacity] duration-200 active:scale-90 cursor-pointer relative",
                 activeTool === 'rect'
-                  ? "bg-[#0071e3] text-white scale-105 shadow-[0_4px_16px_rgba(0,113,227,0.45),inset_0_1px_1px_rgba(255,255,255,0.3)]"
+                  ? "bg-[#007AFF] text-white scale-105 shadow-[0_4px_16px_rgba(0,122,255,0.45),inset_0_1px_1px_rgba(255,255,255,0.3)]"
                   : "text-white/70 hover:text-white hover:bg-white/10"
               )}
               title="Kẻ khung hình học (Phím U — Vuông, Bo góc, Tròn, Elip, Tam giác, Ngôi sao)"
@@ -1622,9 +1814,9 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
               )}
             </button>
 
-            {/* Pop-up ô nhỏ ngay phía trên nút khung hình - Animation Apple Liquid Glass mượt mà */}
+            {/* Pop-up ô nhỏ ngay phía trên nút khung hình - Apple Liquid Glass */}
             {isShapeMenuOpen && (
-              <div className="absolute bottom-full mb-3 left-1/2 -translate-x-1/2 rounded-2xl bg-[#1c1c24]/95 backdrop-blur-2xl border border-white/20 shadow-[0_20px_50px_rgba(0,0,0,0.7),inset_0_1px_1px_rgba(255,255,255,0.25)] p-2 z-50 flex items-center gap-1.5 animate-in fade-in slide-in-from-bottom-2 zoom-in-95 duration-200 select-none">
+              <div className="absolute bottom-full mb-3 left-1/2 -translate-x-1/2 rounded-2xl bg-white/90 dark:bg-[#1c1c22]/90 backdrop-blur-2xl border border-black/10 dark:border-white/12 shadow-[0_20px_50px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,255,255,0.45)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.12)] p-2 z-50 flex items-center gap-1.5 animate-in fade-in slide-in-from-bottom-2 zoom-in-95 duration-200 select-none">
                 {[
                   {
                     id: 'rect' as ShapeVariant,
@@ -1682,11 +1874,13 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                         setActiveTool('rect');
                         setIsShapeMenuOpen(false);
                       }}
+                      aria-label={s.label}
+                      aria-pressed={isActive}
                       className={cn(
                         "w-8 h-8 rounded-xl flex items-center justify-center transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 cursor-pointer",
                         isActive
-                          ? "bg-[#0071e3] text-white shadow-xs scale-105"
-                          : "text-white/70 hover:text-white hover:bg-white/15"
+                          ? "bg-[#007AFF] text-white shadow-xs scale-105"
+                          : "text-[#1d1d1f]/75 dark:text-white/75 hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/12"
                       )}
                       title={s.label}
                     >
@@ -1702,10 +1896,12 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
           <button
             type="button"
             onClick={() => handleSelectTool('arrow')}
+            aria-label="Mũi tên chỉ dẫn"
+            aria-pressed={activeTool === 'arrow'}
             className={cn(
               "w-9 h-9 rounded-full flex items-center justify-center transition-[transform,opacity] duration-200 active:scale-90 cursor-pointer",
               activeTool === 'arrow'
-                ? "bg-[#0071e3] text-white scale-105 shadow-[0_4px_16px_rgba(0,113,227,0.45),inset_0_1px_1px_rgba(255,255,255,0.3)]"
+                ? "bg-[#007AFF] text-white scale-105 shadow-[0_4px_16px_rgba(0,122,255,0.45),inset_0_1px_1px_rgba(255,255,255,0.3)]"
                 : "text-white/70 hover:text-white hover:bg-white/10"
             )}
             title="Mũi tên chỉ dẫn (Phím A)"
@@ -1717,10 +1913,12 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
           <button
             type="button"
             onClick={() => handleSelectTool('text')}
+            aria-label="Thêm văn bản"
+            aria-pressed={activeTool === 'text'}
             className={cn(
               "w-9 h-9 rounded-full flex items-center justify-center transition-[transform,opacity] duration-200 active:scale-90 cursor-pointer",
               activeTool === 'text'
-                ? "bg-[#0071e3] text-white scale-105 shadow-[0_4px_16px_rgba(0,113,227,0.45),inset_0_1px_1px_rgba(255,255,255,0.3)]"
+                ? "bg-[#007AFF] text-white scale-105 shadow-[0_4px_16px_rgba(0,122,255,0.45),inset_0_1px_1px_rgba(255,255,255,0.3)]"
                 : "text-white/70 hover:text-white hover:bg-white/10"
             )}
             title="Thêm văn bản chữ vào ảnh (Phím T)"
@@ -1728,29 +1926,16 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
             <SFTextformat size={16} />
           </button>
 
-          {/* Tool 7: Ghi chú Sticky Note (Note) */}
-          <button
-            type="button"
-            onClick={() => handleSelectTool('note')}
-            className={cn(
-              "w-9 h-9 rounded-full flex items-center justify-center transition-[transform,opacity] duration-200 active:scale-90 cursor-pointer",
-              activeTool === 'note'
-                ? "bg-amber-400 text-amber-950 scale-105 shadow-[0_4px_16px_rgba(245,158,11,0.5)] font-bold"
-                : "text-white/70 hover:text-white hover:bg-white/10"
-            )}
-            title="Chèn thẻ ghi chú dán Sticky Note (Phím N)"
-          >
-            <SFTextBubble size={16} />
-          </button>
-
-          {/* Tool 8: Tẩy (Eraser) */}
+          {/* Tool 7: Tẩy (Eraser) */}
           <button
             type="button"
             onClick={() => handleSelectTool('eraser')}
+            aria-label="Tẩy xóa nét vẽ"
+            aria-pressed={activeTool === 'eraser'}
             className={cn(
               "w-9 h-9 rounded-full flex items-center justify-center transition-[transform,opacity] duration-200 active:scale-90 cursor-pointer",
               activeTool === 'eraser'
-                ? "bg-[#0071e3] text-white scale-105 shadow-[0_4px_16px_rgba(0,113,227,0.45),inset_0_1px_1px_rgba(255,255,255,0.3)]"
+                ? "bg-[#007AFF] text-white scale-105 shadow-[0_4px_16px_rgba(0,122,255,0.45),inset_0_1px_1px_rgba(255,255,255,0.3)]"
                 : "text-white/70 hover:text-white hover:bg-white/10"
             )}
             title="Tẩy xóa nét vẽ / chữ (Phím E)"
@@ -1758,13 +1943,12 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
             <SFEraser size={16} />
           </button>
 
-          {/* Tool 9: Cắt xén ảnh (Crop) */}
+          {/* Tool 8: Cắt xén ảnh (Crop) */}
           <button
             type="button"
             onClick={() => {
               if (activeTool === 'crop') {
-                setActiveTool('select');
-                setCropBox(null);
+                handleCancelCrop();
               } else {
                 setActiveTool('crop');
                 const isRot90 = rotation === 90 || rotation === 270;
@@ -1780,10 +1964,12 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                 });
               }
             }}
+            aria-label="Cắt xén hình ảnh"
+            aria-pressed={activeTool === 'crop'}
             className={cn(
               "w-9 h-9 rounded-full flex items-center justify-center transition-[transform,opacity] duration-200 active:scale-90 cursor-pointer",
               activeTool === 'crop'
-                ? "bg-[#0071e3] text-white scale-105 shadow-[0_4px_16px_rgba(0,113,227,0.45),inset_0_1px_1px_rgba(255,255,255,0.3)]"
+                ? "bg-[#007AFF] text-white scale-105 shadow-[0_4px_16px_rgba(0,122,255,0.45),inset_0_1px_1px_rgba(255,255,255,0.3)]"
                 : "text-white/70 hover:text-white hover:bg-white/10"
             )}
             title="Cắt xén hình ảnh (Phím C)"
@@ -1794,10 +1980,11 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
             </svg>
           </button>
 
-          {/* Tool 10: Xoay ảnh 90° (Rotate) */}
+          {/* Tool 9: Xoay ảnh 90° (Rotate) */}
           <button
             type="button"
             onClick={handleRotate}
+            aria-label="Xoay ảnh 90 độ"
             className="w-9 h-9 rounded-full flex items-center justify-center text-white/70 hover:text-white hover:bg-white/10 transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-200 active:scale-90 cursor-pointer"
             title="Xoay ảnh 90° (Phím R)"
           >
@@ -1820,6 +2007,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                   key={r.label}
                   type="button"
                   onClick={() => setCropRatio(r.val)}
+                  aria-label={`Tỷ lệ cắt ${r.label}`}
+                  aria-pressed={cropAspectRatio === r.val}
                   className={cn(
                     "px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer",
                     cropAspectRatio === r.val
@@ -1834,14 +2023,18 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
               <button
                 type="button"
                 onClick={handleCancelCrop}
+                aria-label="Hủy cắt ảnh"
                 className="px-3 py-1 rounded-full text-[11.5px] font-medium text-white/70 hover:text-white hover:bg-white/10 active:scale-95 transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer"
+                title="Hủy cắt ảnh (Esc)"
               >
                 Hủy
               </button>
               <button
                 type="button"
                 onClick={handleApplyCrop}
-                className="flex items-center gap-1 px-3.5 py-1 rounded-full text-[11.5px] font-semibold text-white bg-[#0071e3] hover:bg-[#0077ed] shadow-xs active:scale-95 transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer"
+                aria-label="Áp dụng cắt ảnh"
+                className="flex items-center gap-1 px-3.5 py-1 rounded-full text-[11.5px] font-semibold text-white bg-[#007AFF] hover:bg-[#0066D6] shadow-xs active:scale-95 transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer"
+                title="Áp dụng cắt ảnh (Enter)"
               >
                 <SFCheckmark size={12} />
                 <span>Áp dụng</span>
@@ -1854,6 +2047,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsColorPickerOpen(!isColorPickerOpen)}
+                  aria-label="Mở bảng chọn màu"
+                  aria-expanded={isColorPickerOpen}
                   className={cn(
                     "w-9 h-9 rounded-full flex items-center justify-center transition-[transform,opacity] duration-200 cursor-pointer active:scale-90 relative",
                     isColorPickerOpen
@@ -1880,11 +2075,11 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
 
                 {/* Apple Liquid Glass Advanced Color Popover */}
                 {isColorPickerOpen && (
-                  <div className="absolute bottom-full mb-3 left-1/2 -translate-x-1/2 w-72 rounded-2xl bg-[#1c1c24]/95 backdrop-blur-2xl border border-white/20 shadow-[0_20px_50px_rgba(0,0,0,0.7),inset_0_1px_1px_rgba(255,255,255,0.25)] p-3.5 z-50 animate-in fade-in slide-in-from-bottom-2 zoom-in-95 duration-200 text-white select-none">
-                    <div className="flex items-center justify-between pb-2 mb-2.5 border-b border-white/10 text-[12.5px] font-semibold text-white/95">
-                      <span className="flex items-center gap-1.5">
+                  <div className="absolute bottom-full mb-3 left-1/2 -translate-x-1/2 w-72 rounded-[20px] bg-white/90 dark:bg-[#1c1c22]/90 backdrop-blur-2xl border border-black/10 dark:border-white/10 shadow-[0_24px_60px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.5)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.12)] p-4 z-50 animate-in fade-in slide-in-from-bottom-2 zoom-in-95 duration-200 text-[#1d1d1f] dark:text-white select-none">
+                    <div className="flex items-center justify-between pb-2.5 mb-3 border-b border-black/10 dark:border-white/10">
+                      <span className="flex items-center gap-2 text-[13px] font-semibold tracking-tight">
                         <span
-                          className="w-3.5 h-3.5 rounded-full border border-white/40 shadow-xs"
+                          className="w-3.5 h-3.5 rounded-full border border-black/15 dark:border-white/25 shadow-2xs shrink-0"
                           style={{ backgroundColor: selectedColor }}
                         />
                         <span>Bảng màu nâng cao</span>
@@ -1892,66 +2087,97 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                       <button
                         type="button"
                         onClick={() => setIsColorPickerOpen(false)}
-                        className="w-5 h-5 rounded-full flex items-center justify-center text-white/60 hover:text-white hover:bg-white/10 cursor-pointer"
+                        aria-label="Đóng bảng màu"
+                        title="Đóng"
+                        className="w-6 h-6 rounded-full flex items-center justify-center text-[#86868b] hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/10 transition-colors cursor-pointer"
                       >
                         <SFXmark size={11} />
                       </button>
                     </div>
 
-                    {/* Quick Swatches Grid (compact 9 colors) */}
-                    <div className="space-y-1.5 mb-3">
-                      <span className="text-[11px] text-white/60 font-medium block">Màu sắc tiêu chuẩn:</span>
+                    {/* Quick Swatches Grid (9 standard colors) */}
+                    <div className="space-y-2 mb-3.5">
+                      <span className="text-[11px] text-[#6e6e73] dark:text-white/60 font-medium block">
+                        Màu sắc tiêu chuẩn
+                      </span>
                       <div className="grid grid-cols-9 gap-1.5">
-                        {PRESET_COLORS.map((col) => (
-                          <button
-                            key={col.hex}
-                            type="button"
-                            onClick={() => handleColorChange(col.hex)}
-                            className={cn(
-                              "w-6 h-6 rounded-full transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 cursor-pointer relative flex items-center justify-center border",
-                              selectedColor.toLowerCase() === col.hex.toLowerCase()
-                                ? "scale-115 border-white ring-2 ring-white/50 shadow-[0_0_8px_rgba(255,255,255,0.8)]"
-                                : "border-black/30 hover:scale-110 opacity-85 hover:opacity-100"
-                            )}
-                            style={{ backgroundColor: col.hex }}
-                            title={col.name}
-                          />
-                        ))}
+                        {PRESET_COLORS.map((col) => {
+                          const isSelected = selectedColor.toLowerCase() === col.hex.toLowerCase();
+                          return (
+                            <button
+                              key={col.hex}
+                              type="button"
+                              onClick={() => handleColorChange(col.hex)}
+                              aria-label={`Chọn màu ${col.name}`}
+                              aria-pressed={isSelected}
+                              className={cn(
+                                "w-6 h-6 rounded-full transition-transform duration-150 cursor-pointer relative flex items-center justify-center border",
+                                isSelected
+                                  ? "scale-110 border-transparent ring-2 ring-[#007AFF] ring-offset-2 ring-offset-white dark:ring-offset-[#1c1c22]"
+                                  : "border-black/15 dark:border-white/20 hover:scale-110"
+                              )}
+                              style={{ backgroundColor: col.hex }}
+                              title={col.name}
+                            />
+                          );
+                        })}
                       </div>
                     </div>
 
-                    {/* Native Full Spectrum Gradient Picker & HEX */}
-                    <div className="flex flex-col gap-2.5 pt-2 border-t border-white/10">
-                      <span className="text-[11px] text-white/60 font-medium block">Tùy biến dải màu quang phổ:</span>
+                    {/* Native Full Spectrum Gradient Picker & Unified Single-Border HEX Input */}
+                    <div className="flex flex-col gap-2.5 pt-3 border-t border-black/10 dark:border-white/10">
+                      <span className="text-[11px] text-[#6e6e73] dark:text-white/60 font-medium block">
+                        Tùy biến dải màu quang phổ
+                      </span>
                       <div className="flex items-center gap-2">
-                        <input
-                          type="color"
-                          value={selectedColor.startsWith('#') ? selectedColor : '#EF4444'}
-                          onChange={(e) => handleColorChange(e.target.value)}
-                          className="w-10 h-10 rounded-xl border border-white/20 cursor-pointer bg-transparent overflow-hidden shrink-0"
+                        <label
+                          className="w-10 h-10 rounded-xl overflow-hidden border border-black/15 dark:border-white/15 shrink-0 cursor-pointer shadow-2xs block"
                           title="Nhấp để mở bảng màu gradient tự do"
-                        />
-                        <div className="flex-1 flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/10 border border-white/15">
-                          <span className="text-[11px] font-mono text-white/50">#</span>
+                        >
+                          <input
+                            type="color"
+                            aria-label="Chọn màu từ dải quang phổ"
+                            value={/^#[0-9A-Fa-f]{6}$/.test(selectedColor) ? selectedColor : '#EF4444'}
+                            onChange={(e) => handleColorChange(e.target.value.toUpperCase())}
+                            className="w-full h-full p-0 border-0 bg-transparent cursor-pointer [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:border-0"
+                          />
+                        </label>
+                        <div className="flex-1 flex items-center gap-1.5 h-10 px-3 rounded-xl bg-black/[0.05] dark:bg-white/[0.08] border border-black/10 dark:border-white/12 focus-within:border-[#007AFF] focus-within:ring-2 focus-within:ring-[#007AFF]/25 transition-all">
+                          <span className="text-[12px] font-mono font-semibold text-[#86868b] dark:text-white/45 select-none">
+                            #
+                          </span>
                           <input
                             type="text"
-                            maxLength={7}
-                            value={customHexInput.replace('#', '')}
+                            aria-label="Mã màu HEX"
+                            maxLength={6}
+                            value={customHexInput.replace('#', '').toUpperCase()}
                             onChange={(e) => {
-                              const val = '#' + e.target.value.replace(/[^0-9A-Fa-f]/g, '');
+                              const cleaned = e.target.value.replace(/[^0-9A-Fa-f]/g, '').toUpperCase().slice(0, 6);
+                              const val = '#' + cleaned;
                               setCustomHexInput(val);
-                              if (/^#[0-9A-Fa-f]{6}$/.test(val) || /^#[0-9A-Fa-f]{3}$/.test(val)) {
+                              if (cleaned.length === 6) {
                                 handleColorChange(val);
+                              } else if (cleaned.length === 3) {
+                                const expanded =
+                                  '#' +
+                                  cleaned[0] +
+                                  cleaned[0] +
+                                  cleaned[1] +
+                                  cleaned[1] +
+                                  cleaned[2] +
+                                  cleaned[2];
+                                handleColorChange(expanded);
                               }
                             }}
-                            className="w-full bg-transparent text-[12px] font-mono uppercase text-white outline-none"
-                            placeholder="HEX"
+                            onBlur={() => setCustomHexInput(selectedColor.toUpperCase())}
+                            className="w-full p-0 border-0 ring-0 focus:ring-0 focus:border-0 focus:outline-none shadow-none bg-transparent text-[13px] font-mono uppercase tracking-wider text-[#1d1d1f] dark:text-white placeholder:text-black/30 dark:placeholder:text-white/30"
+                            placeholder="EF4444"
                           />
                         </div>
                       </div>
 
-                      {/* EyeDropper Pipette Tool */}
-                      {'EyeDropper' in window && (
+                      {/* EyeDropper Pipette Tool — ONLY rendered when browser supports EyeDropper API */}
+                      {supportsEyeDropper && (
                         <button
                           type="button"
                           onClick={async () => {
@@ -1959,17 +2185,18 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                               const eyeDropper = new (window as any).EyeDropper();
                               const result = await eyeDropper.open();
                               if (result?.sRGBHex) {
-                                handleColorChange(result.sRGBHex);
-                                toast.success(`Đã hút màu: ${result.sRGBHex}`);
+                                handleColorChange(result.sRGBHex.toUpperCase());
+                                toast.success(`Đã hút màu: ${result.sRGBHex.toUpperCase()}`);
                               }
-                            } catch (e) {
+                            } catch {
                               // User cancelled eyedropper
                             }
                           }}
-                          className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 active:scale-98 border border-white/15 text-[12px] font-medium transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer"
+                          aria-label="Hút màu từ ảnh hoặc màn hình"
+                          className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.08] dark:hover:bg-white/[0.14] active:scale-[0.98] border border-black/10 dark:border-white/12 text-[12px] font-medium transition-all cursor-pointer"
                           title="Bút hút màu từ bất kỳ điểm nào trên màn hình"
                         >
-                          <SFEyedropper size={14} className="text-sky-400" />
+                          <SFEyedropper size={14} className="text-[#007AFF]" />
                           <span>Hút màu từ ảnh / màn hình</span>
                         </button>
                       )}
@@ -1981,11 +2208,12 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
               <span className="w-[1px] h-5 bg-white/20 mx-0.5" />
 
               {/* Brush Thickness Horizontal Slider with Live Dot & Px Badge (Zero-Latency Direct Synchronous Update) */}
-              {activeTool !== 'text' && activeTool !== 'note' ? (
+              {activeTool !== 'text' ? (
                 <div className="flex items-center gap-2 pl-1 pr-1.5">
                   <span className="text-[11px] text-white/60 font-medium">Nét:</span>
                   <input
                     type="range"
+                    aria-label="Kích thước nét vẽ"
                     min={1}
                     max={40}
                     value={selectedStrokeWidth}
@@ -1994,10 +2222,10 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                       handleStrokeWidthChange(val);
                     }}
                     onChange={(e) => handleStrokeWidthChange(Number(e.target.value))}
-                    className="w-20 sm:w-28 accent-[#0071e3] cursor-pointer h-1.5 bg-white/20 rounded-lg outline-none"
+                    className="w-20 sm:w-28 accent-[#007AFF] cursor-pointer h-1.5 bg-white/20 rounded-lg outline-none"
                     title={`Kích thước nét vẽ: ${selectedStrokeWidth}px`}
                   />
-                  {/* Perfectly Centered Live Preview Dot & Size Label (120 FPS Instant Sync) */}
+                  {/* Perfectly Centered Live Preview Dot & Size Label */}
                   <div className="flex items-center gap-1.5 pl-0.5">
                     <div
                       className="w-5 h-5 rounded-full flex items-center justify-center bg-white/10 border border-white/20 shrink-0 overflow-hidden"
@@ -2015,13 +2243,13 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                     </div>
                     <span
                       ref={strokeWidthDisplayRef}
-                      className="text-[11px] font-mono text-white/80 min-w-[24px]"
+                      className="text-[11px] font-mono text-white/80 min-w-[24px] tabular-nums"
                     >
                       {selectedStrokeWidth}px
                     </span>
                   </div>
                 </div>
-              ) : activeTool === 'text' ? (
+              ) : (
                 /* Font & Typography Controls for Text Tool */
                 <div className="flex items-center gap-1.5 sm:gap-2 pl-1">
                   {/* Unified Apple Liquid Popover Listbox for Font Selection */}
@@ -2029,6 +2257,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setIsFontDropdownOpen(!isFontDropdownOpen)}
+                      aria-label="Chọn phông chữ"
+                      aria-expanded={isFontDropdownOpen}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/20 text-white text-[12px] font-medium transition-[transform,opacity,background-color,border-color,color,box-shadow] shadow-2xs active:scale-95 cursor-pointer"
                       title="Chọn phông chữ"
                     >
@@ -2039,7 +2269,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                     </button>
 
                     {isFontDropdownOpen && (
-                      <div className="absolute bottom-full mb-2 left-0 w-56 rounded-2xl bg-[#1c1c24]/95 backdrop-blur-2xl border border-white/15 shadow-[0_16px_40px_rgba(0,0,0,0.6)] py-1.5 z-50 animate-in fade-in zoom-in-95 duration-150">
+                      <div className="absolute bottom-full mb-2 left-0 w-56 rounded-2xl bg-white/90 dark:bg-[#1c1c22]/90 backdrop-blur-2xl border border-black/10 dark:border-white/12 shadow-[0_16px_40px_rgba(0,0,0,0.3)] dark:shadow-[0_16px_40px_rgba(0,0,0,0.6)] py-1.5 z-50 animate-in fade-in zoom-in-95 duration-150">
                         {FONT_FAMILIES.map((f) => {
                           const isSelected = selectedFontFamily === f.value;
                           return (
@@ -2053,8 +2283,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                               className={cn(
                                 "w-full text-left px-3 py-2 text-[12px] flex items-center justify-between transition-colors cursor-pointer",
                                 isSelected
-                                  ? "bg-[#0071e3] text-white font-medium"
-                                  : "text-white/80 hover:bg-white/10 hover:text-white"
+                                  ? "bg-[#007AFF] text-white font-medium"
+                                  : "text-[#1d1d1f]/85 dark:text-white/85 hover:bg-black/[0.06] dark:hover:bg-white/10"
                               )}
                               style={{ fontFamily: f.value }}
                             >
@@ -2071,6 +2301,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                   <button
                     type="button"
                     onClick={handleToggleBold}
+                    aria-label="In đậm"
+                    aria-pressed={isBold}
                     className={cn(
                       "w-7 h-7 rounded-lg flex items-center justify-center transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer",
                       isBold ? "bg-white/25 text-white" : "text-white/60 hover:text-white hover:bg-white/10"
@@ -2084,6 +2316,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                   <button
                     type="button"
                     onClick={handleToggleItalic}
+                    aria-label="In nghiêng"
+                    aria-pressed={isItalic}
                     className={cn(
                       "w-7 h-7 rounded-lg flex items-center justify-center transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer",
                       isItalic ? "bg-white/25 text-white" : "text-white/60 hover:text-white hover:bg-white/10"
@@ -2100,6 +2334,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                     <button
                       type="button"
                       onClick={() => handleTextAlignChange('left')}
+                      aria-label="Căn lề trái"
+                      aria-pressed={selectedTextAlign === 'left'}
                       className={cn(
                         "w-6 h-6 rounded flex items-center justify-center transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer",
                         selectedTextAlign === 'left' ? "bg-white/25 text-white" : "text-white/60 hover:text-white"
@@ -2111,6 +2347,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                     <button
                       type="button"
                       onClick={() => handleTextAlignChange('center')}
+                      aria-label="Căn giữa"
+                      aria-pressed={selectedTextAlign === 'center'}
                       className={cn(
                         "w-6 h-6 rounded flex items-center justify-center transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer",
                         selectedTextAlign === 'center' ? "bg-white/25 text-white" : "text-white/60 hover:text-white"
@@ -2122,6 +2360,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                     <button
                       type="button"
                       onClick={() => handleTextAlignChange('right')}
+                      aria-label="Căn lề phải"
+                      aria-pressed={selectedTextAlign === 'right'}
                       className={cn(
                         "w-6 h-6 rounded flex items-center justify-center transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer",
                         selectedTextAlign === 'right' ? "bg-white/25 text-white" : "text-white/60 hover:text-white"
@@ -2139,10 +2379,12 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setIsTextEffectsOpen(!isTextEffectsOpen)}
+                      aria-label="Hiệu ứng chữ"
+                      aria-expanded={isTextEffectsOpen}
                       className={cn(
                         "inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11.5px] font-medium border transition-colors cursor-pointer",
                         isTextEffectsOpen || textEffects.shadowEnabled || textEffects.strokeEnabled || textEffects.blurEnabled
-                          ? "bg-purple-500/25 text-purple-200 border-purple-400/40 shadow-xs"
+                          ? "bg-[#007AFF]/25 text-sky-200 border-[#007AFF]/50 shadow-xs"
                           : "bg-white/10 text-white/80 hover:text-white border-white/20"
                       )}
                       title="Hiệu ứng chữ: Đổ bóng, Viền chữ, Làm mờ"
@@ -2153,13 +2395,14 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
 
                     {/* Text Effects Menu */}
                     {isTextEffectsOpen && (
-                      <div className="absolute bottom-full mb-2 right-0 w-72 rounded-2xl bg-[#1c1c24]/95 backdrop-blur-2xl border border-white/20 shadow-[0_20px_50px_rgba(0,0,0,0.7)] p-3.5 z-50 animate-in fade-in zoom-in-95 duration-150 text-white">
-                        <div className="flex items-center justify-between pb-2 mb-2 border-b border-white/10 text-[12px] font-semibold text-white/90">
+                      <div className="absolute bottom-full mb-2 right-0 w-72 rounded-[20px] bg-white/90 dark:bg-[#1c1c22]/90 backdrop-blur-2xl border border-black/10 dark:border-white/12 shadow-[0_24px_60px_rgba(0,0,0,0.3)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.65)] p-4 z-50 animate-in fade-in zoom-in-95 duration-150 text-[#1d1d1f] dark:text-white">
+                        <div className="flex items-center justify-between pb-2.5 mb-2.5 border-b border-black/10 dark:border-white/10 text-[13px] font-semibold">
                           <span>Hiệu ứng chữ văn bản</span>
                           <button
                             type="button"
                             onClick={() => setIsTextEffectsOpen(false)}
-                            className="w-5 h-5 rounded-full flex items-center justify-center text-white/60 hover:text-white hover:bg-white/10 cursor-pointer"
+                            aria-label="Đóng hiệu ứng chữ"
+                            className="w-6 h-6 rounded-full flex items-center justify-center text-[#86868b] hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/10 cursor-pointer"
                           >
                             <SFXmark size={11} />
                           </button>
@@ -2167,104 +2410,109 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
 
                         <div className="flex flex-col gap-3 text-[11.5px]">
                           {/* 1. Drop Shadow Controls */}
-                          <div className="flex flex-col gap-1.5 p-2 rounded-xl bg-white/5 border border-white/10">
+                          <div className="flex flex-col gap-1.5 p-2.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/10">
                             <div className="flex items-center justify-between font-medium">
                               <span>Đổ bóng chữ</span>
                               <AppleSwitch
                                 checked={textEffects.shadowEnabled || false}
                                 onChange={(checked) =>
-                                  setTextEffects((prev) => ({ ...prev, shadowEnabled: checked }))
+                                  updateTextEffects((prev) => ({ ...prev, shadowEnabled: checked }))
                                 }
                                 size="sm"
                                 title="Bật/tắt đổ bóng chữ"
                               />
                             </div>
                             {textEffects.shadowEnabled && (
-                              <div className="flex flex-col gap-2 pt-1 border-t border-white/10">
+                              <div className="flex flex-col gap-2 pt-1.5 border-t border-black/10 dark:border-white/10">
                                 <div className="flex items-center justify-between">
-                                  <span className="text-white/60">Độ nhòe:</span>
+                                  <span className="text-[#6e6e73] dark:text-white/60">Độ nhòe:</span>
                                   <input
                                     type="range"
+                                    aria-label="Độ nhòe bóng chữ"
                                     min={0}
                                     max={20}
                                     value={textEffects.shadowBlur || 4}
                                     onChange={(e) =>
-                                      setTextEffects((prev) => ({ ...prev, shadowBlur: Number(e.target.value) }))
+                                      updateTextEffects((prev) => ({ ...prev, shadowBlur: Number(e.target.value) }))
                                     }
-                                    className="w-32 accent-[#0071e3] h-1"
+                                    className="w-32 accent-[#007AFF] h-1"
                                   />
-                                  <span className="font-mono text-white/80 w-6 text-right">{textEffects.shadowBlur || 4}</span>
+                                  <span className="font-mono text-[#1d1d1f]/80 dark:text-white/80 w-6 text-right tabular-nums">{textEffects.shadowBlur || 4}</span>
                                 </div>
                                 <div className="flex items-center justify-between">
-                                  <span className="text-white/60">Khoảng cách:</span>
+                                  <span className="text-[#6e6e73] dark:text-white/60">Khoảng cách:</span>
                                   <input
                                     type="range"
+                                    aria-label="Khoảng cách bóng chữ"
                                     min={0}
                                     max={15}
                                     value={textEffects.shadowOffset || 2}
                                     onChange={(e) =>
-                                      setTextEffects((prev) => ({ ...prev, shadowOffset: Number(e.target.value) }))
+                                      updateTextEffects((prev) => ({ ...prev, shadowOffset: Number(e.target.value) }))
                                     }
-                                    className="w-32 accent-[#0071e3] h-1"
+                                    className="w-32 accent-[#007AFF] h-1"
                                   />
-                                  <span className="font-mono text-white/80 w-6 text-right">{textEffects.shadowOffset || 2}</span>
+                                  <span className="font-mono text-[#1d1d1f]/80 dark:text-white/80 w-6 text-right tabular-nums">{textEffects.shadowOffset || 2}</span>
                                 </div>
                                 <div className="flex items-center justify-between">
-                                  <span className="text-white/60">Góc đổ (°):</span>
+                                  <span className="text-[#6e6e73] dark:text-white/60">Góc đổ (°):</span>
                                   <input
                                     type="range"
+                                    aria-label="Góc đổ bóng chữ"
                                     min={0}
                                     max={360}
                                     value={textEffects.shadowAngle || 45}
                                     onChange={(e) =>
-                                      setTextEffects((prev) => ({ ...prev, shadowAngle: Number(e.target.value) }))
+                                      updateTextEffects((prev) => ({ ...prev, shadowAngle: Number(e.target.value) }))
                                     }
-                                    className="w-32 accent-[#0071e3] h-1"
+                                    className="w-32 accent-[#007AFF] h-1"
                                   />
-                                  <span className="font-mono text-white/80 w-7 text-right">{textEffects.shadowAngle || 45}°</span>
+                                  <span className="font-mono text-[#1d1d1f]/80 dark:text-white/80 w-7 text-right tabular-nums">{textEffects.shadowAngle || 45}°</span>
                                 </div>
                               </div>
                             )}
                           </div>
 
                           {/* 2. Text Outline / Stroke Controls */}
-                          <div className="flex flex-col gap-1.5 p-2 rounded-xl bg-white/5 border border-white/10">
+                          <div className="flex flex-col gap-1.5 p-2.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/10">
                             <div className="flex items-center justify-between font-medium">
                               <span>Viền chữ (Stroke)</span>
                               <AppleSwitch
                                 checked={textEffects.strokeEnabled || false}
                                 onChange={(checked) =>
-                                  setTextEffects((prev) => ({ ...prev, strokeEnabled: checked }))
+                                  updateTextEffects((prev) => ({ ...prev, strokeEnabled: checked }))
                                 }
                                 size="sm"
                                 title="Bật/tắt viền chữ"
                               />
                             </div>
                             {textEffects.strokeEnabled && (
-                              <div className="flex flex-col gap-2 pt-1 border-t border-white/10">
+                              <div className="flex flex-col gap-2 pt-1.5 border-t border-black/10 dark:border-white/10">
                                 <div className="flex items-center justify-between">
-                                  <span className="text-white/60">Độ dày:</span>
+                                  <span className="text-[#6e6e73] dark:text-white/60">Độ dày:</span>
                                   <input
                                     type="range"
+                                    aria-label="Độ dày viền chữ"
                                     min={1}
                                     max={8}
                                     value={textEffects.strokeWidth || 2}
                                     onChange={(e) =>
-                                      setTextEffects((prev) => ({ ...prev, strokeWidth: Number(e.target.value) }))
+                                      updateTextEffects((prev) => ({ ...prev, strokeWidth: Number(e.target.value) }))
                                     }
-                                    className="w-32 accent-[#0071e3] h-1"
+                                    className="w-32 accent-[#007AFF] h-1"
                                   />
-                                  <span className="font-mono text-white/80 w-6 text-right">{textEffects.strokeWidth || 2}px</span>
+                                  <span className="font-mono text-[#1d1d1f]/80 dark:text-white/80 w-6 text-right tabular-nums">{textEffects.strokeWidth || 2}px</span>
                                 </div>
                                 <div className="flex items-center justify-between">
-                                  <span className="text-white/60">Màu viền:</span>
+                                  <span className="text-[#6e6e73] dark:text-white/60">Màu viền:</span>
                                   <input
                                     type="color"
+                                    aria-label="Màu viền chữ"
                                     value={textEffects.strokeColor || '#000000'}
                                     onChange={(e) =>
-                                      setTextEffects((prev) => ({ ...prev, strokeColor: e.target.value }))
+                                      updateTextEffects((prev) => ({ ...prev, strokeColor: e.target.value }))
                                     }
-                                    className="w-6 h-6 rounded border border-white/20 bg-transparent cursor-pointer"
+                                    className="w-6 h-6 rounded-md border border-black/15 dark:border-white/20 bg-transparent cursor-pointer p-0 [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:border-0"
                                   />
                                 </div>
                               </div>
@@ -2272,32 +2520,33 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                           </div>
 
                           {/* 3. Text Blur Controls */}
-                          <div className="flex flex-col gap-1.5 p-2 rounded-xl bg-white/5 border border-white/10">
+                          <div className="flex flex-col gap-1.5 p-2.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/10">
                             <div className="flex items-center justify-between font-medium">
                               <span>Làm mờ chữ (Blur)</span>
                               <AppleSwitch
                                 checked={textEffects.blurEnabled || false}
                                 onChange={(checked) =>
-                                  setTextEffects((prev) => ({ ...prev, blurEnabled: checked }))
+                                  updateTextEffects((prev) => ({ ...prev, blurEnabled: checked }))
                                 }
                                 size="sm"
                                 title="Bật/tắt làm mờ chữ"
                               />
                             </div>
                             {textEffects.blurEnabled && (
-                              <div className="flex items-center justify-between pt-1 border-t border-white/10">
-                                <span className="text-white/60">Mức mờ:</span>
+                              <div className="flex items-center justify-between pt-1.5 border-t border-black/10 dark:border-white/10">
+                                <span className="text-[#6e6e73] dark:text-white/60">Mức mờ:</span>
                                 <input
                                   type="range"
+                                  aria-label="Mức làm mờ chữ"
                                   min={1}
                                   max={10}
                                   value={textEffects.blurRadius || 2}
                                   onChange={(e) =>
-                                    setTextEffects((prev) => ({ ...prev, blurRadius: Number(e.target.value) }))
+                                    updateTextEffects((prev) => ({ ...prev, blurRadius: Number(e.target.value) }))
                                   }
-                                  className="w-32 accent-[#0071e3] h-1"
+                                  className="w-32 accent-[#007AFF] h-1"
                                 />
-                                <span className="font-mono text-white/80 w-6 text-right">{textEffects.blurRadius || 2}px</span>
+                                <span className="font-mono text-[#1d1d1f]/80 dark:text-white/80 w-6 text-right tabular-nums">{textEffects.blurRadius || 2}px</span>
                               </div>
                             )}
                           </div>
@@ -2313,22 +2562,18 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                     <span className="text-[11px] text-white/60 font-medium">Cỡ:</span>
                     <input
                       type="range"
+                      aria-label="Kích thước cỡ chữ"
                       min={10}
                       max={80}
                       value={selectedFontSize}
-                      onChange={(e) => setSelectedFontSize(Number(e.target.value))}
-                      className="w-16 sm:w-20 accent-[#0071e3] cursor-pointer h-1.5 bg-white/20 rounded-lg outline-none"
+                      onChange={(e) => handleFontSizeChange(Number(e.target.value))}
+                      className="w-16 sm:w-20 accent-[#007AFF] cursor-pointer h-1.5 bg-white/20 rounded-lg outline-none"
                       title={`Tùy chọn kích thước cỡ chữ: ${selectedFontSize}px`}
                     />
-                    <span className="text-[11.5px] font-mono text-white/90 min-w-[28px] font-semibold">
+                    <span className="text-[11.5px] font-mono text-white/90 min-w-[28px] font-semibold tabular-nums">
                       {selectedFontSize}px
                     </span>
                   </div>
-                </div>
-              ) : (
-                /* Sticky Note Controls */
-                <div className="flex items-center gap-1.5 pl-1 text-[11.5px] text-amber-200">
-                  <span>Nhấn vào điểm trên ảnh để tạo thẻ ghi chú cạnh tương ứng</span>
                 </div>
               )}
             </>
