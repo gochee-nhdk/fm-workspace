@@ -39,7 +39,6 @@ export default defineConfig({
       output: {
         manualChunks: {
           'vendor-react': ['react', 'react-dom', 'react-router-dom'],
-          'vendor-query': ['@tanstack/react-query', '@tanstack/react-table'],
           'vendor-excel-style': ['xlsx-js-style'],
           'vendor-icons': ['sf-symbols-lib'],
           'vendor-utils': ['clsx', 'tailwind-merge', 'zustand', 'axios'],
