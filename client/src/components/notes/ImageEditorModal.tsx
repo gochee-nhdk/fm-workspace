@@ -185,6 +185,27 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
   const inlineTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
+
+  const isDirty =
+    annotations.length > 0 ||
+    rotation !== 0 ||
+    hasCropped ||
+    Boolean(activeInlineText?.text.trim());
+
+  const handleRequestClose = useCallback(() => {
+    if (isDirty) {
+      setConfirmDiscardOpen(true);
+    } else {
+      onClose();
+    }
+  }, [isDirty, onClose]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setConfirmDiscardOpen(false);
+    }
+  }, [isOpen]);
 
   // Close dropdowns & popovers when clicking outside
   useEffect(() => {
@@ -1078,6 +1099,9 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
       const isTyping = document.activeElement?.tagName === 'TEXTAREA' || document.activeElement?.tagName === 'INPUT';
 
       if (e.key === 'Escape') {
+        if (confirmDiscardOpen || confirmClearOpen) {
+          return;
+        }
         e.preventDefault();
         e.stopPropagation();
         if (activeInlineText) {
@@ -1092,7 +1116,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
         } else if (activeTool !== 'select') {
           setActiveTool('select');
         } else {
-          onClose();
+          handleRequestClose();
         }
         return;
       }
@@ -1184,7 +1208,9 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     isShapeMenuOpen,
     isFontDropdownOpen,
     isTextEffectsOpen,
-    onClose,
+    confirmDiscardOpen,
+    confirmClearOpen,
+    handleRequestClose,
   ]);
 
   // Export full-res dataURL from canvas (clean, without any selection frames/handles)
@@ -1302,7 +1328,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
         onCopy={handleCopy}
         onDownload={handleDownload}
         onSave={handleSave}
-        onClose={onClose}
+        onClose={handleRequestClose}
       />
 
       {/* ────────────────── CANVAS WORKSPACE STAGE ────────────────── */}
@@ -2591,6 +2617,21 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
         cancelText="Hủy"
         onConfirm={executeClearAll}
         onCancel={() => setConfirmClearOpen(false)}
+      />
+
+      {/* Dialog Xác Nhận Hủy Thay Đổi Chưa Lưu Khi Đóng */}
+      <ConfirmDeleteDialog
+        isOpen={confirmDiscardOpen}
+        title="Hủy thay đổi chưa lưu?"
+        message="Ảnh đang có chú thích, vùng cắt hoặc góc xoay chưa được lưu. Nếu đóng ngay bây giờ, các chỉnh sửa này sẽ bị mất."
+        confirmText="Đóng không lưu"
+        cancelText="Tiếp tục sửa"
+        variant="warning"
+        onConfirm={() => {
+          setConfirmDiscardOpen(false);
+          onClose();
+        }}
+        onCancel={() => setConfirmDiscardOpen(false)}
       />
     </div>,
     document.body

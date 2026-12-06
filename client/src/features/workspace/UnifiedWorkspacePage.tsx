@@ -101,15 +101,77 @@ export const UnifiedWorkspacePage: React.FC = () => {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
 
+  // Handle deep-link URL params: ?tab=<tab>&action=add and ?tab=<tab>&q=<query>
+  useEffect(() => {
+    const actionFromUrl = searchParams.get('action');
+    const qFromUrl = searchParams.get('q');
+    if (actionFromUrl !== 'add' && qFromUrl === null) return;
+
+    const resolvedTab: WorkspaceTabType =
+      tabFromUrl === 'links' || tabFromUrl === 'stores' ? tabFromUrl : 'accounts';
+
+    if (actionFromUrl === 'add') {
+      if (resolvedTab === 'links') {
+        setEditingLink(null);
+        setLinkDrawerOpen(true);
+      } else if (resolvedTab === 'accounts') {
+        setEditingAccount(null);
+        setAccountDrawerOpen(true);
+      } else if (resolvedTab === 'stores') {
+        setEditingStore(null);
+        setStoreDrawerOpen(true);
+      }
+    }
+
+    if (qFromUrl !== null) {
+      setSearch(qFromUrl);
+      setDebouncedSearch(qFromUrl);
+    }
+
+    const next = new URLSearchParams(searchParams);
+    next.delete('action');
+    next.delete('q');
+    setSearchParams(next, { replace: true });
+  }, [searchParams, tabFromUrl, setSearchParams]);
+
+  // Listen to global workspace refresh event (e.g. after Excel import)
+  useEffect(() => {
+    const handleWorkspaceRefresh = () => {
+      loadData();
+    };
+    window.addEventListener('fm:workspace-refresh', handleWorkspaceRefresh);
+    return () => window.removeEventListener('fm:workspace-refresh', handleWorkspaceRefresh);
+  }, [loadData]);
+
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && selectedIds.size > 0 && !batchDeleteOpen) {
+      const hasOpenOverlay =
+        linkDrawerOpen ||
+        accountDrawerOpen ||
+        storeDrawerOpen ||
+        !!previewMapStore ||
+        !!deleteTarget ||
+        batchDeleteOpen;
+      if (
+        event.key === 'Escape' &&
+        !event.defaultPrevented &&
+        selectedIds.size > 0 &&
+        !hasOpenOverlay
+      ) {
         setSelectedIds(new Set());
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedIds.size, batchDeleteOpen]);
+  }, [
+    selectedIds.size,
+    linkDrawerOpen,
+    accountDrawerOpen,
+    storeDrawerOpen,
+    previewMapStore,
+    deleteTarget,
+    batchDeleteOpen,
+  ]);
 
   const handleTogglePassword = useCallback((id: string) => {
     setShowPasswordMap((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -246,6 +308,35 @@ export const UnifiedWorkspacePage: React.FC = () => {
     );
   }, [stores, debouncedSearch]);
 
+  // Prune selectedIds whenever visible list changes so hidden rows are never targeted
+  useEffect(() => {
+    const visibleIds = new Set(
+      (activeTab === 'links'
+        ? filteredLinks
+        : activeTab === 'accounts'
+        ? filteredAccounts
+        : filteredStores
+      ).map((item) => item.id)
+    );
+    setSelectedIds((prev) => {
+      if (prev.size === 0) return prev;
+      let changed = false;
+      const next = new Set<string>();
+      prev.forEach((id) => {
+        if (visibleIds.has(id)) next.add(id);
+        else changed = true;
+      });
+      return changed ? next : prev;
+    });
+  }, [activeTab, filteredLinks, filteredAccounts, filteredStores]);
+
+  const handleClearFilters = useCallback(() => {
+    setSearch('');
+    setDebouncedSearch('');
+    setSelectedCategory('ALL');
+    setOnlyFavorites(false);
+  }, []);
+
   const handleToggleSelect = useCallback((id: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
     setSelectedIds((prev) => {
@@ -357,9 +448,9 @@ export const UnifiedWorkspacePage: React.FC = () => {
               onClick={handleOpenAdd}
               icon={<SFPlus size={16} />}
             >
-              {activeTab === 'accounts' && 'Thêm Tài Khoản'}
+              {activeTab === 'accounts' && 'Thêm Tài khoản'}
               {activeTab === 'links' && 'Thêm Link'}
-              {activeTab === 'stores' && 'Thêm Cửa Hàng'}
+              {activeTab === 'stores' && 'Thêm Cửa hàng'}
             </Button>
           </div>
         </div>
@@ -386,7 +477,9 @@ export const UnifiedWorkspacePage: React.FC = () => {
           loadError={loadError}
           onRetryLoad={loadData}
           search={search}
-          onClearSearch={() => setSearch('')}
+          onlyFavorites={onlyFavorites}
+          selectedCategory={selectedCategory}
+          onClearFilters={handleClearFilters}
           onOpenAdd={handleOpenAdd}
           filteredLinks={filteredLinks}
           filteredAccounts={filteredAccounts}

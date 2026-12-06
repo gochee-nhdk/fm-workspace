@@ -70,7 +70,6 @@ export const AppShell: React.FC = () => {
 
   const theme = useUiStore((state) => state.theme);
 
-  const openNote = useNoteStore((state) => state.openNote);
   const toggleNote = useNoteStore((state) => state.toggleNote);
   // Count only text notes (excluding To-do checklists) to stay 100% consistent with QuickNoteFloatingButton badge
   const notesCount = useNoteStore((state) =>
@@ -162,7 +161,7 @@ export const AppShell: React.FC = () => {
   // ✅ Global Ctrl+K / ⌘K, Ctrl+\, and Alt+N / Ctrl+J listeners
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setCommandPaletteOpen((open) => !open);
       }
@@ -191,12 +190,12 @@ export const AppShell: React.FC = () => {
   }, []);
 
 
-  // Logo click: go home via React Router
+  // Logo click: scroll to top on '/' or navigate home via React Router
   const handleLogoClick = useCallback(
     (e?: React.MouseEvent) => {
       e?.preventDefault();
       if (location.pathname === '/') {
-        window.location.reload();
+        mainRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
       } else {
         navigate('/');
       }
@@ -476,10 +475,10 @@ export const AppShell: React.FC = () => {
 
             {/* Quick Note Button — Hiển thị đồng nhất trên cả Desktop và Mobile */}
             <button
-              onClick={() => openNote()}
+              onClick={() => toggleNote()}
               className="liquid-lens-circle w-9 h-9 sm:w-10 sm:h-10 group relative"
               title="Notes (Alt + N hoặc Ctrl + J)"
-              aria-label="Mở Notes"
+              aria-label="Mở hoặc đóng Notes"
             >
               <SFSquareAndPencil size={16} className="text-amber-500 dark:text-amber-400 group-hover:scale-110 transition-transform duration-200" />
               {notesCount > 0 && (
@@ -522,7 +521,7 @@ export const AppShell: React.FC = () => {
       {/* ─────────────────── visionOS Mobile Drawer Menu (100% Desktop Parity & Spring Physics) ─────────────────── */}
       {shouldRenderMobileMenu &&
         createPortal(
-          <div role="dialog" aria-modal="true" aria-label="Menu điều hướng" className="fixed inset-0 z-[9999] md:hidden">
+          <div role="dialog" aria-modal="true" aria-label="Menu điều hướng" className="fixed inset-0 z-[9995] md:hidden">
             <div
               className={cn(
                 "fixed inset-0 bg-black/50 backdrop-blur-md will-change-[opacity] [transform:translateZ(0)]",
@@ -532,7 +531,7 @@ export const AppShell: React.FC = () => {
             />
             <div
               className={cn(
-                "fixed inset-y-0 left-0 w-[285px] max-w-[85vw] pt-[max(1rem,env(safe-area-inset-top,0px))] pb-[max(1rem,env(safe-area-inset-bottom,0px))] pl-[max(0.75rem,env(safe-area-inset-left,0px))] vision-glass-sidebar shadow-2xl flex flex-col z-10 border-r border-black/[0.08] dark:border-white/10 select-none will-change-[transform] [transform:translateZ(0)]",
+                "fixed inset-y-0 left-0 w-[285px] max-w-[85vw] pt-[max(1rem,env(safe-area-inset-top,0px))] pb-[max(1rem,env(safe-area-inset-bottom,0px))] pl-[max(0.75rem,env(safe-area-inset-left,0px))] vision-glass-sidebar !bg-white/95 dark:!bg-[#16161c]/95 backdrop-blur-2xl shadow-2xl flex flex-col z-10 border-r border-black/[0.08] dark:border-white/10 select-none will-change-[transform] [transform:translateZ(0)]",
                 isMobileMenuClosing ? "apple-drawer-exit pointer-events-none" : "apple-drawer-enter pointer-events-auto"
               )}
             >
@@ -621,12 +620,32 @@ export const AppShell: React.FC = () => {
                   <span>Import / Export Excel</span>
                 </button>
 
-                <div className="pt-1 px-2 flex items-center justify-between text-[11px] text-[#7a7a7a]">
-                  <div className="flex items-center gap-1.5" title="Đã kết nối trực tuyến qua https://fm-workspace.vercel.app">
-                    <span className="w-2 rounded-full aspect-square bg-emerald-500 shadow-xs shadow-emerald-500/60 animate-pulse" />
-                    <span className="text-[11px] font-medium text-[#7a7a7a]">Trực tuyến (Cloud / Sync)</span>
-                  </div>
-                  <span className="font-mono text-[10px] text-[#999]">v1.0</span>
+                <div className="pt-1 px-2 flex items-center justify-between text-[11px] text-[#555558] dark:text-[#a1a1a6]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleCloseMobileMenu();
+                      navigate('/settings');
+                    }}
+                    className="flex items-center gap-1.5 cursor-pointer hover:opacity-80 transition-opacity text-left min-w-0"
+                    title={
+                      isCloudSync
+                        ? `Đang đồng bộ Turso Cloud (${authUser?.email}) — Nhấp để quản lý`
+                        : 'Chế độ Local-First (Lưu trên thiết bị) — Nhấp để đăng nhập Cloud Sync'
+                    }
+                  >
+                    <span
+                      className={cn(
+                        'w-2 rounded-full aspect-square shadow-xs shrink-0',
+                        isCloudSync
+                          ? 'bg-emerald-500 shadow-emerald-500/60 animate-pulse'
+                          : 'bg-[#0088FF] shadow-[#0088FF]/40'
+                      )}
+                    />
+                    <span className="text-[11px] font-medium text-[#555558] dark:text-[#a1a1a6] truncate">
+                      {isCloudSync ? 'Cloud Sync (Turso)' : 'Local-First (Thiết bị)'}
+                    </span>
+                  </button>
                 </div>
               </div>
             </div>
@@ -647,7 +666,7 @@ export const AppShell: React.FC = () => {
         onClose={() => setImportModalOpen(false)}
         onSuccess={() => {
           setImportModalOpen(false);
-          window.location.reload();
+          window.dispatchEvent(new CustomEvent('fm:workspace-refresh'));
         }}
       />
 

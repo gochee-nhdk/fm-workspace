@@ -30,7 +30,12 @@ function bufferToBase64(buffer: ArrayBuffer | Uint8Array): string {
 }
 
 function base64ToBuffer(base64: string): Uint8Array {
-  const binary = atob(base64);
+  let binary: string;
+  try {
+    binary = atob(base64);
+  } catch (_) {
+    throw new Error('Gói dữ liệu mã hóa bị hỏng hoặc không đúng định dạng Base64.');
+  }
   const buffer = new ArrayBuffer(binary.length);
   const bytes = new Uint8Array(buffer);
   for (let i = 0; i < binary.length; i++) {

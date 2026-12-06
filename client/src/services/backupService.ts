@@ -438,6 +438,17 @@ async function importFullBackup(
   ]);
 
   const norm = (s: string) => (s || '').trim().toLowerCase();
+  const mintId = (prefix?: string) => {
+    const raw =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 9)}`;
+    return prefix ? `${prefix}_${raw}` : raw;
+  };
+
+  const existingLinkIds = new Set(existingLinks.map((e) => e.id));
+  const existingAccountIds = new Set(existingAccounts.map((e) => e.id));
+  const existingStoreIds = new Set(existingStores.map((e) => e.id));
 
   // ── Step 4: Import Links
   progress('Đang nhập Links...');
@@ -456,8 +467,10 @@ async function importFullBackup(
           continue;
         }
       }
-      // merge = always add, or no conflict
-      await idbPut<LinkItem>(STORES.LINKS, { ...cleanLink, id: cleanLink.id || crypto.randomUUID(), updatedAt: now });
+      // merge = always add (mint fresh ID on collision to avoid overwriting existing record)
+      const nextLinkId = !cleanLink.id || existingLinkIds.has(cleanLink.id) ? mintId() : cleanLink.id;
+      existingLinkIds.add(nextLinkId);
+      await idbPut<LinkItem>(STORES.LINKS, { ...cleanLink, id: nextLinkId, updatedAt: now });
       result.links++;
     } catch (e) {
       result.errors.push(`Link "${link.hangMuc}": ${(e as Error).message}`);
@@ -485,7 +498,9 @@ async function importFullBackup(
           continue;
         }
       }
-      await idbPut<AccountItem>(STORES.ACCOUNTS, { ...cleanAcc, id: cleanAcc.id || crypto.randomUUID(), updatedAt: now });
+      const nextAccId = !cleanAcc.id || existingAccountIds.has(cleanAcc.id) ? mintId() : cleanAcc.id;
+      existingAccountIds.add(nextAccId);
+      await idbPut<AccountItem>(STORES.ACCOUNTS, { ...cleanAcc, id: nextAccId, updatedAt: now });
       result.accounts++;
     } catch (e) {
       result.errors.push(`Tài khoản "${acc.software}/${acc.username}": ${(e as Error).message}`);
@@ -507,7 +522,9 @@ async function importFullBackup(
           continue;
         }
       }
-      await idbPut<StoreItem>(STORES.STORES, { ...cleanStore, id: cleanStore.id || crypto.randomUUID(), updatedAt: now });
+      const nextStoreId = !cleanStore.id || existingStoreIds.has(cleanStore.id) ? mintId() : cleanStore.id;
+      existingStoreIds.add(nextStoreId);
+      await idbPut<StoreItem>(STORES.STORES, { ...cleanStore, id: nextStoreId, updatedAt: now });
       result.stores++;
     } catch (e) {
       result.errors.push(`Cửa hàng "${store.storeCode}": ${(e as Error).message}`);
@@ -580,13 +597,20 @@ async function importFullBackup(
       importedAttachmentHashes.add(hash);
 
       const dup = existingAttachments.find((e) => e.id === att.id || (e.hash && e.hash === hash));
+      let targetAttachmentId = att.id || mintId('att');
       if (dup) {
         if (conflictStrategy === 'skip') { result.skipped++; continue; }
-        // overwrite/merge: restore the file
+        if (conflictStrategy === 'overwrite' || (dup.hash && dup.hash === hash)) {
+          // Overwrite existing record (including hash-matched duplicates) instead of creating duplicate IDs
+          targetAttachmentId = dup.id;
+        } else {
+          // Merge mode with same ID but different content: mint a fresh ID
+          targetAttachmentId = mintId('att');
+        }
       }
       const blob = base64ToBlob(att.dataBase64, att.type);
       const record: StoredAttachment = {
-        id: att.id,
+        id: targetAttachmentId,
         name: att.name,
         type: att.type,
         size: att.size,
@@ -764,11 +788,10 @@ async function syncToServer(backupType: 'auto' | 'manual' | 'snapshot' = 'auto')
     return { success: res.data?.success ?? true };
   } catch (err: any) {
     console.warn('Failed to sync workspace to server, local emergency backup preserved:', err);
-    // If the server endpoint returned 405/404 or is offline, the local snapshot is already safe
     if (err.response?.status === 405 || err.response?.status === 404 || !err.response) {
       return {
-        success: true,
-        message: 'Đã lưu bản sao lưu an toàn vào bộ nhớ trình duyệt (IndexedDB & Local Snapshot)',
+        success: false,
+        message: 'Không thể đồng bộ lên máy chủ (ngoại tuyến hoặc dịch vụ chưa sẵn sàng). Dữ liệu cục bộ vẫn an toàn trong trình duyệt.',
       };
     }
     const msg = err.response?.data?.message || err.response?.data?.error || err.message;
@@ -784,28 +807,12 @@ async function getServerBackupHistory(): Promise<any[]> {
   if (token && token !== 'cloud-web-session') {
     try {
       const res = await api.get('/sync/history');
-      if (Array.isArray(res.data?.data) && res.data.data.length > 0) {
+      if (Array.isArray(res.data?.data)) {
         return res.data.data;
       }
     } catch (err) {
       console.warn('Failed to fetch server backup history:', err);
     }
-  }
-
-  // Graceful fallback to local emergency backup snapshot if server history is empty
-  const localInfo = getLocalEmergencyBackupInfo();
-  if (localInfo && localInfo.timestamp) {
-    return [
-      {
-        id: 'local-emergency-snapshot',
-        created_at: localInfo.timestamp,
-        backup_type: localInfo.backupType || 'auto',
-        device_name: 'Bản lưu an toàn trên trình duyệt',
-        checksum: localInfo.checksum,
-        item_counts: localInfo.itemCounts || {},
-        is_encrypted: false,
-      },
-    ];
   }
 
   return [];
@@ -815,6 +822,9 @@ async function getServerBackupHistory(): Promise<any[]> {
  * Restore workspace directly from server backup
  */
 async function restoreFromServer(backupId?: string): Promise<BackupImportResult> {
+  if (backupId === 'local-emergency-snapshot') {
+    throw new Error('Bản lưu cục bộ chỉ chứa thông tin tóm tắt, không thể tải từ máy chủ.');
+  }
   const url = backupId ? `/sync/download/${backupId}` : '/sync/latest';
   const res = await api.get(url);
   const serverRecord = res.data?.data;

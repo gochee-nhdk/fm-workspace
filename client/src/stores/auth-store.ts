@@ -21,6 +21,20 @@ const LEGACY_FAKE_TOKEN = 'cloud-web-session';
 const getInitFlagKey = (userId?: string | null) =>
   `fm_workspace_initialized_${userId || 'local'}`;
 
+const dispatchWorkspaceRefresh = () => {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('fm:workspace-refresh'));
+  }
+};
+
+const reloadWorkspaceStores = async () => {
+  await dataService.resetInitialized();
+  await useNoteStore.getState().loadNotes().catch((err) => {
+    console.warn('[AuthStore] Failed to reload notes after workspace switch:', err);
+  });
+  dispatchWorkspaceRefresh();
+};
+
 function readInitialSession(): { token: string | null; user: User | null; authMode: AuthMode; isAuthenticated: boolean } {
   if (typeof localStorage === 'undefined') {
     return { token: null, user: null, authMode: 'local', isAuthenticated: false };
@@ -76,10 +90,10 @@ export const useAuthStore = create<AuthState>((set, get) => {
     }
     set({ token, user, authMode: 'cloud', isAuthenticated: true, isLoading: false, error: null });
     await switchDatabaseUser(user.id);
-    await dataService.resetInitialized();
-    await useNoteStore.getState().loadNotes().catch((err) => {
-      console.warn('[AuthStore] Failed to reload notes after login:', err);
-    });
+    // Invalidate without seeding first so autoRestoreWorkspaceIfEmpty checks the untouched DB
+    dataService.invalidateInitialized();
+    await get().autoRestoreWorkspaceIfEmpty();
+    await reloadWorkspaceStores();
   };
 
   return {
@@ -129,13 +143,14 @@ export const useAuthStore = create<AuthState>((set, get) => {
           await backupService.restoreFromServer().catch((err) => {
             console.warn('[AuthStore] Auto-restore warning:', err);
           });
-          await useNoteStore.getState().loadNotes().catch((err) => {
-            console.warn('[AuthStore] Failed to load notes after auto-restore:', err);
-          });
         }
 
         if (typeof localStorage !== 'undefined') {
           localStorage.setItem(initKey, 'true');
+        }
+
+        if (allStoresEmpty) {
+          await reloadWorkspaceStores();
         }
       } catch (err) {
         console.warn('[AuthStore] Failed checking auto-restore:', err);
@@ -193,7 +208,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
       }
       set({ token: null, user: null, authMode: 'local', isAuthenticated: false });
       await switchDatabaseUser(null);
-      await dataService.resetInitialized();
+      await reloadWorkspaceStores();
       if (typeof window !== 'undefined') {
         window.location.reload();
       }
@@ -210,7 +225,12 @@ export const useAuthStore = create<AuthState>((set, get) => {
             isAuthenticated: true,
             isLoading: false,
           });
-          await switchDatabaseUser(session.user.id);
+          const switched = await switchDatabaseUser(session.user.id);
+          if (switched) {
+            dataService.invalidateInitialized();
+            await useNoteStore.getState().loadNotes().catch(() => {});
+            dispatchWorkspaceRefresh();
+          }
 
           // Verify token against backend without blocking Local-First offline startup
           try {
@@ -221,10 +241,19 @@ export const useAuthStore = create<AuthState>((set, get) => {
                 localStorage.setItem('user', JSON.stringify(verifiedUser));
               }
               set({ user: verifiedUser });
+              const verifiedSwitched = await switchDatabaseUser(verifiedUser.id);
+              if (verifiedSwitched) {
+                dataService.invalidateInitialized();
+                await reloadWorkspaceStores();
+              }
             }
           } catch (verifyErr: any) {
             // Only clear session if server explicitly rejected the token (401)
             if (verifyErr?.response?.status === 401) {
+              if (typeof localStorage !== 'undefined') {
+                localStorage.removeItem('token');
+                localStorage.removeItem('user');
+              }
               set({
                 token: null,
                 user: null,
@@ -233,6 +262,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
                 isLoading: false,
               });
               await switchDatabaseUser(null);
+              await reloadWorkspaceStores();
             }
           }
           return;
@@ -245,7 +275,10 @@ export const useAuthStore = create<AuthState>((set, get) => {
           isAuthenticated: false,
           isLoading: false,
         });
-        await switchDatabaseUser(null);
+        const switchedToLocal = await switchDatabaseUser(null);
+        if (switchedToLocal) {
+          await reloadWorkspaceStores();
+        }
       } catch (err) {
         console.warn('[AuthStore] checkAuth error, falling back to Local-First mode:', err);
         set({
@@ -255,7 +288,10 @@ export const useAuthStore = create<AuthState>((set, get) => {
           isAuthenticated: false,
           isLoading: false,
         });
-        await switchDatabaseUser(null);
+        const switchedOnError = await switchDatabaseUser(null);
+        if (switchedOnError) {
+          await reloadWorkspaceStores();
+        }
       }
     },
   };
@@ -273,7 +309,9 @@ if (typeof window !== 'undefined') {
         isAuthenticated: false,
         isLoading: false,
       });
-      switchDatabaseUser(null).catch(() => {});
+      switchDatabaseUser(null)
+        .then(() => reloadWorkspaceStores())
+        .catch(() => {});
     }
   });
 }

@@ -64,6 +64,9 @@ export const Drawer: React.FC<DrawerProps> = ({
     if (!shouldRender || isExiting) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (document.querySelector('[role="listbox"]')) {
+          return;
+        }
         e.preventDefault();
         e.stopPropagation();
         handleClose();
@@ -112,7 +115,7 @@ export const Drawer: React.FC<DrawerProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label={title || 'Bảng chức năng'}
-      className="fixed inset-0 z-[9999] overflow-hidden flex items-end sm:items-center justify-center p-0 sm:p-6 select-none"
+      className="fixed inset-0 z-[9995] overflow-hidden flex items-end sm:items-center justify-center p-0 sm:p-6 select-none"
     >
       {/* Full-screen Liquid Glass backdrop blur */}
       <div

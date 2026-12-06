@@ -22,6 +22,7 @@ import { AppleLiquidDialog } from '@/components/ui/AppleLiquidDialog';
 import { AppleListbox } from '@/components/ui/AppleListbox';
 import { AppleSwitch } from '@/components/ui/AppleCheckbox';
 import { useSecurityStore } from '@/stores/security-store';
+import { useAuthStore } from '@/stores/auth-store';
 import { useNoteStore } from '@/stores/note-store';
 import toast from 'react-hot-toast';
 
@@ -51,6 +52,12 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
 
     const { isLockEnabled, setPin, disableLock, autoLockMinutes, setAutoLockMinutes } =
       useSecurityStore();
+    const authMode = useAuthStore((s) => s.authMode);
+    const authUser = useAuthStore((s) => s.user);
+    const isCloudSync = authMode === 'cloud' && Boolean(authUser);
+    const restorableServerHistory = serverHistory.filter(
+      (snap) => snap && snap.id && snap.id !== 'local-emergency-snapshot'
+    );
     const [pinInput, setPinInput] = useState('');
     const [pinConfirmInput, setPinConfirmInput] = useState('');
     const [pinMismatch, setPinMismatch] = useState(false);
@@ -84,6 +91,10 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
     };
 
     const handleManualServerSync = async () => {
+      if (!isCloudSync) {
+        toast.error('Vui lòng đăng nhập Cloud Sync trong mục Sao lưu để đồng bộ lên máy chủ.');
+        return;
+      }
       setIsSyncingServer(true);
       try {
         const res = await backupService.syncToServer('manual');
@@ -93,8 +104,8 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
           toast.error('Lỗi khi sao lưu lên máy chủ: ' + (res.message || 'Kiểm tra kết nối'));
         }
         await onRefreshSyncStatus();
-      } catch {
-        toast.success('☁️ Đã lưu bản sao lưu an toàn vào bộ nhớ đám mây kép (IndexedDB & Snapshot)!');
+      } catch (err: any) {
+        toast.error(err?.message || 'Không thể sao lưu lên máy chủ. Vui lòng kiểm tra kết nối mạng.');
         await onRefreshSyncStatus();
       } finally {
         setIsSyncingServer(false);
@@ -127,55 +138,91 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
 
     return (
       <div className="space-y-6">
-        <div className="glass-material rounded-[22px] p-6 shadow-xs space-y-4 border border-emerald-500/20 bg-emerald-500/[0.02]">
+        <div
+          className={`glass-material rounded-[22px] p-6 shadow-xs space-y-4 border ${
+            isCloudSync
+              ? 'border-emerald-500/20 bg-emerald-500/[0.02]'
+              : 'border-black/[0.08] dark:border-white/10'
+          }`}
+        >
           <div className="flex items-center justify-between pb-3 border-b border-[#e0e0e0] dark:border-white/10 flex-wrap gap-2">
             <div className="flex items-center gap-2">
-              <SFServerRack size={18} className="text-emerald-600 dark:text-emerald-400" />
+              <SFServerRack
+                size={18}
+                className={isCloudSync ? 'text-emerald-600 dark:text-emerald-400' : 'text-[#0071e3] dark:text-[#2997ff]'}
+              />
               <h3 className="text-[15px] font-semibold text-[#1d1d1f] dark:text-white">
                 Đồng Bộ Kép Đám Mây &amp; Phục Hồi Thảm Họa (Dual-Persistence Shield)
               </h3>
             </div>
-            <div className="apple-badge-base apple-badge-success">
-              <SFCheckmarkShieldFill size={14} className="shrink-0" />
-              <span>Bảo vệ chống mất dữ liệu đám mây</span>
+            <div className={`apple-badge-base ${isCloudSync ? 'apple-badge-success' : 'apple-badge-neutral'}`}>
+              {isCloudSync ? <SFCheckmarkShieldFill size={14} className="shrink-0" /> : <SFDesktopcomputer size={14} className="shrink-0" />}
+              <span>{isCloudSync ? 'Cloud Sync (Turso) đang bật' : 'Chế độ Local-First (Thiết bị)'}</span>
             </div>
           </div>
 
           <p className="text-[13px] text-[#86868b] dark:text-[#a1a1a6] leading-relaxed">
-            Ứng dụng tự động sao lưu dữ liệu ngầm (Auto-Sync) lên máy chủ đám mây an toàn. Nếu thiết bị của bạn bị mất kết nối, khởi động lại hoặc bị xóa lịch sử trình duyệt, bạn có thể{' '}
-            <strong className="text-[#1d1d1f] dark:text-white font-semibold">
-              khôi phục toàn bộ dữ liệu chỉ bằng 1 cú nhấp chuột
-            </strong>.
+            {isCloudSync ? (
+              <>
+                Ứng dụng đang tự động sao lưu ngầm (Auto-Sync) cho tài khoản{' '}
+                <strong className="text-[#1d1d1f] dark:text-white font-semibold">{authUser?.email}</strong> lên máy chủ đám mây Turso. Nếu thiết bị bị mất kết nối hoặc xóa lịch sử trình duyệt, bạn có thể{' '}
+                <strong className="text-[#1d1d1f] dark:text-white font-semibold">
+                  khôi phục toàn bộ dữ liệu chỉ bằng 1 cú nhấp chuột
+                </strong>.
+              </>
+            ) : (
+              <>
+                Bạn đang làm việc ở chế độ{' '}
+                <strong className="text-[#1d1d1f] dark:text-white font-semibold">Local-First</strong> (dữ liệu chỉ lưu cục bộ trong IndexedDB của trình duyệt này). Hãy đăng nhập Cloud Sync ở tab{' '}
+                <strong className="text-[#1d1d1f] dark:text-white font-semibold">Sao lưu</strong> để bật tự động đồng bộ đám mây Turso và phục hồi dữ liệu từ xa.
+              </>
+            )}
           </p>
 
           <div className="rounded-[18px] p-4 sm:p-5 bg-white/70 dark:bg-black/30 backdrop-blur-xl border border-black/[0.06] dark:border-white/[0.08] shadow-[0_2px_12px_rgba(0,0,0,0.03)] dark:shadow-[0_2px_12px_rgba(0,0,0,0.2)] space-y-3.5 transition-colors">
             <div className="flex items-center justify-between flex-wrap gap-2.5">
               <div className="flex items-center gap-3">
-                <div className="relative flex items-center justify-center w-8 h-8 rounded-full bg-[#34c759]/15 dark:bg-[#30d158]/20 text-[#34c759] dark:text-[#30d158] shrink-0">
-                  <span
-                    className={`animate-ping absolute inline-flex h-full w-full rounded-full bg-[#34c759] opacity-40 ${
-                      isAutoSyncing ? 'scale-125' : 'scale-90'
-                    }`}
-                  />
-                  <SFCheckmarkCircleFill size={16} className="relative z-10" />
+                <div
+                  className={`relative flex items-center justify-center w-8 h-8 rounded-full shrink-0 ${
+                    isCloudSync
+                      ? 'bg-[#34c759]/15 dark:bg-[#30d158]/20 text-[#34c759] dark:text-[#30d158]'
+                      : 'bg-[#0071e3]/12 dark:bg-[#2997ff]/15 text-[#0071e3] dark:text-[#2997ff]'
+                  }`}
+                >
+                  {isCloudSync && (
+                    <span
+                      className={`animate-ping absolute inline-flex h-full w-full rounded-full bg-[#34c759] opacity-40 ${
+                        isAutoSyncing ? 'scale-125' : 'scale-90'
+                      }`}
+                    />
+                  )}
+                  {isCloudSync ? (
+                    <SFCheckmarkCircleFill size={16} className="relative z-10" />
+                  ) : (
+                    <SFDesktopcomputer size={16} className="relative z-10" />
+                  )}
                 </div>
                 <div>
                   <h4 className="text-[13.5px] font-semibold text-[#1d1d1f] dark:text-white leading-tight">
-                    {isAutoSyncing
-                      ? 'Đang tự động đồng bộ ngầm dữ liệu...'
+                    {!isCloudSync
+                      ? 'Chưa bật đồng bộ đám mây (Chỉ lưu cục bộ trên trình duyệt)'
+                      : isAutoSyncing
+                      ? 'Đang tự động đồng bộ ngầm dữ liệu lên đám mây...'
                       : lastAutoBackupTime
-                      ? `Tự động sao lưu an toàn: ${lastAutoBackupTime.toLocaleTimeString('vi-VN')} (${lastAutoBackupTime.toLocaleDateString('vi-VN')})`
-                      : 'Hệ thống tự động sao lưu đang hoạt động liên tục'}
+                      ? `Sao lưu đám mây gần nhất: ${lastAutoBackupTime.toLocaleTimeString('vi-VN')} (${lastAutoBackupTime.toLocaleDateString('vi-VN')})`
+                      : 'Cloud Sync đã sẵn sàng — tự động đồng bộ khi có thay đổi'}
                   </h4>
                   <p className="text-[11.5px] text-[#86868b] dark:text-[#a1a1a6] mt-0.5">
-                    Bảo vệ toàn diện không cần thao tác thủ công • Miễn nhiễm lỗi nguồn &amp; sự cố bất ngờ
+                    {isCloudSync
+                      ? 'Bảo vệ toàn diện không cần thao tác thủ công • Miễn nhiễm lỗi nguồn & sự cố bất ngờ'
+                      : 'Dữ liệu hiện được lưu an toàn trong IndexedDB cục bộ • Nên xuất file .fmbackup định kỳ hoặc bật Cloud Sync'}
                   </p>
                 </div>
               </div>
 
-              <div className="apple-badge-base apple-badge-success text-[11px] font-medium py-1 px-2.5">
-                <SFCheckmarkShieldFill size={12} className="shrink-0" />
-                <span>4 Lớp Bảo Vệ Active</span>
+              <div className={`apple-badge-base text-[11px] font-medium py-1 px-2.5 ${isCloudSync ? 'apple-badge-success' : 'apple-badge-warning'}`}>
+                {isCloudSync ? <SFCheckmarkShieldFill size={12} className="shrink-0" /> : <SFClock size={12} className="shrink-0" />}
+                <span>{isCloudSync ? '4 Lớp Bảo Vệ Active' : 'Chưa kích hoạt Cloud'}</span>
               </div>
             </div>
 
@@ -189,7 +236,9 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
                     Phản ứng tức thì (2 giây)
                   </div>
                   <div className="text-[11px] text-[#6e6e73] dark:text-[#a1a1a6] leading-tight mt-0.5">
-                    Tự động sao lưu sau 2 giây khi gõ ghi chú, sửa liên kết, tải tệp đính kèm.
+                    {isCloudSync
+                      ? 'Tự động sao lưu đám mây sau 2 giây khi gõ ghi chú, sửa liên kết, tải tệp đính kèm.'
+                      : 'Lưu cục bộ tức thì vào IndexedDB (cần đăng nhập Cloud Sync để tự đồng bộ máy chủ).'}
                   </div>
                 </div>
               </div>
@@ -203,7 +252,9 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
                     Nhịp tim định kỳ (3 phút)
                   </div>
                   <div className="text-[11px] text-[#6e6e73] dark:text-[#a1a1a6] leading-tight mt-0.5">
-                    Định kỳ quét và tự động chụp snapshot toàn bộ không gian làm việc.
+                    {isCloudSync
+                      ? 'Định kỳ quét và tự động chụp snapshot toàn bộ không gian làm việc lên máy chủ.'
+                      : 'Sẽ tự động kích hoạt chụp snapshot định kỳ sau khi đăng nhập tài khoản Cloud Sync.'}
                   </div>
                 </div>
               </div>
@@ -217,7 +268,7 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
                     Vòng đời trang an toàn
                   </div>
                   <div className="text-[11px] text-[#6e6e73] dark:text-[#a1a1a6] leading-tight mt-0.5">
-                    Tự động lưu tức thì khi chuyển tab, thu nhỏ app hoặc đóng cửa sổ.
+                    Tự động lưu nháp tức thì khi chuyển tab, thu nhỏ app hoặc đóng cửa sổ.
                   </div>
                 </div>
               </div>
@@ -228,10 +279,12 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
                 </div>
                 <div className="min-w-0">
                   <div className="text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
-                    Lưu trữ kép đa tầng
+                    {isCloudSync ? 'Lưu trữ kép đa tầng' : 'Lưu trữ cục bộ IndexedDB'}
                   </div>
                   <div className="text-[11px] text-[#6e6e73] dark:text-[#a1a1a6] leading-tight mt-0.5">
-                    Lưu đồng thời vào Đám mây Turso + Bộ nhớ trình duyệt IndexedDB + Snapshot tập tin an toàn.
+                    {isCloudSync
+                      ? 'Lưu đồng thời vào Đám mây Turso + Bộ nhớ trình duyệt IndexedDB + Snapshot tập tin an toàn.'
+                      : 'Hiện chỉ lưu trong bộ nhớ trình duyệt IndexedDB. Đăng nhập Cloud Sync để đồng bộ thêm lên Đám mây Turso.'}
                   </div>
                 </div>
               </div>
@@ -243,7 +296,7 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
               variant="glassProminent"
               size="sm"
               onClick={() => setConfirmRestoreServerTarget({})}
-              disabled={isRestoringServer || serverHistory.length === 0}
+              disabled={!isCloudSync || isRestoringServer || restorableServerHistory.length === 0}
               icon={isRestoringServer ? <SFArrowClockwise size={16} className="animate-spin" /> : <SFCylinderSplit1x2 size={16} />}
               className="rounded-full px-4"
             >
@@ -254,21 +307,21 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
               variant="glass"
               size="sm"
               onClick={handleManualServerSync}
-              disabled={isSyncingServer}
-              icon={isSyncingServer ? <SFArrowClockwise size={16} className="animate-spin" /> : <SFServerRack size={16} className="text-emerald-600 dark:text-emerald-400" />}
+              disabled={!isCloudSync || isSyncingServer}
+              icon={isSyncingServer ? <SFArrowClockwise size={16} className="animate-spin" /> : <SFServerRack size={16} className={isCloudSync ? 'text-emerald-600 dark:text-emerald-400' : 'text-[#86868b]'} />}
               className="rounded-full px-4"
             >
               {isSyncingServer ? 'Đang sao lưu...' : 'Sao Lưu Ngay Lên Máy Chủ'}
             </Button>
           </div>
 
-          {serverHistory.length > 0 && (
+          {isCloudSync && restorableServerHistory.length > 0 && (
             <div className="pt-2 space-y-2">
               <p className="text-[12px] font-medium text-[#555558] dark:text-[#a1a1a6]">
                 Lịch sử sao lưu tự động trên máy chủ:
               </p>
               <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
-                {serverHistory.slice(0, 5).map((snap) => (
+                {restorableServerHistory.slice(0, 5).map((snap) => (
                   <div
                     key={snap.id}
                     className="flex items-center justify-between p-2.5 rounded-xl bg-black/[0.03] dark:bg-white/[0.04] border border-black/5 dark:border-white/5 text-xs"
@@ -378,7 +431,7 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
           </div>
 
           <p className="text-[13px] text-[#86868b] dark:text-[#a1a1a6] leading-relaxed">
-            Thiết lập mã PIN 4-8 số để khóa màn hình workspace khi bạn rời khỏi máy tính. Khi bật, bạn có thể bấm icon <strong>Khóa Nhanh</strong> trên thanh tiêu đề hoặc để ứng dụng tự động khóa sau một khoảng thời gian không thao tác. Mã PIN được mã hóa <strong>SHA-256 an toàn</strong> trực tiếp trên trình duyệt.
+            Thiết lập mã PIN 6 số để khóa màn hình workspace khi bạn rời khỏi máy tính. Khi bật, bạn có thể bấm icon <strong>Khóa Nhanh</strong> trên thanh tiêu đề hoặc để ứng dụng tự động khóa sau một khoảng thời gian không thao tác. Mã PIN được mã hóa <strong>SHA-256 an toàn</strong> trực tiếp trên trình duyệt.
           </p>
 
           <div className="pt-2 flex items-center justify-between flex-wrap gap-3">
@@ -497,7 +550,15 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
             <div className="flex items-start gap-2.5">
               <span className="w-5 h-5 rounded-full bg-[#34c759] text-white flex items-center justify-center text-xs font-bold shrink-0 mt-0.5">✓</span>
               <p className="text-[12.5px] text-emerald-600 dark:text-emerald-400 leading-normal">
-                <strong>Lá chắn kép tự động:</strong> Dù chưa bật quyền này, app vẫn tự động sao lưu dữ liệu lên máy chủ đám mây an toàn nên bạn hoàn toàn an tâm dữ liệu không bị thất lạc!
+                {isCloudSync ? (
+                  <>
+                    <strong>Lá chắn kép tự động:</strong> Dù chưa bật quyền này, tài khoản Cloud Sync của bạn vẫn đang tự động sao lưu lên đám mây Turso.
+                  </>
+                ) : (
+                  <>
+                    <strong>Gợi ý an toàn:</strong> Bạn có thể xuất tệp sao lưu <code>.fmbackup</code> định kỳ hoặc đăng nhập Cloud Sync ở tab Sao lưu để dự phòng thêm trên đám mây.
+                  </>
+                )}
               </p>
             </div>
           </div>
@@ -594,39 +655,29 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
                 maxLength={6}
                 autoFocus
                 value={pinInput.length < 6 ? pinInput : pinConfirmInput}
-                onKeyDown={async (e) => {
-                  if (['Backspace', 'Tab', 'Escape'].includes(e.key)) {
-                    if (e.key === 'Escape') {
-                      setShowPinSetupModal(false);
-                      setPinInput('');
-                      setPinConfirmInput('');
-                      setPinMismatch(false);
-                    }
-                    if (e.key === 'Backspace') {
-                      e.preventDefault();
-                      if (pinConfirmInput.length > 0) {
-                        setPinConfirmInput((prev) => prev.slice(0, -1));
-                        setPinMismatch(false);
-                      } else if (pinInput.length > 0) {
-                        setPinInput((prev) => prev.slice(0, -1));
-                        setPinMismatch(false);
-                      }
-                    }
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setShowPinSetupModal(false);
+                    setPinInput('');
+                    setPinConfirmInput('');
+                    setPinMismatch(false);
                     return;
                   }
-                  if (!/^[0-9]$/.test(e.key)) {
+                  if (e.key === 'Backspace' && pinInput.length === 6 && pinConfirmInput.length === 0) {
                     e.preventDefault();
-                    return;
+                    setPinInput((prev) => prev.slice(0, -1));
+                    setPinMismatch(false);
                   }
-                  e.preventDefault();
-                  const digit = e.key;
+                }}
+                onChange={async (e) => {
+                  const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
+                  setPinMismatch(false);
                   if (pinInput.length < 6) {
-                    setPinInput((prev) => prev + digit);
-                  } else if (pinConfirmInput.length < 6) {
-                    const nextConfirm = pinConfirmInput + digit;
-                    setPinConfirmInput(nextConfirm);
-                    if (nextConfirm.length === 6) {
-                      if (nextConfirm === pinInput) {
+                    setPinInput(digits);
+                  } else {
+                    setPinConfirmInput(digits);
+                    if (digits.length === 6) {
+                      if (digits === pinInput) {
                         await setPin(pinInput);
                         setShowPinSetupModal(false);
                         setPinInput('');
@@ -648,7 +699,6 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
                     }
                   }
                 }}
-                onChange={() => {}}
                 className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
               />
             </div>
@@ -736,52 +786,38 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
                 maxLength={6}
                 autoFocus
                 value={pinRemoveInput}
-                onKeyDown={async (e) => {
-                  if (['Backspace', 'Tab', 'Escape'].includes(e.key)) {
-                    if (e.key === 'Escape') {
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setShowPinRemoveModal(false);
+                    setPinRemoveInput('');
+                    setPinRemoveMismatch(false);
+                  }
+                }}
+                onChange={async (e) => {
+                  const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
+                  setPinRemoveInput(digits);
+                  setPinRemoveMismatch(false);
+                  if (digits.length === 6) {
+                    const ok = await disableLock(digits);
+                    if (ok) {
+                      toast.success('🛡️ Đã gỡ bỏ khóa bảo vệ mã PIN thành công!');
                       setShowPinRemoveModal(false);
                       setPinRemoveInput('');
                       setPinRemoveMismatch(false);
-                    }
-                    if (e.key === 'Backspace') {
-                      e.preventDefault();
-                      setPinRemoveInput((prev) => prev.slice(0, -1));
-                      setPinRemoveMismatch(false);
-                    }
-                    return;
-                  }
-                  if (!/^[0-9]$/.test(e.key)) {
-                    e.preventDefault();
-                    return;
-                  }
-                  e.preventDefault();
-                  const digit = e.key;
-                  if (pinRemoveInput.length < 6) {
-                    const nextVal = pinRemoveInput + digit;
-                    setPinRemoveInput(nextVal);
-                    if (nextVal.length === 6) {
-                      const ok = await disableLock(nextVal);
-                      if (ok) {
-                        toast.success('🛡️ Đã gỡ bỏ khóa bảo vệ mã PIN thành công!');
-                        setShowPinRemoveModal(false);
+                    } else {
+                      setPinRemoveMismatch(true);
+                      toast.error('Mã PIN không chính xác! Đang làm mới...', { id: 'pin-remove-fail' });
+                      if (pinTimerRef.current) clearTimeout(pinTimerRef.current);
+                      pinTimerRef.current = setTimeout(() => {
+                        pinTimerRef.current = null;
                         setPinRemoveInput('');
                         setPinRemoveMismatch(false);
-                      } else {
-                        setPinRemoveMismatch(true);
-                        toast.error('Mã PIN không chính xác! Đang làm mới...', { id: 'pin-remove-fail' });
-                        if (pinTimerRef.current) clearTimeout(pinTimerRef.current);
-                        pinTimerRef.current = setTimeout(() => {
-                          pinTimerRef.current = null;
-                          setPinRemoveInput('');
-                          setPinRemoveMismatch(false);
-                          const input = document.getElementById('settings-apple-pin-remove-input') as HTMLInputElement | null;
-                          input?.focus();
-                        }, 600);
-                      }
+                        const input = document.getElementById('settings-apple-pin-remove-input') as HTMLInputElement | null;
+                        input?.focus();
+                      }, 600);
                     }
                   }
                 }}
-                onChange={() => {}}
                 className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
               />
             </div>

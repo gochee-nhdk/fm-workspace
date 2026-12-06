@@ -1,6 +1,12 @@
 import axios, { AxiosError } from 'axios';
 import toast from 'react-hot-toast';
 
+declare module 'axios' {
+  interface AxiosRequestConfig {
+    suppressErrorToast?: boolean;
+  }
+}
+
 export const resolveApiBaseUrl = (rawUrl?: string): string => {
   if (!rawUrl || typeof rawUrl !== 'string') return '/api';
   const trimmed = rawUrl.trim().replace(/\/+$/, '');
@@ -32,6 +38,12 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => response,
   (error: AxiosError<any>) => {
+    const suppressErrorToast = Boolean(
+      error.config?.suppressErrorToast ||
+      error.config?.headers?.['X-Suppress-Error-Toast'] ||
+      error.config?.headers?.['x-suppress-error-toast']
+    );
+
     if (error.response?.status === 401) {
       if (typeof localStorage !== 'undefined') {
         localStorage.removeItem('token');
@@ -41,9 +53,13 @@ api.interceptors.response.use(
         window.dispatchEvent(new CustomEvent('fm:auth-unauthorized'));
       }
     } else if (error.response?.status === 403) {
-      toast.error('Bạn không có quyền thực hiện hành động này.');
+      if (!suppressErrorToast) {
+        toast.error('Bạn không có quyền thực hiện hành động này.');
+      }
     } else if (error.response?.status && error.response.status >= 500) {
-      toast.error('Lỗi hệ thống máy chủ. Vui lòng thử lại sau.');
+      if (!suppressErrorToast) {
+        toast.error('Lỗi hệ thống máy chủ. Vui lòng thử lại sau.');
+      }
     }
     return Promise.reject(error);
   }

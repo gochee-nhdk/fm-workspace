@@ -5,6 +5,7 @@ import {
   idbBulkPut,
   idbDelete,
   idbClearAll,
+  getActiveUserId,
   STORES,
 } from './storage/indexedDb';
 import {
@@ -26,7 +27,16 @@ const generateId = (): string => {
   return `${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
 };
 
-const SEEDED_KEY = 'fm_workspace_seeded';
+const SEEDED_KEY_PREFIX = 'fm_workspace_seeded';
+const getSeededKey = (): string => {
+  const uid = getActiveUserId();
+  return uid ? `${SEEDED_KEY_PREFIX}_${uid}` : SEEDED_KEY_PREFIX;
+};
+const isCloudWorkspacePendingInit = (): boolean => {
+  const uid = getActiveUserId();
+  if (!uid || typeof localStorage === 'undefined') return false;
+  return localStorage.getItem(`fm_workspace_initialized_${uid}`) !== 'true';
+};
 
 class DataService {
   private initialized = false;
@@ -38,7 +48,13 @@ class DataService {
 
     this.initPromise = (async () => {
       try {
-        const isSeeded = typeof localStorage !== 'undefined' ? localStorage.getItem(SEEDED_KEY) : null;
+        // Wait for cloud auto-restore check to complete before inserting sample seed data
+        if (isCloudWorkspacePendingInit()) {
+          return;
+        }
+
+        const seededKey = getSeededKey();
+        const isSeeded = typeof localStorage !== 'undefined' ? localStorage.getItem(seededKey) : null;
         if (isSeeded === 'true') {
           this.initialized = true;
           return;
@@ -59,7 +75,7 @@ class DataService {
           ]);
         }
         if (typeof localStorage !== 'undefined') {
-          localStorage.setItem(SEEDED_KEY, 'true');
+          localStorage.setItem(seededKey, 'true');
         }
 
         this.initialized = true;
@@ -170,6 +186,7 @@ class DataService {
       updatedAt: new Date().toISOString(),
     }));
     await idbBulkPut(STORES.LINKS, updated);
+    autoBackupManager.scheduleSync();
   }
 
   // ==================== ACCOUNTS ====================
@@ -187,6 +204,7 @@ class DataService {
       updatedAt: new Date().toISOString(),
     }));
     await idbBulkPut(STORES.ACCOUNTS, updated);
+    autoBackupManager.scheduleSync();
   }
 
   async createAccount(data: Omit<AccountItem, 'id' | 'createdAt' | 'updatedAt'>): Promise<AccountItem> {
@@ -249,6 +267,7 @@ class DataService {
       updatedAt: new Date().toISOString(),
     }));
     await idbBulkPut(STORES.STORES, updated);
+    autoBackupManager.scheduleSync();
   }
 
   async createStore(data: Omit<StoreItem, 'id' | 'createdAt' | 'updatedAt'>): Promise<StoreItem> {
@@ -324,7 +343,7 @@ class DataService {
     noteService.clearCache();
     // Mark as seeded so returning to workspace remains 100% clean (does NOT re-seed sample data)
     if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(SEEDED_KEY, 'true');
+      localStorage.setItem(getSeededKey(), 'true');
     }
     this.initialized = true;
     try {
@@ -340,7 +359,7 @@ class DataService {
     if (initialAccounts.length > 0) await idbBulkPut(STORES.ACCOUNTS, initialAccounts);
     if (initialStores.length > 0) await idbBulkPut(STORES.STORES, initialStores);
     if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(SEEDED_KEY, 'true');
+      localStorage.setItem(getSeededKey(), 'true');
     }
     this.initialized = true;
     try {
@@ -349,9 +368,16 @@ class DataService {
     await this.logActivity('create', 'ALL', 'seed-restore', 'Đã khôi phục dữ liệu mẫu ban đầu');
   }
 
+  /** Synchronously invalidate initialized state without triggering seeding yet */
+  invalidateInitialized(): void {
+    this.initialized = false;
+    this.initPromise = null;
+  }
+
   /** Re-initialize database check */
   async resetInitialized(): Promise<void> {
     this.initialized = false;
+    this.initPromise = null;
     await this.ensureInitialized();
   }
 }

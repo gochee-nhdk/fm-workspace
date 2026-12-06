@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Drawer } from '@/components/ui/drawer';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -54,8 +54,32 @@ export const StoreDrawerForm: React.FC<StoreDrawerFormProps> = ({
     setErrors({});
   }, [initialData, isOpen]);
 
+  const formatUrl = (raw: string): string => {
+    const trimmed = raw.trim();
+    if (!trimmed) return '';
+    if (/^(javascript|data|vbscript):/i.test(trimmed)) return '';
+    if (/^https?:\/\//i.test(trimmed)) return trimmed;
+    return `https://${trimmed}`;
+  };
+
+  const isDirty = useMemo(() => {
+    const initStoreCode = initialData?.storeCode || '';
+    const initAddress = initialData?.address || '';
+    const initGoogleMaps = initialData?.googleMaps || '';
+    const initType = initialData?.type || 'Standard';
+    return (
+      storeCode !== initStoreCode ||
+      address !== initAddress ||
+      googleMaps !== initGoogleMaps ||
+      type !== initType
+    );
+  }, [initialData, storeCode, address, googleMaps, type]);
+
   const handleClose = () => {
     if (saving) return;
+    if (isDirty && !window.confirm('Bạn có thay đổi chưa lưu. Bạn có chắc muốn đóng mà không lưu?')) {
+      return;
+    }
     onClose();
   };
 
@@ -73,6 +97,7 @@ export const StoreDrawerForm: React.FC<StoreDrawerFormProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     if (!validate()) return;
 
     try {
@@ -98,10 +123,9 @@ export const StoreDrawerForm: React.FC<StoreDrawerFormProps> = ({
       await onSave({
         storeCode: targetCode,
         address: address.trim(),
-        googleMaps: googleMaps.trim(),
+        googleMaps: formatUrl(googleMaps),
         type: type.trim() || 'Standard',
       });
-      toast.success(initialData ? 'Cập nhật cửa hàng thành công!' : 'Thêm cửa hàng mới thành công!');
       onClose();
     } catch (err: any) {
       toast.error(err.message || 'Lỗi khi lưu cửa hàng');
@@ -125,9 +149,10 @@ export const StoreDrawerForm: React.FC<StoreDrawerFormProps> = ({
           </label>
           <Input
             placeholder="vd: FM01, FM09, FM-DISTRICT7..."
+            className="uppercase"
             value={storeCode}
             onChange={(e) => {
-              setStoreCode(e.target.value.toUpperCase());
+              setStoreCode(e.target.value);
               if (errors.storeCode) setErrors((prev) => ({ ...prev, storeCode: undefined }));
             }}
             error={errors.storeCode}
@@ -163,6 +188,9 @@ export const StoreDrawerForm: React.FC<StoreDrawerFormProps> = ({
             placeholder="https://maps.app.goo.gl/... hoặc https://google.com/maps/..."
             value={googleMaps}
             onChange={(e) => setGoogleMaps(e.target.value)}
+            onBlur={() => {
+              if (googleMaps.trim()) setGoogleMaps(formatUrl(googleMaps));
+            }}
             leftIcon={<SFLocationFill size={16} />}
           />
 
@@ -210,7 +238,7 @@ export const StoreDrawerForm: React.FC<StoreDrawerFormProps> = ({
         />
 
         <div className="pt-4 border-t border-[#e0e0e0] dark:border-white/10 flex items-center justify-end gap-2.5">
-          <Button type="button" variant="glass" size="sm" onClick={onClose} disabled={saving}>
+          <Button type="button" variant="glass" size="sm" onClick={handleClose} disabled={saving}>
             Hủy
           </Button>
           <Button type="submit" variant="glassProminent" size="sm" loading={saving} icon={<SFMappinAndEllipse size={16} />}>

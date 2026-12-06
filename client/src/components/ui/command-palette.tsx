@@ -20,7 +20,7 @@ import {
 } from 'sf-symbols-lib';
 import { dataService } from '@/services/dataService';
 import { LinkItem, AccountItem, StoreItem } from '@/types/workspace';
-import { useUiStore } from '@/stores/ui-store';
+import { useUiStore, resolveTheme } from '@/stores/ui-store';
 import { useNoteStore } from '@/stores/note-store';
 import { cn } from '@/lib/utils';
 import { CloseButton } from '@/components/ui/close-button';
@@ -83,6 +83,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const hoverTimeoutRef = useRef<number | null>(null);
   const navigate = useNavigate();
   const theme = useUiStore((s) => s.theme);
+  const isDarkTheme = resolveTheme(theme) === 'dark';
 
   const handleItemMouseEnter = (idx: number) => {
     if (hoverTimeoutRef.current) {
@@ -288,15 +289,15 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       {
         type: 'action' as const,
         id: 'act-theme',
-        label: `Chuyển sang giao diện ${theme === 'dark' ? 'Sáng (Light Mode)' : 'Tối (Dark Mode)'}`,
+        label: `Chuyển sang giao diện ${isDarkTheme ? 'Sáng (Light Mode)' : 'Tối (Dark Mode)'}`,
         sub: 'Chuyển đổi tông màu giao diện Sáng / Tối',
         tag: 'Giao diện',
-        icon: theme === 'dark' ? <SFSunMaxFill size={16} /> : <SFMoonFill size={16} />,
+        icon: isDarkTheme ? <SFSunMaxFill size={16} /> : <SFMoonFill size={16} />,
         iconBg: 'bg-violet-500/12 dark:bg-violet-500/20',
         iconColor: 'text-violet-600 dark:text-violet-400',
         action: () => {
           handleClose();
-          toggleThemeWithIris(theme === 'dark' ? 'light' : 'dark');
+          toggleThemeWithIris(isDarkTheme ? 'light' : 'dark');
         },
       },
       {
@@ -309,7 +310,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         iconBg: 'bg-sky-500/12 dark:bg-sky-500/20',
         iconColor: 'text-sky-600 dark:text-sky-400',
         action: () => {
-          navigate('/?tab=links');
+          navigate('/?tab=links&action=add');
           handleClose();
         },
       },
@@ -323,7 +324,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         iconBg: 'bg-teal-500/12 dark:bg-teal-500/20',
         iconColor: 'text-teal-600 dark:text-teal-400',
         action: () => {
-          navigate('/?tab=accounts');
+          navigate('/?tab=accounts&action=add');
           handleClose();
         },
       },
@@ -337,12 +338,12 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         iconBg: 'bg-amber-500/12 dark:bg-amber-500/20',
         iconColor: 'text-amber-600 dark:text-amber-400',
         action: () => {
-          navigate('/?tab=stores');
+          navigate('/?tab=stores&action=add');
           handleClose();
         },
       },
     ],
-    [theme, onOpenImportModal, navigate, handleClose]
+    [isDarkTheme, onOpenImportModal, navigate, handleClose]
   );
 
   // Filter and compute categories & results
@@ -472,8 +473,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        if (isOpen) handleClose();
+        if (isOpen) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          handleClose();
+        }
+        return;
       }
       if (!isOpen || isClosing) return;
 
@@ -554,15 +560,15 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       if (item.url && /^https?:\/\//i.test(item.url.trim())) {
         window.open(item.url.trim(), '_blank', 'noopener,noreferrer');
       } else {
-        navigate('/?tab=links');
+        navigate(`/?tab=links&q=${encodeURIComponent(item.label || '')}`);
       }
     } else if (item.type === 'account') {
-      navigate('/?tab=accounts');
+      navigate(`/?tab=accounts&q=${encodeURIComponent(item.label || '')}`);
     } else if (item.type === 'store') {
       if (item.mapsUrl && /^https?:\/\//i.test(item.mapsUrl.trim())) {
         window.open(item.mapsUrl.trim(), '_blank', 'noopener,noreferrer');
       } else {
-        navigate('/?tab=stores');
+        navigate(`/?tab=stores&q=${encodeURIComponent(item.tag || item.label || '')}`);
       }
     } else if (item.type === 'nav') {
       navigate(item.path);
@@ -573,7 +579,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   if (!isMounted) return null;
 
   return createPortal(
-    <div className="fixed inset-0 z-[9999] flex items-start justify-center pt-[calc(env(safe-area-inset-top,0px)+1rem)] sm:pt-28 p-3 sm:p-4 pb-[env(safe-area-inset-bottom,0px)]">
+    <div className="fixed inset-0 z-[10000] flex items-start justify-center pt-[calc(env(safe-area-inset-top,0px)+1rem)] sm:pt-28 p-3 sm:p-4 pb-[env(safe-area-inset-bottom,0px)]">
       {/* Liquid Glass Dynamic Backdrop with Smooth Fade */}
       <div
         className={cn(

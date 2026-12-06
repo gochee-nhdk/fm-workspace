@@ -23,7 +23,7 @@ export const persistentStorage = {
    * Request persistent storage from the browser.
    * If granted, IndexedDB and LocalStorage are shielded from automatic eviction.
    */
-  async requestPersistence(): Promise<PersistenceResult> {
+  async requestPersistence(options?: { allowNotificationPrompt?: boolean }): Promise<PersistenceResult> {
     if (typeof navigator === 'undefined' || !navigator.storage || !navigator.storage.persist) {
       return {
         success: false,
@@ -68,9 +68,13 @@ export const persistentStorage = {
       // Execute navigator.storage.persist()
       let isPersisted = await navigator.storage.persist();
 
-      // Chrome Heuristic: If persist() returned false, requesting Notification permission
-      // is Chrome's official trigger to immediately grant persistent storage on localhost/trusted origins.
-      if (!isPersisted && typeof Notification !== 'undefined' && Notification.permission !== 'granted') {
+      // Only request Notification permission when explicitly triggered by user action (never on app startup)
+      if (
+        !isPersisted &&
+        options?.allowNotificationPrompt &&
+        typeof Notification !== 'undefined' &&
+        Notification.permission === 'default'
+      ) {
         try {
           const notifPerm = await Notification.requestPermission();
           if (notifPerm === 'granted') {
@@ -80,33 +84,29 @@ export const persistentStorage = {
       }
 
       if (isPersisted) {
-        if (typeof localStorage !== 'undefined') {
-          localStorage.setItem('fm_persistent_shield_enabled', 'true');
-        }
         return {
           success: true,
           message: '🛡️ Trình duyệt đã cấp quyền: Bộ nhớ được bảo vệ vĩnh viễn, không bao giờ bị xóa tự động!',
         };
-      } else {
-        // Fallback: Enable Application-level Persistent Shield
-        // Locks IndexedDB and syncs to SQLite server vault to prevent data eviction
-        if (typeof localStorage !== 'undefined') {
-          localStorage.setItem('fm_persistent_shield_enabled', 'true');
-        }
-        return {
-          success: true,
-          message: '🛡️ Đã kích hoạt Lá Chắn Bảo Vệ Vĩnh Viễn: Dữ liệu được khóa cứng trên IndexedDB và tự động đồng bộ máy chủ!',
-        };
       }
-    } catch (err: any) {
-      console.warn('Failed to request storage persistence:', err);
-      // Fallback: Still activate application shield
+
       if (typeof localStorage !== 'undefined') {
-        localStorage.setItem('fm_persistent_shield_enabled', 'true');
+        localStorage.removeItem('fm_persistent_shield_enabled');
       }
       return {
-        success: true,
-        message: '🛡️ Đã kích hoạt Lá Chắn Bảo Vệ Vĩnh Viễn cho không gian làm việc!',
+        success: false,
+        reason: 'browser_denied',
+        message: 'Trình duyệt chưa cấp quyền lưu trữ vĩnh viễn. Hãy thêm trang vào dấu trang (Bookmark) hoặc cài đặt PWA rồi thử lại.',
+      };
+    } catch (err: any) {
+      console.warn('Failed to request storage persistence:', err);
+      if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem('fm_persistent_shield_enabled');
+      }
+      return {
+        success: false,
+        reason: 'error',
+        message: err?.message || 'Không thể yêu cầu quyền lưu trữ vĩnh viễn từ trình duyệt.',
       };
     }
   },
@@ -119,8 +119,7 @@ export const persistentStorage = {
     const isSecureContext = typeof window !== 'undefined' ? window.isSecureContext : true;
 
     if (typeof navigator === 'undefined' || !navigator.storage) {
-      const isCustomEnabled = typeof localStorage !== 'undefined' && localStorage.getItem('fm_persistent_shield_enabled') === 'true';
-      return { isPersisted: isCustomEnabled, supported: true, isSecureContext };
+      return { isPersisted: false, supported: false, isSecureContext };
     }
 
     let isPersisted = false;
@@ -129,11 +128,6 @@ export const persistentStorage = {
         isPersisted = await navigator.storage.persisted();
       }
     } catch (_) {}
-
-    // Check if user manually activated persistent shield
-    if (!isPersisted && typeof localStorage !== 'undefined') {
-      isPersisted = localStorage.getItem('fm_persistent_shield_enabled') === 'true';
-    }
 
     let quotaBytes: number | undefined;
     let usageBytes: number | undefined;

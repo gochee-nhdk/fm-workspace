@@ -138,6 +138,7 @@ export const AppleListbox: React.FC<AppleListboxProps> = ({
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
         setIsOpen(false);
       }
     };

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   SFLine3Horizontal,
   SFStar,
@@ -49,14 +49,25 @@ export const LinkTableRow = React.memo<LinkTableRowProps>(({
   onEdit,
   onDelete,
 }) => {
+  const [canDrag, setCanDrag] = useState(false);
+
   return (
     <tr
-      draggable
-      onDragStart={(e) => onDragStart(item.id, e)}
+      draggable={canDrag}
+      onDragStart={(e) => {
+        if (!canDrag) {
+          e.preventDefault();
+          return;
+        }
+        onDragStart(item.id, e);
+      }}
       onDragOver={(e) => onDragOver(item.id, e)}
       onDragLeave={(e) => onDragLeave(item.id, e)}
       onDrop={(e) => onDrop(item.id, e)}
-      onDragEnd={onDragEnd}
+      onDragEnd={() => {
+        setCanDrag(false);
+        onDragEnd();
+      }}
       className={`content-auto transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-200 ease-spring group relative ${
         isDragged
           ? 'opacity-30 bg-[#0066cc]/5 dark:bg-[#2997ff]/5'
@@ -104,6 +115,10 @@ export const LinkTableRow = React.memo<LinkTableRowProps>(({
       <td className="px-4 py-3 font-semibold text-[#1d1d1f] dark:text-white min-w-[140px] max-w-[220px]">
         <div className="flex items-center gap-2 truncate">
           <span
+            onMouseDown={() => setCanDrag(true)}
+            onMouseUp={() => setCanDrag(false)}
+            onTouchStart={() => setCanDrag(true)}
+            onTouchEnd={() => setCanDrag(false)}
             className="opacity-30 group-hover:opacity-60 hover:opacity-100 cursor-grab active:cursor-grabbing text-[#8e8e93] hover:text-[#0066cc] dark:hover:text-[#2997ff] transition-[transform,opacity,background-color,border-color,color,box-shadow] p-0.5 rounded touch-manipulation shrink-0"
             title="Kéo thả để sắp xếp thứ tự tùy ý"
           >
@@ -162,14 +177,20 @@ export const LinkTableRow = React.memo<LinkTableRowProps>(({
       </td>
 
       {/* Note */}
-      <td className="px-3.5 py-3 text-slate-500 dark:text-slate-400 min-w-[130px] max-w-[240px]">
-        <span className="truncate block" title={item.note || ''}>
-          {item.note || <span className="opacity-40 text-xs">—</span>}
+      <td className="px-3.5 py-3 text-slate-500 dark:text-slate-400 min-w-[130px] max-w-[240px] select-text">
+        <span className="truncate block select-text" title={item.note || ''}>
+          {item.note || <span className="opacity-40 text-xs select-none">—</span>}
         </span>
       </td>
 
       {/* Actions */}
-      <td className="sticky right-0 z-10 px-3 sm:px-4 py-2.5 text-right whitespace-nowrap w-[96px] min-w-[96px] bg-white dark:bg-[#141418] group-hover:bg-[#f8f9fc] dark:group-hover:bg-[#1a1a20] border-l border-black/[0.04] dark:border-white/[0.06] transition-colors duration-200 ease-spring">
+      <td
+        className={`sticky right-0 z-10 px-3 sm:px-4 py-2.5 text-right whitespace-nowrap w-[96px] min-w-[96px] border-l border-black/[0.04] dark:border-white/[0.06] transition-colors duration-200 ease-spring ${
+          isSelected
+            ? 'bg-[#ebf3fb] dark:bg-[#16212f] group-hover:bg-[#e5effa] dark:group-hover:bg-[#192638]'
+            : 'bg-white dark:bg-[#141418] group-hover:bg-[#f8f9fc] dark:group-hover:bg-[#1a1a20]'
+        }`}
+      >
         <div className="inline-flex items-center justify-end gap-1 opacity-90 group-hover:opacity-100 transition-opacity duration-150">
           <button
             type="button"

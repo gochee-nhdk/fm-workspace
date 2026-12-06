@@ -2593,7 +2593,11 @@ export const QuickNoteWindow: React.FC = () => {
     const handleWindowEscape = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
 
-      // If any modal/popover/preview is currently open, let their own handlers dismiss them first
+      // If any modal/popover/preview/editor/snipping is currently open, let their own handlers dismiss them first
+      if (isEditingImage || snippingSnapshot) {
+        return;
+      }
+
       if (
         lightboxImage ||
         filePreviewModal ||
@@ -2624,6 +2628,8 @@ export const QuickNoteWindow: React.FC = () => {
   }, [
     isOpen,
     isWindowClosing,
+    isEditingImage,
+    snippingSnapshot,
     lightboxImage,
     filePreviewModal,
     showReminderModal,
@@ -3727,7 +3733,7 @@ export const QuickNoteWindow: React.FC = () => {
       {isMobileScreen && (
         <div
           className={cn(
-            "fixed inset-0 bg-black/40 backdrop-blur-sm z-[9998] will-change-[opacity] [transform:translateZ(0)]",
+            "fixed inset-0 bg-black/40 backdrop-blur-sm z-[9989] will-change-[opacity] [transform:translateZ(0)]",
             (isWindowClosing || isWindowMinimizing) ? "liquid-backdrop-exit" : "liquid-backdrop-enter"
           )}
           onClick={handleCloseNote}
@@ -3759,7 +3765,7 @@ export const QuickNoteWindow: React.FC = () => {
               }
         }
         className={cn(
-          "fixed z-[9999] bg-white/95 dark:bg-[#181822]/95 backdrop-blur-3xl border border-white/80 dark:border-white/15 flex flex-col overflow-hidden font-sans select-none will-change-[transform,opacity] [transform:translateZ(0)]",
+          "fixed z-[9990] bg-white/95 dark:bg-[#181822]/95 backdrop-blur-3xl border border-white/80 dark:border-white/15 flex flex-col overflow-hidden font-sans select-none will-change-[transform,opacity] [transform:translateZ(0)]",
           isMobileScreen
             ? "rounded-t-[28px] rounded-b-none border-b-0 max-w-none max-h-none shadow-[0_-12px_40px_rgba(0,0,0,0.22)] pb-[env(safe-area-inset-bottom,0px)]"
             : cn(
@@ -4375,12 +4381,6 @@ export const QuickNoteWindow: React.FC = () => {
                       maxLength={6}
                       autoFocus
                       value={unlockPasscode}
-                      onKeyDown={(e) => {
-                        if (['Backspace', 'Tab', 'Escape'].includes(e.key)) return;
-                        if (!/^[0-9]$/.test(e.key)) {
-                          e.preventDefault();
-                        }
-                      }}
                       onChange={(e) => handleUnlockPasscodeChange(e.target.value)}
                       className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
                     />
@@ -6175,48 +6175,41 @@ export const QuickNoteWindow: React.FC = () => {
                   : lockConfirmPassword
               }
               onKeyDown={(e) => {
-                if (['Backspace', 'Tab', 'Escape'].includes(e.key)) {
-                  if (e.key === 'Escape') {
-                    setShowLockConfigModal(false);
-                    setLockCurrentPassword('');
-                    setLockNewPassword('');
-                    setLockConfirmPassword('');
+                if (e.key === 'Escape') {
+                  setShowLockConfigModal(false);
+                  setLockCurrentPassword('');
+                  setLockNewPassword('');
+                  setLockConfirmPassword('');
+                  setLockConfigMismatch(false);
+                  return;
+                }
+                if (e.key === 'Backspace') {
+                  // Allow backing out to previous PIN step when current step input is empty
+                  const isStep1 = Boolean(activeNote?.isLocked && lockCurrentPassword.length < 6);
+                  const isStep2 = !isStep1 && lockNewPassword.length < 6;
+                  if (!isStep1 && !isStep2 && lockConfirmPassword.length === 0 && lockNewPassword.length > 0) {
+                    e.preventDefault();
+                    setLockNewPassword((prev) => prev.slice(0, -1));
+                    setLockConfigMismatch(false);
+                  } else if (isStep2 && lockNewPassword.length === 0 && activeNote?.isLocked && lockCurrentPassword.length > 0) {
+                    e.preventDefault();
+                    setLockCurrentPassword((prev) => prev.slice(0, -1));
                     setLockConfigMismatch(false);
                   }
-                  if (e.key === 'Backspace') {
-                    e.preventDefault();
-                    if (lockConfirmPassword.length > 0) {
-                      setLockConfirmPassword((prev) => prev.slice(0, -1));
-                      setLockConfigMismatch(false);
-                    } else if (lockNewPassword.length > 0) {
-                      setLockNewPassword((prev) => prev.slice(0, -1));
-                      setLockConfigMismatch(false);
-                    } else if (activeNote?.isLocked && lockCurrentPassword.length > 0) {
-                      setLockCurrentPassword((prev) => prev.slice(0, -1));
-                      setLockConfigMismatch(false);
-                    }
-                  }
-                  return;
                 }
-                if (!/^[0-9]$/.test(e.key)) {
-                  e.preventDefault();
-                  return;
-                }
-                // Allow numeric digit
-                e.preventDefault();
-                const digit = e.key;
+              }}
+              onChange={(e) => {
+                const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
+                setLockConfigMismatch(false);
 
                 // Step 1: Verify Current PIN if note is currently locked
                 if (activeNote?.isLocked && lockCurrentPassword.length < 6) {
-                  const nextCurrent = lockCurrentPassword + digit;
-                  setLockCurrentPassword(nextCurrent);
-                  if (nextCurrent.length === 6) {
-                    if (nextCurrent === activeNote.password) {
-                      // Verified! Move to entering new PIN
+                  setLockCurrentPassword(digits);
+                  if (digits.length === 6) {
+                    if (digits === activeNote.password) {
                       playAppleChime();
                       setLockConfigMismatch(false);
                     } else {
-                      // Current PIN is incorrect!
                       setLockConfigMismatch(true);
                       toast.error('Mã PIN hiện tại không chính xác!', { id: 'note-old-pin-err' });
                       setTimeout(() => {
@@ -6232,33 +6225,27 @@ export const QuickNoteWindow: React.FC = () => {
 
                 // Step 2: Enter new PIN
                 if (lockNewPassword.length < 6) {
-                  setLockNewPassword((prev) => prev + digit);
+                  setLockNewPassword(digits);
                   return;
                 }
 
                 // Step 3: Confirm new PIN
-                if (lockConfirmPassword.length < 6) {
-                  const nextConfirm = lockConfirmPassword + digit;
-                  setLockConfirmPassword(nextConfirm);
-                  if (nextConfirm.length === 6) {
-                    if (nextConfirm === lockNewPassword) {
-                      // Password matches! Save PIN immediately
-                      handleSaveLockPassword(lockNewPassword, nextConfirm);
-                    } else {
-                      // Mismatch!
-                      setLockConfigMismatch(true);
-                      toast.error('Mã xác nhận không khớp! Đang làm mới...', { id: 'note-lock-err' });
-                      setTimeout(() => {
-                        setLockConfirmPassword('');
-                        setLockConfigMismatch(false);
-                        const input = document.getElementById('apple-pin-config-input') as HTMLInputElement | null;
-                        input?.focus();
-                      }, 500);
-                    }
+                setLockConfirmPassword(digits);
+                if (digits.length === 6) {
+                  if (digits === lockNewPassword) {
+                    handleSaveLockPassword(lockNewPassword, digits);
+                  } else {
+                    setLockConfigMismatch(true);
+                    toast.error('Mã xác nhận không khớp! Đang làm mới...', { id: 'note-lock-err' });
+                    setTimeout(() => {
+                      setLockConfirmPassword('');
+                      setLockConfigMismatch(false);
+                      const input = document.getElementById('apple-pin-config-input') as HTMLInputElement | null;
+                      input?.focus();
+                    }, 500);
                   }
                 }
               }}
-              onChange={() => {}} // Controlled by onKeyDown for exact numeric capture
               className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
             />
           </div>

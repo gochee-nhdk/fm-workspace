@@ -38,6 +38,7 @@ export const WorkspaceSearchBar: React.FC<WorkspaceSearchBarProps> = React.memo(
   }) => {
     const [categoryDropdownOpen, setCategoryDropdownOpen] = useState(false);
     const categoryDropdownRef = useRef<HTMLDivElement>(null);
+    const searchInputRef = useRef<HTMLInputElement>(null);
 
     useEffect(() => {
       const handleClickOutside = (event: MouseEvent) => {
@@ -51,6 +52,23 @@ export const WorkspaceSearchBar: React.FC<WorkspaceSearchBarProps> = React.memo(
       const handleKeyDown = (event: KeyboardEvent) => {
         if (event.key === 'Escape') {
           setCategoryDropdownOpen(false);
+        } else if (
+          event.key === '/' &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.altKey
+        ) {
+          const target = event.target as HTMLElement | null;
+          const isEditable =
+            target &&
+            (target.tagName === 'INPUT' ||
+              target.tagName === 'TEXTAREA' ||
+              target.tagName === 'SELECT' ||
+              target.isContentEditable);
+          if (!isEditable) {
+            event.preventDefault();
+            searchInputRef.current?.focus();
+          }
         }
       };
       document.addEventListener('mousedown', handleClickOutside);
@@ -71,17 +89,29 @@ export const WorkspaceSearchBar: React.FC<WorkspaceSearchBarProps> = React.memo(
             className="text-[#76767b] dark:text-[#a1a1a6] group-focus-within:text-[#0066cc] dark:group-focus-within:text-[#2997ff] absolute left-3.5 top-2.5 pointer-events-none transition-colors"
           />
           <input
+            ref={searchInputRef}
             type="text"
             placeholder={
               activeTab === 'links'
-                ? 'Tìm nhanh link, hạng mục, ghi chú...'
+                ? 'Tìm nhanh link, hạng mục, ghi chú... (nhấn /)'
                 : activeTab === 'accounts'
-                ? 'Tìm theo phần mềm, tên đăng nhập, link...'
-                : 'Tìm theo mã CH (FM01), địa chỉ, khu vực...'
+                ? 'Tìm theo phần mềm, tên đăng nhập, link... (nhấn /)'
+                : 'Tìm theo mã CH (FM01), địa chỉ, khu vực... (nhấn /)'
             }
             className="glass-input w-full text-[13px] rounded-full pl-9 pr-8 py-2 placeholder:text-[#86868b]"
             value={search}
             onChange={(e) => onSearchChange(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.stopPropagation();
+                if (search) {
+                  e.preventDefault();
+                  onSearchChange('');
+                } else {
+                  e.currentTarget.blur();
+                }
+              }
+            }}
           />
           {search && (
             <CloseButton

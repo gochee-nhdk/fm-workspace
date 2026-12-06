@@ -13,6 +13,7 @@ class AutoBackupManager {
   private syncTimer: ReturnType<typeof setTimeout> | null = null;
   private intervalTimer: ReturnType<typeof setInterval> | null = null;
   private isSyncing = false;
+  private pendingResync = false;
   private initialized = false;
   private lastBackupTime: Date | null = null;
   private listeners: Array<(time: Date | null, isSyncing: boolean) => void> = [];
@@ -128,6 +129,7 @@ class AutoBackupManager {
         this.handleBeforeUnload = null;
       }
     }
+    this.pendingResync = false;
     this.initialized = false;
   }
 
@@ -136,6 +138,10 @@ class AutoBackupManager {
    * Lowered to 2,000ms for rapid persistence while avoiding request flood.
    */
   scheduleSync(delayMs = 2000): void {
+    if (this.isSyncing) {
+      this.pendingResync = true;
+    }
+
     if (this.syncTimer) {
       clearTimeout(this.syncTimer);
     }
@@ -150,7 +156,10 @@ class AutoBackupManager {
    * Execute sync immediately with local emergency redundancy and server dispatch
    */
   async triggerSync(type: 'auto' | 'manual' | 'snapshot' = 'auto'): Promise<boolean> {
-    if (this.isSyncing) return false;
+    if (this.isSyncing) {
+      this.pendingResync = true;
+      return false;
+    }
 
     // In Local-First mode (no real JWT token), skip unauthenticated server sync to avoid 401 errors
     const token = typeof localStorage !== 'undefined' ? localStorage.getItem('token') : null;
@@ -159,6 +168,7 @@ class AutoBackupManager {
     }
 
     this.isSyncing = true;
+    this.pendingResync = false;
     this.notify();
 
     try {
@@ -173,6 +183,10 @@ class AutoBackupManager {
     } finally {
       this.isSyncing = false;
       this.notify();
+      if (this.pendingResync) {
+        this.pendingResync = false;
+        this.scheduleSync(500);
+      }
     }
   }
 

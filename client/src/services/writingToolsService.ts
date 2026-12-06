@@ -484,7 +484,7 @@ const callBackendWritingTool = async (
         apiKeys: apiKeys && apiKeys.length > 0 ? apiKeys : undefined,
         apiKey: apiKeys?.[0] || undefined,
       },
-      { signal, timeout: BACKEND_TIMEOUT_MS }
+      { signal, timeout: BACKEND_TIMEOUT_MS, suppressErrorToast: true }
     );
     if (res.data?.success && res.data?.result) {
       backendUnavailableUntil = 0;
@@ -969,7 +969,54 @@ export const testSingleGeminiKey = async (
 
   // Provider routing based on key prefix
   if (cleanKey.startsWith('sk-ant-')) {
-    // Claude (via server proxy)
+    try {
+      const res = await api.post(
+        '/ai/verify-key',
+        { apiKey: cleanKey, provider: 'claude' },
+        { suppressErrorToast: true }
+      );
+      if (res.data?.success) {
+        return {
+          success: true,
+          status: 'active',
+          message: res.data.message || `Khóa API Anthropic Claude hoạt động chính xác! (${res.data.model || 'claude-3-5-haiku-20241022'})`,
+          model: res.data.model || 'claude-3-5-haiku-20241022',
+          provider: 'claude',
+        };
+      }
+      if (res.data?.status === 'quota_exceeded') {
+        return {
+          success: false,
+          status: 'quota_exceeded',
+          message: res.data.message || 'Hết hạn mức Anthropic Claude (429) — Hệ thống sẽ tự động dùng khóa dự phòng.',
+          model: res.data.model || 'claude-3-5-haiku-20241022',
+          provider: 'claude',
+        };
+      }
+      return {
+        success: false,
+        status: 'invalid',
+        message: res.data?.message || 'Xác thực Anthropic Claude thất bại.',
+        provider: 'claude',
+      };
+    } catch (err: any) {
+      const status = err?.response?.status;
+      const errMsg = err?.response?.data?.message || err?.message;
+      if (status === 429) {
+        return {
+          success: false,
+          status: 'quota_exceeded',
+          message: errMsg || 'Hết hạn mức Anthropic Claude (429).',
+          provider: 'claude',
+        };
+      }
+      return {
+        success: false,
+        status: 'invalid',
+        message: errMsg || 'Không thể kết nối máy chủ để xác thực khóa Anthropic Claude.',
+        provider: 'claude',
+      };
+    }
   } else if (cleanKey.startsWith('sk-proj-')) {
     return testOpenAiKey(cleanKey);
   } else if (cleanKey.startsWith('sk-')) {
@@ -990,10 +1037,14 @@ export const testSingleGeminiKey = async (
 
   // 2. Dự phòng: Thử xác thực qua máy chủ backend / serverless (/api/ai/verify-key) nếu trình duyệt bị chặn CORS
   try {
-    const res = await api.post('/ai/verify-key', {
-      apiKey: cleanKey,
-      provider: 'gemini',
-    });
+    const res = await api.post(
+      '/ai/verify-key',
+      {
+        apiKey: cleanKey,
+        provider: 'gemini',
+      },
+      { suppressErrorToast: true }
+    );
     if (res.data?.success) {
       return {
         success: true,
@@ -1461,7 +1512,11 @@ export const runWritingTool = async (
       const cleanKey = keyItem.key.trim();
       const prov = keyItem.provider || detectProvider(cleanKey);
 
-      if (prov === 'deepseek' || (cleanKey.startsWith('sk-') && prov !== 'openai')) {
+      if (prov === 'claude' || cleanKey.startsWith('sk-ant-')) {
+        throw new Error('Khóa Anthropic Claude cần kết nối qua máy chủ proxy (/api/ai/writing-tool).');
+      }
+
+      if (prov === 'deepseek' || (cleanKey.startsWith('sk-') && !cleanKey.startsWith('sk-ant-') && prov !== 'openai')) {
         const res = await fetch('https://api.deepseek.com/chat/completions', {
           method: 'POST',
           headers: {
@@ -1710,7 +1765,7 @@ export const extractTextFromImageWithFailover = async (
         apiKeys: rawKeyStrings.length > 0 ? rawKeyStrings : undefined,
         apiKey: rawKeyStrings[0] || undefined,
       },
-      { signal }
+      { signal, suppressErrorToast: true }
     );
 
     if (res.data?.success) {
@@ -1792,7 +1847,7 @@ export const refineOcrLinesWithAi = async (
           apiKeys: rawGeminiKeys.length > 0 ? rawGeminiKeys : undefined,
           apiKey: rawGeminiKeys[0] || undefined,
         },
-        { signal, timeout: BACKEND_TIMEOUT_MS }
+        { signal, timeout: BACKEND_TIMEOUT_MS, suppressErrorToast: true }
       );
       if (
         res.data?.success &&

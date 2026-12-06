@@ -24,7 +24,7 @@ type SettingsTab = (typeof SETTINGS_TABS)[number];
 
 export const SettingsPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<SettingsTab>('backup');
-  const { animationClass, direction } = useDirectionalTab(activeTab, SETTINGS_TABS);
+  const { animationClass } = useDirectionalTab(activeTab, SETTINGS_TABS);
 
   const [counts, setCounts] = useState<WorkspaceCounts>({
     links: 0,
@@ -73,7 +73,15 @@ export const SettingsPage: React.FC = () => {
   const loadStorageAndSyncStatus = useCallback(async () => {
     try {
       const status = await persistentStorage.getStatus();
-      setStorageStatus(status);
+      let realPersisted = false;
+      if (typeof navigator !== 'undefined' && navigator.storage?.persisted) {
+        try {
+          realPersisted = await navigator.storage.persisted();
+        } catch {
+          realPersisted = false;
+        }
+      }
+      setStorageStatus({ ...status, isPersisted: realPersisted });
       const history = await backupService.getServerBackupHistory();
       setServerHistory(history);
     } catch (err) {
@@ -118,7 +126,7 @@ export const SettingsPage: React.FC = () => {
               { id: 'shield', label: 'Bảo mật', icon: <SFShieldFill size={15} /> },
               { id: 'smtp', label: 'Gửi mail', icon: <SFEnvelope size={15} /> },
               { id: 'ai', label: 'API Key', icon: <SFKey size={15} /> },
-              { id: 'appearance', label: 'Giao Diện', icon: <SFPaintpalette size={15} /> },
+              { id: 'appearance', label: 'Giao diện', icon: <SFPaintpalette size={15} /> },
             ]}
           />
         </div>
@@ -126,10 +134,7 @@ export const SettingsPage: React.FC = () => {
 
       <div className="max-w-4xl mx-auto mt-6">
         <div className="relative">
-          <div
-            key={activeTab === 'backup' ? `tab-backup-${direction}` : 'tab-backup-off'}
-            className={activeTab === 'backup' ? `${animationClass} block` : 'hidden'}
-          >
+          <div className={activeTab === 'backup' ? `${animationClass} block` : 'hidden'}>
             <BackupTab
               counts={counts}
               storageBytes={storageBytes}
@@ -138,10 +143,7 @@ export const SettingsPage: React.FC = () => {
             />
           </div>
 
-          <div
-            key={activeTab === 'shield' ? `tab-shield-${direction}` : 'tab-shield-off'}
-            className={activeTab === 'shield' ? `${animationClass} block` : 'hidden'}
-          >
+          <div className={activeTab === 'shield' ? `${animationClass} block` : 'hidden'}>
             <ShieldTab
               storageStatus={storageStatus}
               serverHistory={serverHistory}
@@ -152,24 +154,15 @@ export const SettingsPage: React.FC = () => {
             />
           </div>
 
-          <div
-            key={activeTab === 'smtp' ? `tab-smtp-${direction}` : 'tab-smtp-off'}
-            className={activeTab === 'smtp' ? `${animationClass} block` : 'hidden'}
-          >
+          <div className={activeTab === 'smtp' ? `${animationClass} block` : 'hidden'}>
             <SmtpTab />
           </div>
 
-          <div
-            key={activeTab === 'ai' ? `tab-ai-${direction}` : 'tab-ai-off'}
-            className={activeTab === 'ai' ? `${animationClass} block` : 'hidden'}
-          >
+          <div className={activeTab === 'ai' ? `${animationClass} block` : 'hidden'}>
             <AiKeysTab />
           </div>
 
-          <div
-            key={activeTab === 'appearance' ? `tab-appearance-${direction}` : 'tab-appearance-off'}
-            className={activeTab === 'appearance' ? `${animationClass} block` : 'hidden'}
-          >
+          <div className={activeTab === 'appearance' ? `${animationClass} block` : 'hidden'}>
             <AppearanceTab />
           </div>
         </div>

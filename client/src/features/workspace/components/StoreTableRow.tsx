@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   SFLine3Horizontal,
   SFCheckmark,
@@ -48,14 +48,25 @@ export const StoreTableRow = React.memo<StoreTableRowProps>(({
   onEdit,
   onDelete,
 }) => {
+  const [canDrag, setCanDrag] = useState(false);
+
   return (
     <tr
-      draggable
-      onDragStart={(e) => onDragStart(item.id, e)}
+      draggable={canDrag}
+      onDragStart={(e) => {
+        if (!canDrag) {
+          e.preventDefault();
+          return;
+        }
+        onDragStart(item.id, e);
+      }}
       onDragOver={(e) => onDragOver(item.id, e)}
       onDragLeave={(e) => onDragLeave(item.id, e)}
       onDrop={(e) => onDrop(item.id, e)}
-      onDragEnd={onDragEnd}
+      onDragEnd={() => {
+        setCanDrag(false);
+        onDragEnd();
+      }}
       className={`content-auto transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-200 ease-spring group relative ${
         isDragged
           ? 'opacity-30 bg-[#0066cc]/5 dark:bg-[#2997ff]/5'
@@ -83,16 +94,32 @@ export const StoreTableRow = React.memo<StoreTableRowProps>(({
         )}
       </td>
 
-      {/* Store Code (Plain bold text, neutral color) */}
-      <td className="px-4 py-3 font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] min-w-[100px] select-text">
-        <div className="flex items-center gap-2 truncate">
+      {/* Store Code (1-Click Copyable) */}
+      <td className="px-4 py-3 font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] min-w-[100px]">
+        <div className="flex items-center gap-1.5 truncate">
           <span
+            onMouseDown={() => setCanDrag(true)}
+            onMouseUp={() => setCanDrag(false)}
+            onTouchStart={() => setCanDrag(true)}
+            onTouchEnd={() => setCanDrag(false)}
             className="opacity-30 group-hover:opacity-60 hover:opacity-100 cursor-grab active:cursor-grabbing text-[#8e8e93] hover:text-[#0066cc] dark:hover:text-[#2997ff] transition-[transform,opacity,background-color,border-color,color,box-shadow] p-0.5 rounded touch-manipulation shrink-0"
             title="Kéo thả để sắp xếp thứ tự tùy ý"
           >
             <SFLine3Horizontal size={13} />
           </span>
-          <span className="truncate">{item.storeCode}</span>
+          <button
+            type="button"
+            onClick={() => onCopy(item.storeCode || '', 'mã cửa hàng', `store-code-${item.id}`)}
+            className="inline-flex items-center gap-1.5 px-2 py-1 -ml-1 rounded-lg bg-transparent hover:bg-[#0066cc]/[0.08] dark:hover:bg-[#2997ff]/15 font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] hover:text-[#0066cc] dark:hover:text-[#2997ff] transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 active:scale-[0.97] active:bg-[#0066cc]/[0.15] dark:active:bg-[#2997ff]/25 cursor-pointer group/code max-w-full touch-manipulation"
+            title={`Bấm để sao chép Mã cửa hàng: ${item.storeCode}`}
+          >
+            <span className="truncate">{item.storeCode}</span>
+            {copiedKey === `store-code-${item.id}` ? (
+              <SFCheckmark size={13} className="text-[#34c759] shrink-0" />
+            ) : (
+              <SFSquareOnSquare size={12} className="text-[#86868b] opacity-0 group-hover/code:opacity-100 group-hover/code:text-[#0066cc] dark:group-hover/code:text-[#2997ff] transition-opacity duration-150 shrink-0" />
+            )}
+          </button>
         </div>
       </td>
 
@@ -159,7 +186,13 @@ export const StoreTableRow = React.memo<StoreTableRowProps>(({
       </td>
 
       {/* Actions */}
-      <td className="sticky right-0 z-10 px-3 sm:px-4 py-2.5 text-right whitespace-nowrap w-[96px] min-w-[96px] bg-white dark:bg-[#141418] group-hover:bg-[#f8f9fc] dark:group-hover:bg-[#1a1a20] border-l border-black/[0.04] dark:border-white/[0.06] transition-colors duration-200 ease-spring">
+      <td
+        className={`sticky right-0 z-10 px-3 sm:px-4 py-2.5 text-right whitespace-nowrap w-[96px] min-w-[96px] border-l border-black/[0.04] dark:border-white/[0.06] transition-colors duration-200 ease-spring ${
+          isSelected
+            ? 'bg-[#ebf3fb] dark:bg-[#16212f] group-hover:bg-[#e5effa] dark:group-hover:bg-[#192638]'
+            : 'bg-white dark:bg-[#141418] group-hover:bg-[#f8f9fc] dark:group-hover:bg-[#1a1a20]'
+        }`}
+      >
         <div className="inline-flex items-center justify-end gap-1 opacity-90 group-hover:opacity-100 transition-opacity duration-150">
           <button
             type="button"

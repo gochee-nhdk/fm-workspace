@@ -197,17 +197,19 @@ export const noteService = {
 
         // Heal inline img tags with blob: src in note.content
         if (note.content && note.content.includes('blob:')) {
-          const fixedContent = note.content.replace(/src=["']blob:([^"']+)["']/gi, (match) => {
-            const matchedImg = note.images?.find((img) => img.url?.startsWith('data:image/'));
-            if (matchedImg?.url) {
+          const dataImages = (note.images || []).filter((img) => img.url?.startsWith('data:image/'));
+          const fixedContent = note.content.replace(/src=["']blob:([^"']+)["']/gi, (match, blobSuffix) => {
+            const fullBlobUrl = `blob:${blobSuffix}`;
+            const exactImg = dataImages.find((img) => img.id && fullBlobUrl.includes(img.id));
+            if (exactImg?.url) {
               changed = true;
-              return `src="${matchedImg.url}"`;
+              return `src="${exactImg.url}"`;
             }
-            for (const [, dUrl] of attachmentMap) {
-              if (dUrl.startsWith('data:image/')) {
-                changed = true;
-                return `src="${dUrl}"`;
-              }
+            // Only replace with note's own image if unambiguous (single image on this note);
+            // NEVER substitute an arbitrary unrelated attachment from STORES.ATTACHMENTS.
+            if (dataImages.length === 1 && dataImages[0]?.url) {
+              changed = true;
+              return `src="${dataImages[0].url}"`;
             }
             return match;
           });
@@ -350,21 +352,24 @@ export const noteService = {
       updatedAt: now,
     };
 
-    // 1. Sync to localStorage instantly
+    // 1. Persist to IndexedDB first (propagate errors such as QuotaExceededError)
+    try {
+      await idbPut<QuickNoteItem>(STORES.NOTES, noteToSave);
+    } catch (err) {
+      console.error('Failed to save note to IDB:', err);
+      throw err;
+    }
+
+    // 2. Sync to localStorage cache (insert if not already cached even when isNew === false)
     const latestCache = getLocalStorageNotes();
-    const updatedCache = isNew
+    const existsInCache = latestCache.some((n) => n.id === id);
+    const updatedCache = isNew || !existsInCache
       ? [noteToSave, ...latestCache]
       : latestCache.map((n) => (n.id === id ? noteToSave : n));
     saveLocalStorageNotes(updatedCache);
 
-    // 2. Persist to IndexedDB
-    try {
-      await idbPut<QuickNoteItem>(STORES.NOTES, noteToSave);
-      // Dual-Persistence: schedule background sync to server
-      autoBackupManager.scheduleSync();
-    } catch (err) {
-      console.error('Failed to save note to IDB:', err);
-    }
+    // 3. Dual-Persistence: schedule background sync to server
+    autoBackupManager.scheduleSync();
 
     return noteToSave;
   },
@@ -373,19 +378,20 @@ export const noteService = {
    * Delete a note
    */
   async deleteNote(id: string): Promise<boolean> {
-    // 1. Remove from localStorage cache
+    // 1. Remove from IndexedDB first (propagate errors so UI doesn't falsely show deletion)
+    try {
+      await idbDelete(STORES.NOTES, id);
+    } catch (err) {
+      console.error('Failed to delete note from IDB:', err);
+      throw err;
+    }
+
+    // 2. Remove from localStorage cache
     const cached = getLocalStorageNotes();
     saveLocalStorageNotes(cached.filter((n) => n.id !== id));
 
-    // 2. Remove from IndexedDB
-    try {
-      await idbDelete(STORES.NOTES, id);
-      autoBackupManager.scheduleSync();
-      return true;
-    } catch (err) {
-      console.error('Failed to delete note from IDB:', err);
-      return true; // Still removed from cache
-    }
+    autoBackupManager.scheduleSync();
+    return true;
   },
 
   /**

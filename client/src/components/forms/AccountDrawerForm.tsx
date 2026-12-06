@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Drawer } from '@/components/ui/drawer';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -69,13 +69,34 @@ export const AccountDrawerForm: React.FC<AccountDrawerFormProps> = ({
     return `https://${trimmed}`;
   };
 
+  const isDirty = useMemo(() => {
+    const initSoftware = initialData?.software || '';
+    const initUsername = initialData?.username || '';
+    const initPassword = initialData?.password || '';
+    const initLink = initialData?.link || '';
+    const initNote = initialData?.note || '';
+    const initStt = initialData?.stt ?? '';
+    return (
+      software !== initSoftware ||
+      username !== initUsername ||
+      password !== initPassword ||
+      link !== initLink ||
+      note !== initNote ||
+      stt !== initStt
+    );
+  }, [initialData, software, username, password, link, note, stt]);
+
   const handleClose = () => {
     if (saving) return;
+    if (isDirty && !window.confirm('Bạn có thay đổi chưa lưu. Bạn có chắc muốn đóng mà không lưu?')) {
+      return;
+    }
     onClose();
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     if (!validate()) return;
 
     try {
@@ -88,7 +109,6 @@ export const AccountDrawerForm: React.FC<AccountDrawerFormProps> = ({
         note: note.trim(),
         stt: stt !== '' ? Number(stt) : null,
       });
-      toast.success(initialData ? 'Cập nhật tài khoản thành công!' : 'Thêm tài khoản mới thành công!');
       onClose();
     } catch (err: any) {
       toast.error(err.message || 'Lỗi khi lưu tài khoản');
@@ -202,7 +222,7 @@ export const AccountDrawerForm: React.FC<AccountDrawerFormProps> = ({
         </div>
 
         <div className="pt-4 border-t border-[#e0e0e0] dark:border-white/10 flex items-center justify-end gap-2.5">
-          <Button type="button" variant="glass" size="sm" onClick={onClose} disabled={saving}>
+          <Button type="button" variant="glass" size="sm" onClick={handleClose} disabled={saving}>
             Hủy
           </Button>
           <Button type="submit" variant="glassProminent" size="sm" loading={saving}>

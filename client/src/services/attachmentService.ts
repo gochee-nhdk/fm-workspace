@@ -43,11 +43,7 @@ export const attachmentService = {
     // BUG-012: Check if an identical attachment already exists in IndexedDB
     try {
       const existingAttachments = await idbGetAll<StoredAttachment>(STORES.ATTACHMENTS);
-      const duplicate = existingAttachments.find((a) => {
-        if (a.hash && a.hash === hash) return true;
-        if (a.size === file.size && a.name === name) return true;
-        return false;
-      });
+      const duplicate = existingAttachments.find((a) => Boolean(a.hash && a.hash === hash));
 
       if (duplicate) {
         // Reuse the existing attachment record to avoid duplicate blob storage

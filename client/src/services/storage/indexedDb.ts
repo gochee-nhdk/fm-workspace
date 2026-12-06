@@ -1,18 +1,38 @@
 // Native IndexedDB Engine with high-performance persistent storage
 const DB_NAME = 'FM_WORKSPACE_DB';
 const DB_VERSION = 4;
+const LEGACY_FAKE_TOKEN = 'cloud-web-session';
 
-let activeUserId: string | null = null;
+const readPersistedUserId = (): string | null => {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const token = localStorage.getItem('token');
+    const userStr = localStorage.getItem('user');
+    if (!token || token === LEGACY_FAKE_TOKEN || !userStr) return null;
+    const parsed = JSON.parse(userStr);
+    if (typeof parsed?.id === 'string' && parsed.id.trim()) {
+      return parsed.id.trim();
+    }
+  } catch (_) {}
+  return null;
+};
+
+let activeUserId: string | null = readPersistedUserId();
+let dbGeneration = 0;
+
+export const getActiveUserId = (): string | null => activeUserId;
 
 export const getActiveDbName = (): string =>
   activeUserId ? `${DB_NAME}_${activeUserId}` : DB_NAME;
 
-export const switchDatabaseUser = async (newUserId?: string | null): Promise<void> => {
+export const switchDatabaseUser = async (newUserId?: string | null): Promise<boolean> => {
   const normalizedId = typeof newUserId === 'string' && newUserId.trim() ? newUserId.trim() : null;
-  if (normalizedId === activeUserId && dbInstance) {
-    return;
+  const userChanged = normalizedId !== activeUserId;
+  if (!userChanged && dbInstance) {
+    return false;
   }
   activeUserId = normalizedId;
+  dbGeneration += 1;
   if (dbInstance) {
     try {
       dbInstance.close();
@@ -27,6 +47,7 @@ export const switchDatabaseUser = async (newUserId?: string | null): Promise<voi
       console.warn('Failed to open database:', err);
     }
   }
+  return userChanged;
 };
 
 export const STORES = {
@@ -56,7 +77,10 @@ export const getDB = (): Promise<IDBDatabase> => {
     return Promise.reject(new Error('IndexedDB is not supported in this environment'));
   }
 
-  dbOpenPromise = new Promise((resolve, reject) => {
+  const openGeneration = dbGeneration;
+  const openUserId = activeUserId;
+
+  const openPromise = new Promise<IDBDatabase>((resolve, reject) => {
     const dbName = getActiveDbName();
     const request = indexedDB.open(dbName, DB_VERSION);
 
@@ -106,45 +130,69 @@ export const getDB = (): Promise<IDBDatabase> => {
           }
         } catch (_) {}
       }
-
-
     };
 
     request.onsuccess = (event) => {
       const db = (event.target as IDBOpenDBRequest).result;
+
+      // Guard against stale open resolving after switchDatabaseUser() changed activeUserId
+      if (openGeneration !== dbGeneration || openUserId !== activeUserId) {
+        try {
+          db.close();
+        } catch (_) {}
+        if (dbOpenPromise === openPromise) {
+          dbOpenPromise = null;
+        }
+        getDB().then(resolve, reject);
+        return;
+      }
+
       dbInstance = db;
-      dbOpenPromise = null;
+      if (dbOpenPromise === openPromise) {
+        dbOpenPromise = null;
+      }
 
       // Handle connection unexpected closure or version change gracefully
       db.onversionchange = () => {
         try {
           db.close();
         } catch (_) {}
-        dbInstance = null;
-        dbOpenPromise = null;
+        if (dbInstance === db) {
+          dbInstance = null;
+        }
+        if (dbOpenPromise === openPromise) {
+          dbOpenPromise = null;
+        }
       };
 
       db.onclose = () => {
-        dbInstance = null;
-        dbOpenPromise = null;
+        if (dbInstance === db) {
+          dbInstance = null;
+        }
+        if (dbOpenPromise === openPromise) {
+          dbOpenPromise = null;
+        }
       };
 
-      db.onerror = () => {
-        dbInstance = null;
-        dbOpenPromise = null;
+      // Do NOT null dbInstance on bubbled request errors (e.g. ConstraintError/QuotaExceededError)
+      db.onerror = (errEvent) => {
+        console.warn('IndexedDB database error:', (errEvent.target as IDBRequest | null)?.error);
       };
 
       resolve(db);
     };
 
     request.onerror = (event) => {
-      dbOpenPromise = null;
+      if (dbOpenPromise === openPromise) {
+        dbOpenPromise = null;
+      }
       console.error('IndexedDB open error:', (event.target as IDBOpenDBRequest).error);
       reject((event.target as IDBOpenDBRequest).error);
     };
   });
 
-  return dbOpenPromise;
+  dbOpenPromise = openPromise;
+  return openPromise;
 };
 
 
@@ -158,6 +206,7 @@ export const idbGetAll = async <T>(storeName: StoreName): Promise<T[]> => {
 
     request.onsuccess = () => resolve((request.result as T[]) || []);
     request.onerror = () => reject(request.error);
+    tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
   });
 };
 
@@ -170,6 +219,7 @@ export const idbGetById = async <T>(storeName: StoreName, id: string): Promise<T
 
     request.onsuccess = () => resolve((request.result as T) || null);
     request.onerror = () => reject(request.error);
+    tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
   });
 };
 
@@ -180,8 +230,10 @@ export const idbPut = async <T>(storeName: StoreName, item: T): Promise<T> => {
     const store = tx.objectStore(storeName);
     const request = store.put(item);
 
-    request.onsuccess = () => resolve(item);
-    request.onerror = () => reject(request.error);
+    request.onerror = () => reject(request.error || new Error('IndexedDB put failed'));
+    tx.oncomplete = () => resolve(item);
+    tx.onerror = () => reject(tx.error || request.error || new Error('IndexedDB transaction failed'));
+    tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
   });
 };
 
@@ -196,7 +248,8 @@ export const idbBulkPut = async <T>(storeName: StoreName, items: T[]): Promise<v
     });
 
     tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
+    tx.onerror = () => reject(tx.error || new Error('IndexedDB bulk put failed'));
+    tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
   });
 };
 
@@ -207,8 +260,10 @@ export const idbDelete = async (storeName: StoreName, id: string): Promise<void>
     const store = tx.objectStore(storeName);
     const request = store.delete(id);
 
-    request.onsuccess = () => resolve();
-    request.onerror = () => reject(request.error);
+    request.onerror = () => reject(request.error || new Error('IndexedDB delete failed'));
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || request.error || new Error('IndexedDB transaction failed'));
+    tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
   });
 };
 
@@ -219,8 +274,10 @@ export const idbClear = async (storeName: StoreName): Promise<void> => {
     const store = tx.objectStore(storeName);
     const request = store.clear();
 
-    request.onsuccess = () => resolve();
-    request.onerror = () => reject(request.error);
+    request.onerror = () => reject(request.error || new Error('IndexedDB clear failed'));
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || request.error || new Error('IndexedDB transaction failed'));
+    tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
   });
 };
 

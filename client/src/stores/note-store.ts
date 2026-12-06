@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { QuickNoteItem, QuickNoteColor } from '@/types/workspace';
 import { noteService } from '@/services/noteService';
+import { getActiveUserId } from '@/services/storage/indexedDb';
 import toast from 'react-hot-toast';
 
 interface NoteStoreState {
@@ -31,8 +32,13 @@ interface NoteStoreState {
   setSearchQuery: (query: string) => void;
 }
 
-const NOTES_MIGRATED_KEY = 'fm_notes_migrated_v2';
+const NOTES_MIGRATED_KEY_PREFIX = 'fm_notes_migrated_v2';
+const getNotesMigratedKey = (): string => {
+  const uid = getActiveUserId();
+  return uid ? `${NOTES_MIGRATED_KEY_PREFIX}_${uid}` : NOTES_MIGRATED_KEY_PREFIX;
+};
 let loadNotesPromise: Promise<void> | null = null;
+const noteUpdateRevisions = new Map<string, number>();
 
 export const useNoteStore = create<NoteStoreState>((set, get) => ({
   isOpen: false,
@@ -54,7 +60,8 @@ export const useNoteStore = create<NoteStoreState>((set, get) => ({
         const rawNotes = await noteService.getAllNotes();
 
         let notes = [...rawNotes];
-        const isMigrated = typeof localStorage !== 'undefined' && localStorage.getItem(NOTES_MIGRATED_KEY) === 'true';
+        const migratedKey = getNotesMigratedKey();
+        const isMigrated = typeof localStorage !== 'undefined' && localStorage.getItem(migratedKey) === 'true';
 
         if (!isMigrated) {
           // --- Self-Healing Data Decoupling Migration (2-Compartment Notebook Model) ---
@@ -164,7 +171,7 @@ export const useNoteStore = create<NoteStoreState>((set, get) => ({
           }
 
           if (typeof localStorage !== 'undefined') {
-            localStorage.setItem(NOTES_MIGRATED_KEY, 'true');
+            localStorage.setItem(migratedKey, 'true');
           }
         }
 
@@ -226,7 +233,9 @@ export const useNoteStore = create<NoteStoreState>((set, get) => ({
       });
     } else {
       // If no notes exist, auto-create one
-      get().createNote();
+      void get().createNote().catch((err) => {
+        console.warn('Auto-create note failed:', err);
+      });
       set({ isOpen: true, isMinimized: false });
     }
   },
@@ -301,6 +310,9 @@ export const useNoteStore = create<NoteStoreState>((set, get) => ({
     const current = notes.find((n) => n.id === id);
     if (!current) return;
 
+    const revision = (noteUpdateRevisions.get(id) ?? 0) + 1;
+    noteUpdateRevisions.set(id, revision);
+
     const isChecklist = (fields.noteType ?? current.noteType) === 'checklist';
     const sanitizedFields: Partial<QuickNoteItem> = { ...fields };
     if (isChecklist) {
@@ -323,20 +335,33 @@ export const useNoteStore = create<NoteStoreState>((set, get) => ({
     }));
 
     // Asynchronously persist
-    const updated = await noteService.saveNote({
-      ...current,
-      ...sanitizedFields,
-      id,
-    });
+    try {
+      const updated = await noteService.saveNote({
+        ...current,
+        ...sanitizedFields,
+        id,
+      });
 
-    // Update in-place to preserve stable list position during active editing & selecting!
-    // Only re-sort if pinned status changed, preventing the list from jumping wildly.
-    set((state) => {
-      const updatedNotes = state.notes.map((n) => (n.id === id ? updated : n));
-      return {
-        notes: fields.pinned !== undefined ? noteService.sortNotes(updatedNotes) : updatedNotes,
-      };
-    });
+      // Revision guard: ignore stale resolution if a newer updateNote for this ID started
+      if (noteUpdateRevisions.get(id) !== revision) {
+        return;
+      }
+
+      // Update in-place to preserve stable list position during active editing & selecting!
+      // Only re-sort if pinned status changed, preventing the list from jumping wildly.
+      set((state) => {
+        const updatedNotes = state.notes.map((n) => (n.id === id ? updated : n));
+        return {
+          notes: fields.pinned !== undefined ? noteService.sortNotes(updatedNotes) : updatedNotes,
+        };
+      });
+    } catch (err) {
+      console.error('Failed to persist note update:', err);
+      toast.error('Không thể lưu ghi chú vào bộ nhớ trình duyệt. Vui lòng kiểm tra dung lượng trống.', {
+        id: 'note-save-error',
+      });
+      throw err;
+    }
   },
 
   updateActiveNote: async (fields: Partial<QuickNoteItem>) => {
@@ -346,7 +371,14 @@ export const useNoteStore = create<NoteStoreState>((set, get) => ({
   },
 
   deleteNote: async (id: string) => {
-    await noteService.deleteNote(id);
+    try {
+      await noteService.deleteNote(id);
+    } catch (err) {
+      console.error('Failed to delete note:', err);
+      toast.error('Không thể xóa ghi chú khỏi bộ nhớ trình duyệt.', { id: 'note-delete-error' });
+      throw err;
+    }
+    noteUpdateRevisions.delete(id);
     const { notes, activeNoteId, activeTextNoteId, activeChecklistId } = get();
     const target = notes.find((n) => n.id === id);
     const isChecklist = target?.noteType === 'checklist';

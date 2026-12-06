@@ -335,6 +335,15 @@ async function handleAiRoute(req, res, pathname) {
             message: `Khóa API Anthropic Claude hoạt động chính xác! (Model: ${claudeModel})`,
           });
         }
+        if (fetchRes.status === 429) {
+          return res.status(200).json({
+            success: false,
+            status: 'quota_exceeded',
+            provider: 'claude',
+            model: claudeModel,
+            message: 'Hết hạn mức Anthropic Claude (429) — Sẵn sàng chuyển dự phòng.',
+          });
+        }
         const errJson = await fetchRes.json().catch(() => ({}));
         return res.status(400).json({
           success: false,
@@ -778,6 +787,55 @@ async function handleAiRoute(req, res, pathname) {
         lastErrorCode = 'TIMEOUT';
         lastErr = 'Quá thời gian chờ xử lý văn bản';
         break;
+      }
+
+      if (k.startsWith('sk-ant-')) {
+        attempts++;
+        try {
+          const claudeModel = 'claude-3-5-haiku-20241022';
+          const claudeRes = await fetch('https://api.anthropic.com/v1/messages', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-api-key': k,
+              'anthropic-version': '2023-06-01',
+            },
+            body: JSON.stringify({
+              model: claudeModel,
+              max_tokens: 2048,
+              temperature: 0.2,
+              system: SYSTEM_INSTRUCTION,
+              messages: [{ role: 'user', content: prompt }],
+            }),
+            signal: AbortSignal.timeout(Math.min(PER_ATTEMPT_TIMEOUT_MS, remaining)),
+          });
+          if (claudeRes.ok) {
+            const data = await claudeRes.json();
+            const result = data.content
+              ?.filter((b) => b && b.type === 'text' && typeof b.text === 'string')
+              .map((b) => b.text)
+              .join('\n')
+              .trim();
+            if (result) {
+              return res.status(200).json({
+                success: true,
+                result,
+                model: claudeModel,
+                usedKeyIndex: kIdx,
+                fallbackKeyUsed: kIdx > 0,
+              });
+            }
+          } else {
+            const errJson = await claudeRes.json().catch(() => ({}));
+            const msg = errJson.error?.message || `HTTP ${claudeRes.status}`;
+            lastErr = msg;
+            lastErrorCode = classifyAiError(claudeRes.status, msg);
+          }
+        } catch (err) {
+          lastErr = err.message;
+          lastErrorCode = classifyAiError(0, err.message, err);
+        }
+        continue;
       }
 
       if (k.startsWith('sk-proj-')) {

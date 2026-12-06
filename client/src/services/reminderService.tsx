@@ -40,6 +40,27 @@ function removeLocalSmtp(): void {
   } catch (_) {}
 }
 
+function hasCloudAuthToken(): boolean {
+  if (typeof localStorage === 'undefined') return false;
+  const token = localStorage.getItem('token');
+  return Boolean(token && token !== 'cloud-web-session');
+}
+
+function stripHtmlToText(html?: string | null): string {
+  if (!html) return '';
+  return html
+    .replace(/<br\s*\/?>/gi, ' ')
+    .replace(/<\/(?:p|div|li|h[1-6])>/gi, ' ')
+    .replace(/<[^>]*>?/gm, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 /**
  * Sound effects disabled per user request
  */
@@ -127,8 +148,7 @@ class ReminderService {
     senderName?: string;
   }> {
     const local = getLocalSmtp();
-    const token = typeof localStorage !== 'undefined' ? localStorage.getItem('token') : null;
-    if (token && token !== 'cloud-web-session') {
+    if (hasCloudAuthToken()) {
       try {
         const res = await api.get('/notifications/smtp-status');
         if (res.data?.configured) {
@@ -178,6 +198,14 @@ class ReminderService {
     const cleanHost = config.host || 'smtp.gmail.com';
     const cleanPort = Number(config.port) || 587;
     const cleanSender = config.senderName || 'Trợ Lý Thu Mua • Farmers Market';
+
+    if (!hasCloudAuthToken()) {
+      return {
+        success: false,
+        configured: false,
+        message: 'Vui lòng đăng nhập tài khoản Cloud để xác thực và kích hoạt tính năng gửi email tự động.',
+      };
+    }
 
     // 1. Verify credentials live against SMTP server first
     try {
@@ -230,9 +258,11 @@ class ReminderService {
    */
   async disconnectSmtp(): Promise<{ success: boolean; message: string }> {
     removeLocalSmtp();
-    try {
-      await api.post('/notifications/smtp-disconnect');
-    } catch (_) {}
+    if (hasCloudAuthToken()) {
+      try {
+        await api.post('/notifications/smtp-disconnect');
+      } catch (_) {}
+    }
     return {
       success: true,
       message: 'Đã ngắt kết nối cấu hình gửi thư',
@@ -250,6 +280,13 @@ class ReminderService {
     taskText?: string;
   }): Promise<{ success: boolean; message?: string; configured?: boolean }> {
     const local = getLocalSmtp();
+    if (!hasCloudAuthToken()) {
+      return {
+        success: false,
+        configured: Boolean(local),
+        message: 'Tính năng gửi email nhắc nhở tự động yêu cầu đăng nhập tài khoản Cloud.',
+      };
+    }
     try {
       const payload = {
         ...options,
@@ -281,11 +318,11 @@ class ReminderService {
     }
 
     // Check immediately on startup
-    this.checkDueReminders();
+    void this.checkDueReminders().catch(() => {});
 
     // Check every 20 seconds
     this.timer = setInterval(() => {
-      this.checkDueReminders();
+      void this.checkDueReminders().catch(() => {});
     }, 20000);
 
     return () => this.stopMonitoring();
@@ -342,7 +379,7 @@ class ReminderService {
                 id: note.id,
                 taskReminders: note.taskReminders,
               });
-              useNoteStore.getState().loadNotes();
+              await useNoteStore.getState().loadNotes().catch(() => {});
             }
           }
         } catch (noteErr) {
@@ -364,17 +401,18 @@ class ReminderService {
       id: note.id,
       reminderCompleted: true,
     });
-    useNoteStore.getState().loadNotes();
+    await useNoteStore.getState().loadNotes().catch(() => {});
 
     playAppleChime();
 
     const titlePrefix = isOverdue ? '⚠️ Nhắc nhở quá hạn: ' : '⏰ Nhắc nhở: ';
+    const plainContent = stripHtmlToText(note.content);
 
     // 1. Desktop Notification
     if (note.reminderNotifyDesktop !== false && 'Notification' in window && Notification.permission === 'granted') {
       try {
         const notif = new Notification(`${titlePrefix}${note.title || 'Ghi chú công việc'}`, {
-          body: note.content ? note.content.slice(0, 140) : (isOverdue ? 'Công việc này đã quá hạn bạn đặt.' : 'Đã đến thời gian nhắc nhở công việc bạn đã đặt.'),
+          body: plainContent ? plainContent.slice(0, 140) : (isOverdue ? 'Công việc này đã quá hạn bạn đặt.' : 'Đã đến thời gian nhắc nhở công việc bạn đã đặt.'),
           icon: '/logo.png',
         });
         notif.onclick = () => {
@@ -399,7 +437,7 @@ class ReminderService {
               {note.title || 'Ghi chú công việc'}
             </p>
             <p className="text-[11.5px] text-[#86868b] dark:text-[#a1a1a6] truncate">
-              {note.content ? note.content.slice(0, 60) : 'Nhấp để mở xem chi tiết công việc'}
+              {plainContent ? plainContent.slice(0, 60) : 'Nhấp để mở xem chi tiết công việc'}
             </p>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
@@ -427,7 +465,7 @@ class ReminderService {
       this.sendAutomatedEmail({
         to: targetEmail,
         subject: `${titlePrefix}${note.title || 'Ghi chú công việc'}`,
-        content: note.content ? note.content.replace(/<[^>]*>?/gm, '').slice(0, 500) : 'Đã đến thời gian nhắc nhở công việc bạn đã hẹn.',
+        content: plainContent ? plainContent.slice(0, 500) : 'Đã đến thời gian nhắc nhở công việc bạn đã hẹn.',
         noteTitle: note.title || 'Ghi chú công việc',
       }).then((res) => {
         if (res.success) {

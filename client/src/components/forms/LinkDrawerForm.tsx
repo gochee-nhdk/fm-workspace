@@ -83,8 +83,28 @@ export const LinkDrawerForm: React.FC<LinkDrawerFormProps> = ({
     return `https://${trimmed}`;
   };
 
+  const isDirty = useMemo(() => {
+    const initHangMuc = initialData?.hangMuc || '';
+    const initLink = initialData?.link || '';
+    const initCategory = initialData?.category || 'Hệ thống';
+    const initNote = initialData?.note || '';
+    const initFavorite = !!initialData?.favorite;
+    const initStt = initialData?.stt ?? '';
+    return (
+      hangMuc !== initHangMuc ||
+      link !== initLink ||
+      category !== initCategory ||
+      note !== initNote ||
+      favorite !== initFavorite ||
+      stt !== initStt
+    );
+  }, [initialData, hangMuc, link, category, note, favorite, stt]);
+
   const handleClose = () => {
     if (saving) return;
+    if (isDirty && !window.confirm('Bạn có thay đổi chưa lưu. Bạn có chắc muốn đóng mà không lưu?')) {
+      return;
+    }
     onClose();
   };
 
@@ -110,6 +130,7 @@ export const LinkDrawerForm: React.FC<LinkDrawerFormProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     if (!validate()) return;
 
     try {
@@ -123,7 +144,6 @@ export const LinkDrawerForm: React.FC<LinkDrawerFormProps> = ({
         favorite,
         stt: stt !== '' ? Number(stt) : null,
       });
-      toast.success(initialData ? 'Cập nhật liên kết thành công!' : 'Thêm liên kết mới thành công!');
       onClose();
     } catch (err: any) {
       toast.error(err.message || 'Lỗi khi lưu liên kết');
@@ -180,7 +200,7 @@ export const LinkDrawerForm: React.FC<LinkDrawerFormProps> = ({
           </div>
           {!link.trim() && (
             <p className="mt-1 text-[11px] text-[#FF8D28] dark:text-[#FF9230] flex items-center gap-1 font-medium">
-              <SFExclamationmarkCircle size={14} className="inline shrink-0" /> Để trống sẽ hiển thị trạng thái "Missing link"
+              <SFExclamationmarkCircle size={14} className="inline shrink-0" /> Để trống sẽ hiển thị trạng thái "Chưa có URL"
             </p>
           )}
         </div>
@@ -258,17 +278,17 @@ export const LinkDrawerForm: React.FC<LinkDrawerFormProps> = ({
                     <SFStar size={16} className="text-[#86868b]" />
                   )}
                   <span className="text-[12.5px] font-medium text-[#1d1d1f] dark:text-white">
-                    Đánh dấu liên kết yêu thích (Ghim lên đầu Dashboard)
+                    Đánh dấu liên kết yêu thích (Ghim lên đầu danh sách)
                   </span>
                 </div>
               }
-              title="Ghim liên kết này lên đầu trang tổng quan"
+              title="Ghim liên kết này lên đầu danh sách"
             />
           </div>
         </div>
 
         <div className="pt-4 border-t border-[#e0e0e0] dark:border-white/10 flex items-center justify-end gap-2.5">
-          <Button type="button" variant="glass" size="sm" onClick={onClose} disabled={saving}>
+          <Button type="button" variant="glass" size="sm" onClick={handleClose} disabled={saving}>
             Hủy
           </Button>
           <Button type="submit" variant="glassProminent" size="sm" loading={saving}>
