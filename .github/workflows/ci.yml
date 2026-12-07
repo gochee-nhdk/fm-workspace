@@ -38,3 +38,6 @@ jobs:
 
       - name: Verify Production Build
         run: npm run build
+
+      - name: Verify Vercel Deploy Config & Output
+        run: npm run verify:vercel -- --check-dist

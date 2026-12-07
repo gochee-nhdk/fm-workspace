@@ -14,7 +14,8 @@
     "build": "npm --prefix client run build",
     "build:client": "npm --prefix client run build",
     "lint": "npm --prefix client run lint",
-    "test": "npm --prefix client test"
+    "test": "npm --prefix client test",
+    "verify:vercel": "node scripts/verify-vercel.cjs"
   },
   "dependencies": {
     "@libsql/client": "^0.18.0",
