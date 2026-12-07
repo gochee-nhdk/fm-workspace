@@ -17,6 +17,10 @@ const poolItemSchema = z.object({
   statusMessage: z.string().max(500).optional(),
   model: z.string().max(120).optional(),
   lastCheckedAt: z.string().max(100).optional(),
+  lastUsedAt: z.string().max(100).optional(),
+  cooldownUntil: z.string().max(100).nullable().optional(),
+  httpStatus: z.number().int().min(0).max(599).nullable().optional(),
+  endpointType: z.string().max(40).optional(),
 });
 
 const putPoolSchema = z.object({
@@ -81,8 +85,6 @@ async function getUserGeminiPool(userId) {
         key: single.trim(),
         isActive: true,
         status: 'unchecked',
-        model: 'gemini-2.0-flash',
-        lastCheckedAt: new Date().toISOString(),
       },
     ];
   }
@@ -133,7 +135,6 @@ async function handleSettingsRoute(req, res, pathname) {
       if (item.id && item.key) existingMap.set(item.id, item.key);
     });
 
-    const now = new Date().toISOString();
     const sanitizedPool = parsed.data.pool
       .map((item, idx) => {
         let finalKey = (item.key || '').trim();
@@ -148,8 +149,12 @@ async function handleSettingsRoute(req, res, pathname) {
           isActive: item.isActive !== false,
           status: item.status || 'unchecked',
           statusMessage: item.statusMessage || '',
-          model: item.model || 'gemini-2.0-flash',
-          lastCheckedAt: item.lastCheckedAt || now,
+          ...(item.model ? { model: item.model } : {}),
+          ...(item.lastCheckedAt ? { lastCheckedAt: item.lastCheckedAt } : {}),
+          ...(item.lastUsedAt ? { lastUsedAt: item.lastUsedAt } : {}),
+          ...(item.cooldownUntil ? { cooldownUntil: item.cooldownUntil } : {}),
+          ...(typeof item.httpStatus === 'number' ? { httpStatus: item.httpStatus } : {}),
+          ...(item.endpointType ? { endpointType: item.endpointType } : {}),
         };
       })
       .filter((item) => item.key && !item.key.includes('••••'));
@@ -179,19 +184,16 @@ async function handleSettingsRoute(req, res, pathname) {
     if (!apiKey.includes('••••')) {
       await setUserSetting(userId, GEMINI_SINGLE_KEY, apiKey);
       const existingPool = await getUserGeminiPool(userId);
-      const now = new Date().toISOString();
       if (existingPool.length === 0) {
         existingPool.push({
           id: 'key_primary',
           name: 'Khóa chính (Mặc định)',
           key: apiKey,
           isActive: true,
-          status: 'active',
-          model: 'gemini-2.0-flash',
-          lastCheckedAt: now,
+          status: 'unchecked',
         });
       } else {
-        existingPool[0] = { ...existingPool[0], key: apiKey, lastCheckedAt: now };
+        existingPool[0] = { ...existingPool[0], key: apiKey };
       }
       await setUserSetting(userId, GEMINI_POOL_KEY, JSON.stringify(existingPool));
     }

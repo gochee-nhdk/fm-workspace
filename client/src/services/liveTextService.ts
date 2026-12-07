@@ -1,6 +1,11 @@
 import { createWorker, OEM, type Worker as TesseractWorker } from 'tesseract.js';
 import { api } from '@/lib/api';
-import { getActiveGeminiKeys } from '@/services/writingToolsService';
+import {
+  getActiveGeminiKeys,
+  applyBackendKeyAttempts,
+  recordApiKeyRuntimeOutcome,
+  type ApiKeyAttemptTelemetry,
+} from '@/services/writingToolsService';
 
 export interface LiveTextBBox {
   x0: number; // normalized [0..1]
@@ -483,8 +488,10 @@ async function tryRefineLinesWithAi(
   if (options?.signal?.aborted) return null;
   if (rawResult.refined || rawResult.lines.length === 0) return null;
 
-  const activeKeys = getActiveGeminiKeys()
-    .filter((k) => !k.provider || k.provider === 'gemini')
+  const candidateKeyItems = getActiveGeminiKeys().filter(
+    (k) => !k.provider || k.provider === 'gemini'
+  );
+  const activeKeys = candidateKeyItems
     .map((k) => k.key.trim())
     .filter(Boolean);
 
@@ -499,6 +506,9 @@ async function tryRefineLinesWithAi(
     const response = await api.post<{
       success?: boolean;
       lines?: unknown;
+      model?: string;
+      usedKeyIndex?: number;
+      keyAttempts?: ApiKeyAttemptTelemetry[];
     }>(
       '/ai/refine-ocr-lines',
       {
@@ -508,10 +518,25 @@ async function tryRefineLinesWithAi(
       {
         signal: options?.signal,
         timeout: 20000,
+        suppressErrorToast: true,
       }
     );
 
     if (options?.signal?.aborted) return null;
+
+    if (Array.isArray(response.data?.keyAttempts) && response.data.keyAttempts.length > 0) {
+      applyBackendKeyAttempts(candidateKeyItems, response.data.keyAttempts, true);
+    } else if (response.data?.success && candidateKeyItems[response.data.usedKeyIndex ?? 0]) {
+      const usedKey = candidateKeyItems[response.data.usedKeyIndex ?? 0];
+      recordApiKeyRuntimeOutcome(usedKey.id, {
+        status: 'active',
+        httpStatus: 200,
+        model: response.data.model || usedKey.model,
+        message: `Hoạt động thực tế${response.data.model ? ` (${response.data.model})` : ''}.`,
+        usedNow: true,
+        checkedNow: true,
+      });
+    }
 
     const refinedLinesPayload = response.data?.lines;
     if (
@@ -541,8 +566,12 @@ async function tryRefineLinesWithAi(
       options?.onRefinedResult?.(refinedResult);
     }
     return refinedResult;
-  } catch {
-    // Non-blocking optional enhancement: fail silently if offline/quota/unsupported
+  } catch (err: any) {
+    // Non-blocking optional enhancement: record key telemetry if backend reported attempts, then fail silently
+    const attemptsFromErr = err?.response?.data?.keyAttempts;
+    if (Array.isArray(attemptsFromErr) && attemptsFromErr.length > 0) {
+      applyBackendKeyAttempts(candidateKeyItems, attemptsFromErr, true);
+    }
     return null;
   } finally {
     if (!options?.signal?.aborted) {
