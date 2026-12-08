@@ -60,7 +60,7 @@ const refineOcrLinesSchema = z.object({
 });
 
 const extractImageTextSchema = z.object({
-  imageDataUrl: z.string().min(20, 'Dữ liệu ảnh không hợp lệ').max(6 * 1024 * 1024),
+  imageDataUrl: z.string().min(20, 'Dữ liệu ảnh không hợp lệ').max(4.2 * 1024 * 1024),
   apiKeys: z.array(z.string().max(500)).max(20).optional(),
   apiKey: z.string().max(500).optional(),
 });
@@ -608,10 +608,14 @@ async function handleAiRoute(req, res, pathname) {
     const endpointModes = vertexKey ? [true, false] : [false];
     let lastFailure = null;
     let sawQuota = null;
+    const verifyDeadline = Date.now() + 8500;
 
     for (const useVertex of endpointModes) {
+      if (Date.now() >= verifyDeadline - 500) break;
       const modelsToTest = useVertex ? candidateModels.slice(0, 2) : candidateModels.slice(0, 2);
       for (const testModel of modelsToTest) {
+        const remaining = verifyDeadline - Date.now();
+        if (remaining <= 500) break;
         try {
           const reqInfo = buildGeminiGenerateRequest(cleanKey, testModel, useVertex);
           const fetchRes = await fetch(reqInfo.url, {
@@ -624,7 +628,7 @@ async function handleAiRoute(req, res, pathname) {
                 maxOutputTokens: 4,
               }),
             }),
-            signal: AbortSignal.timeout(10000),
+            signal: AbortSignal.timeout(Math.min(4500, Math.max(1500, remaining))),
           });
 
           if (fetchRes.ok) {
@@ -725,7 +729,9 @@ async function handleAiRoute(req, res, pathname) {
       );
     }
 
-    const dataUrlMatch = imageDataUrl.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/s);
+    const dataUrlMatch = imageDataUrl.match(
+      /^data:(image\/(?:png|jpeg|jpg|webp|gif|heic|heif));base64,(.+)$/si
+    );
     if (!dataUrlMatch) {
       return sendError(res, 400, 'ValidationError', 'Định dạng ảnh không được hỗ trợ.');
     }

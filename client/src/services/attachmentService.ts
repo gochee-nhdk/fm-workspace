@@ -13,8 +13,36 @@ export interface StoredAttachment {
   createdAt: string;
 }
 
-// In-memory URL cache for instantaneous zero-latency preview & download
+// In-memory LRU URL cache for instantaneous zero-latency preview & download (capped to prevent Blob RAM leaks)
+const MAX_OBJECT_URL_CACHE = 60;
 const objectUrlCache = new Map<string, string>();
+
+function setCachedObjectUrl(id: string, url: string): void {
+  if (objectUrlCache.has(id)) {
+    objectUrlCache.delete(id);
+  }
+  objectUrlCache.set(id, url);
+  while (objectUrlCache.size > MAX_OBJECT_URL_CACHE) {
+    const oldestKey = objectUrlCache.keys().next().value;
+    if (!oldestKey) break;
+    const oldestUrl = objectUrlCache.get(oldestKey);
+    objectUrlCache.delete(oldestKey);
+    if (oldestUrl) {
+      try {
+        URL.revokeObjectURL(oldestUrl);
+      } catch (_) {}
+    }
+  }
+}
+
+export function revokeAllCachedAttachmentUrls(): void {
+  for (const url of objectUrlCache.values()) {
+    try {
+      URL.revokeObjectURL(url);
+    } catch (_) {}
+  }
+  objectUrlCache.clear();
+}
 
 /**
  * Computes SHA-256 checksum for a Blob or File using Web Crypto API.
@@ -52,7 +80,7 @@ export const attachmentService = {
           try {
             const rawBlob = duplicate.blob || file;
             bUrl = URL.createObjectURL(rawBlob);
-            objectUrlCache.set(duplicate.id, bUrl);
+            setCachedObjectUrl(duplicate.id, bUrl);
           } catch (_) {}
         }
 
@@ -85,7 +113,7 @@ export const attachmentService = {
     let bUrl = '';
     try {
       bUrl = URL.createObjectURL(file);
-      objectUrlCache.set(id, bUrl);
+      setCachedObjectUrl(id, bUrl);
     } catch (_) {}
 
     return {

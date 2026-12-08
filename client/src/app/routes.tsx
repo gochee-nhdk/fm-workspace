@@ -1,10 +1,15 @@
-import React from 'react';
+import React, { Suspense } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { AppShell } from '@/components/layout/AppShell';
-import { ErrorBoundary } from '@/components/ui';
-import { NotFoundPage } from '@/components/ui/NotFoundPage';
+import { ErrorBoundary, PageLoading } from '@/components/ui';
 import { UnifiedWorkspacePage } from '@/features/workspace/UnifiedWorkspacePage';
-import { SettingsPage } from '@/features/settings/SettingsPage';
+
+const SettingsPage = React.lazy(() =>
+  import('@/features/settings/SettingsPage').then((m) => ({ default: m.SettingsPage }))
+);
+const NotFoundPage = React.lazy(() =>
+  import('@/components/ui/NotFoundPage').then((m) => ({ default: m.NotFoundPage }))
+);
 
 export default function RoutesConfig() {
   return (
@@ -14,8 +19,15 @@ export default function RoutesConfig() {
           {/* Main Workspace (All-in-One Sheet View) */}
           <Route index element={<UnifiedWorkspacePage />} />
 
-          {/* Unified Settings & Data Hub */}
-          <Route path="settings" element={<SettingsPage />} />
+          {/* Unified Settings & Data Hub (Lazy-loaded) */}
+          <Route
+            path="settings"
+            element={
+              <Suspense fallback={<PageLoading />}>
+                <SettingsPage />
+              </Suspense>
+            }
+          />
 
           {/* Backward-compatible redirects */}
           <Route path="links" element={<Navigate to="/?tab=links" replace />} />
@@ -24,7 +36,14 @@ export default function RoutesConfig() {
           <Route path="data-manager" element={<Navigate to="/settings" replace />} />
 
           {/* 404 Fallback within AppShell */}
-          <Route path="*" element={<NotFoundPage />} />
+          <Route
+            path="*"
+            element={
+              <Suspense fallback={<PageLoading />}>
+                <NotFoundPage />
+              </Suspense>
+            }
+          />
         </Route>
       </Routes>
     </ErrorBoundary>

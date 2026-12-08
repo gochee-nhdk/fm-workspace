@@ -10,26 +10,33 @@ const getLocalStorageKey = (): string => {
 };
 
 const selfHealedDbs = new Set<string>();
+const memoryCacheByKey = new Map<string, QuickNoteItem[]>();
+let pendingMirrorTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingMirrorPayload: { key: string; notes: QuickNoteItem[] } | null = null;
 
 // Helper to generate unique ID
 const generateId = (): string => {
   return 'note_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 7);
 };
 
-// Safe localStorage sync helpers
+// Safe in-memory + localStorage sync helpers (eliminates repeated synchronous JSON.parse on every save)
 const getLocalStorageNotes = (): QuickNoteItem[] => {
+  const key = getLocalStorageKey();
+  const cachedMem = memoryCacheByKey.get(key);
+  if (cachedMem) return cachedMem;
   try {
     if (typeof localStorage === 'undefined') return [];
-    const raw = localStorage.getItem(getLocalStorageKey());
-    return raw ? JSON.parse(raw) : [];
+    const raw = localStorage.getItem(key);
+    const parsed: QuickNoteItem[] = raw ? JSON.parse(raw) : [];
+    memoryCacheByKey.set(key, parsed);
+    return parsed;
   } catch (_) {
     return [];
   }
 };
 
-const saveLocalStorageNotes = (notes: QuickNoteItem[]): void => {
+const flushLocalStorageNotesNow = (key: string, notes: QuickNoteItem[]): void => {
   if (typeof localStorage === 'undefined') return;
-  const key = getLocalStorageKey();
   try {
     // Keep localStorage light without deleting actual user text content
     const lightweightNotes = notes.map((n) => ({
@@ -58,6 +65,31 @@ const saveLocalStorageNotes = (notes: QuickNoteItem[]): void => {
       localStorage.setItem(key, JSON.stringify(stripped));
     } catch (_) {}
   }
+};
+
+const saveLocalStorageNotes = (notes: QuickNoteItem[], immediate = false): void => {
+  const key = getLocalStorageKey();
+  memoryCacheByKey.set(key, notes);
+  if (typeof localStorage === 'undefined') return;
+  if (immediate) {
+    if (pendingMirrorTimer) {
+      clearTimeout(pendingMirrorTimer);
+      pendingMirrorTimer = null;
+    }
+    pendingMirrorPayload = null;
+    flushLocalStorageNotesNow(key, notes);
+    return;
+  }
+  pendingMirrorPayload = { key, notes };
+  if (pendingMirrorTimer) return;
+  pendingMirrorTimer = setTimeout(() => {
+    pendingMirrorTimer = null;
+    const payload = pendingMirrorPayload;
+    pendingMirrorPayload = null;
+    if (payload) {
+      flushLocalStorageNotesNow(payload.key, payload.notes);
+    }
+  }, 1200);
 };
 
 export const noteService = {
@@ -98,12 +130,11 @@ export const noteService = {
         });
       }
 
-      // Overwrite/merge with IDB notes based on newest timestamp
+      // Overwrite/merge with IDB notes based on newest timestamp (always sanitize HTML regardless of noteType)
       for (const item of idbItems) {
-        const isChecklist = item.noteType === 'checklist';
         const sanitizedItem = {
           ...item,
-          content: isChecklist ? (item.content || '<p><br></p>') : sanitizeNoteHTML(item.content || ''),
+          content: sanitizeNoteHTML(item.content || (item.noteType === 'checklist' ? '<p><br></p>' : '')),
         };
         const existingCached = mergedMap.get(item.id);
         if (!existingCached) {

@@ -93,11 +93,24 @@ async function handleAuthRoute(req, res, pathname) {
     const assignedRole = 'staff';
     const userId = crypto.randomUUID();
 
-    await db.execute({
-      sql: `INSERT INTO users (id, email, full_name, password_hash, role, avatar_url, is_active, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`,
-      args: [userId, cleanEmail, name, pwHash, assignedRole, avatarUrl, now, now],
-    });
+    try {
+      await db.execute({
+        sql: `INSERT INTO users (id, email, full_name, password_hash, role, avatar_url, is_active, created_at, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+        args: [userId, cleanEmail, name, pwHash, assignedRole, avatarUrl, now, now],
+      });
+    } catch (insertErr) {
+      const msg = String(insertErr?.message || '');
+      if (msg.includes('UNIQUE') || msg.includes('SQLITE_CONSTRAINT')) {
+        return sendError(
+          res,
+          409,
+          'Conflict',
+          'Email này đã có tài khoản. Vui lòng chuyển sang tab Đăng Nhập.'
+        );
+      }
+      throw insertErr;
+    }
 
     const userPayload = {
       id: userId,
@@ -185,6 +198,15 @@ async function handleAuthRoute(req, res, pathname) {
       ''
     ).trim();
 
+    if (isHostedEnvironment() && !expectedGoogleClientId) {
+      return sendError(
+        res,
+        503,
+        'ServiceUnavailable',
+        'Đăng nhập Google chưa được cấu hình GOOGLE_CLIENT_ID trên máy chủ.'
+      );
+    }
+
     let googleProfile = null;
     try {
       const verifyRes = await fetch(
@@ -241,6 +263,14 @@ async function handleAuthRoute(req, res, pathname) {
     let user = existingRes.rows[0];
 
     if (user) {
+      if (user.google_id && String(user.google_id) !== googleProfile.sub) {
+        return sendError(
+          res,
+          409,
+          'Conflict',
+          'Email này đã được liên kết với một tài khoản Google khác.'
+        );
+      }
       await db.execute({
         sql: `UPDATE users
               SET google_id = ?, avatar_url = COALESCE(?, avatar_url), full_name = COALESCE(?, full_name), updated_at = ?
@@ -292,8 +322,8 @@ async function handleAuthRoute(req, res, pathname) {
     const isDesktop = process.env.ELECTRON_RUN === 'true';
     const isLocalDev = process.env.LOCAL_DEV === 'true' && process.env.NODE_ENV !== 'production';
     const hosted = isHostedEnvironment() || getDbMode() === 'turso';
-    const clientIp = getClientIp(req);
-    const loopback = isLoopbackIp(clientIp);
+    const rawSocketIp = req.socket?.remoteAddress || '';
+    const loopback = isLoopbackIp(rawSocketIp);
 
     if (hosted || (!isDesktop && !isLocalDev) || !loopback) {
       return sendError(

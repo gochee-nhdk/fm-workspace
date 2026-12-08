@@ -134,9 +134,9 @@ export function sanitizeNoteHTML(dirty: string): string {
     '$1=""'
   );
 
-  // Strip non-image data: URIs
+  // Strip non-image data: URIs (block data:image/svg+xml as SVG can execute scripts)
   clean = clean.replace(
-    /src\s*=\s*["']data:(?!image\/(?:png|jpeg|jpg|gif|webp|svg\+xml))[^"']*["']/gi,
+    /src\s*=\s*["']data:(?!image\/(?:png|jpeg|jpg|gif|webp))[^"']*["']/gi,
     'src=""'
   );
 
@@ -535,8 +535,7 @@ async function importFullBackup(
   progress('Đang nhập Ghi chú & Danh sách việc cần làm (To-do)...');
   for (const note of payload.notes ?? []) {
     try {
-      const isChecklist = note.noteType === 'checklist';
-      const cleanContent = isChecklist ? (note.content || '<p><br></p>') : sanitizeNoteHTML(note.content || '');
+      const cleanContent = sanitizeNoteHTML(note.content || (note.noteType === 'checklist' ? '<p><br></p>' : ''));
       const cleanChecklist = note.checklistContent || '';
 
       const dup = existingNotes.find((e) => e.id === note.id);

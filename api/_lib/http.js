@@ -6,8 +6,9 @@ const RATE_LIMIT_BUCKETS = new Map();
 const MAX_RATE_LIMIT_KEYS = 2000;
 
 function sanitizeObject(obj, depth = 0) {
-  if (depth > 12 || obj === null || obj === undefined) return obj;
+  if (obj === null || obj === undefined) return obj;
   if (typeof obj !== 'object') return obj;
+  if (depth > 12) return Array.isArray(obj) ? [] : {};
   if (Array.isArray(obj)) {
     return obj.map((item) => sanitizeObject(item, depth + 1));
   }
@@ -17,6 +18,13 @@ function sanitizeObject(obj, depth = 0) {
     clean[key] = sanitizeObject(value, depth + 1);
   }
   return clean;
+}
+
+function scrubSecrets(str) {
+  if (!str || typeof str !== 'string') return '';
+  return str
+    .replace(/([?&]key=)[^&\s"']+/gi, '$1[REDACTED]')
+    .replace(/(Bearer\s+)[A-Za-z0-9._-]+/gi, '$1[REDACTED]');
 }
 
 function normalizeOrigin(url) {
@@ -64,16 +72,18 @@ function applyCorsAndSecurityHeaders(req, res) {
     }
   }
 
-  if (isAllowedOrigin && origin) {
-    res.setHeader('Access-Control-Allow-Origin', origin);
-    res.setHeader('Access-Control-Allow-Credentials', 'true');
-  }
   res.setHeader('Vary', 'Origin');
-  res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,PATCH,DELETE,POST,PUT');
-  res.setHeader(
-    'Access-Control-Allow-Headers',
-    'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization'
-  );
+  if (isAllowedOrigin) {
+    if (origin) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+    }
+    res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,PATCH,DELETE,POST,PUT');
+    res.setHeader(
+      'Access-Control-Allow-Headers',
+      'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization, If-None-Match'
+    );
+  }
 
   // Hardened Security Headers
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -115,6 +125,14 @@ function escapeHtml(str) {
 }
 
 function getClientIp(req) {
+  const vercelFwd = req.headers['x-vercel-forwarded-for'];
+  if (typeof vercelFwd === 'string' && vercelFwd.length > 0) {
+    return vercelFwd.split(',')[0].trim();
+  }
+  const realIp = req.headers['x-real-ip'];
+  if (typeof realIp === 'string' && realIp.trim().length > 0) {
+    return realIp.trim();
+  }
   const fwd = req.headers['x-forwarded-for'];
   if (typeof fwd === 'string' && fwd.length > 0) {
     return fwd.split(',')[0].trim();
@@ -182,16 +200,34 @@ async function verifyAuth(req) {
     return { valid: false, error: 'Token không chứa định danh người dùng hợp lệ' };
   }
 
-  // Check token revocation blacklist in Turso/SQLite
+  // Single-query verification: checks both revocation blacklist and active account status
   try {
     const db = await getDb();
     const tokenHash = hashToken(token);
-    const revoked = await db.execute({
-      sql: 'SELECT token_hash FROM revoked_tokens WHERE token_hash = ? LIMIT 1',
-      args: [tokenHash],
+    const result = await db.execute({
+      sql: `
+        SELECT
+          u.is_active AS is_active,
+          u.role AS role,
+          EXISTS(SELECT 1 FROM revoked_tokens r WHERE r.token_hash = ?) AS is_revoked
+        FROM users u
+        WHERE u.id = ?
+        LIMIT 1
+      `,
+      args: [tokenHash, check.user.id],
     });
-    if (revoked.rows.length > 0) {
+    if (result.rows.length === 0) {
+      return { valid: false, error: 'Tài khoản không tồn tại hoặc đã bị vô hiệu hóa' };
+    }
+    const row = result.rows[0];
+    if (Number(row.is_revoked) === 1) {
       return { valid: false, error: 'Phiên đăng nhập đã bị thu hồi' };
+    }
+    if (Number(row.is_active) === 0) {
+      return { valid: false, error: 'Tài khoản đã bị vô hiệu hóa' };
+    }
+    if (row.role) {
+      check.user = { ...check.user, role: row.role };
     }
   } catch (err) {
     return { valid: false, error: 'Không thể xác minh phiên đăng nhập' };
@@ -202,6 +238,7 @@ async function verifyAuth(req) {
 
 module.exports = {
   sanitizeObject,
+  scrubSecrets,
   applyCorsAndSecurityHeaders,
   sendError,
   parseZodError,

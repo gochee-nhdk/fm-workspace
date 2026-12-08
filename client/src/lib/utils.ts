@@ -34,19 +34,25 @@ export function sanitizeUrl(url: string | null | undefined): string {
 
   if (!clean) return '';
 
-  // Decode common URL encoded entities in the scheme portion to prevent bypasses like java%0ascript: or &#x6a;avascript:
-  const normalized = clean.replace(/&#[xX]?([0-9a-fA-F]+);?/g, (_, hexOrDec) => {
+  // Decode common HTML & URL-encoded entities in the scheme portion to prevent bypasses like java%0ascript: or &#x6a;avascript:
+  let decoded = clean;
+  try {
+    decoded = decodeURIComponent(clean);
+  } catch {
+    decoded = clean;
+  }
+  const normalized = decoded.replace(/&#([xX][0-9a-fA-F]+|[0-9]+);?/g, (_, hexOrDec) => {
     try {
       const code = hexOrDec.startsWith('x') || hexOrDec.startsWith('X')
         ? parseInt(hexOrDec.slice(1), 16)
         : parseInt(hexOrDec, 10);
-      return String.fromCharCode(code);
+      return Number.isFinite(code) ? String.fromCharCode(code) : '';
     } catch {
       return '';
     }
   });
 
-  const lower = normalized.toLowerCase().replace(/\s+/g, '');
+  const lower = normalized.toLowerCase().replace(/[\u0000-\u001F\s]+/g, '');
 
   // Explicitly block dangerous schemes
   if (
@@ -70,4 +76,49 @@ export function sanitizeUrl(url: string | null | undefined): string {
   }
 
   return `https://${clean}`;
+}
+
+/**
+ * Translate raw browser/network/HTTP technical error messages into clear Vietnamese user-facing messages.
+ * Preserves messages that are already localized in Vietnamese.
+ */
+export function formatUserError(err: unknown, fallbackVi: string): string {
+  const raw =
+    (err as { response?: { data?: { message?: string } }; message?: string })?.response?.data?.message ||
+    (err instanceof Error ? err.message : typeof err === 'string' ? err : '');
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return fallbackVi;
+
+  // Already contains Vietnamese diacritics — safe to show directly
+  if (/[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i.test(trimmed)) {
+    return trimmed;
+  }
+
+  const lower = trimmed.toLowerCase();
+  if (lower.includes('failed to fetch') || lower.includes('network error') || lower.includes('err_network')) {
+    return 'Không thể kết nối máy chủ. Vui lòng kiểm tra kết nối mạng và thử lại.';
+  }
+  if (lower.includes('timeout') || lower.includes('aborted') || lower.includes('econnaborted')) {
+    return 'Yêu cầu quá thời gian chờ. Vui lòng thử lại sau giây lát.';
+  }
+  if (lower.includes('quotaexceeded') || lower.includes('quota')) {
+    return 'Bộ nhớ trình duyệt đã đầy. Vui lòng dọn bớt tệp đính kèm hoặc sao lưu rồi thử lại.';
+  }
+  if (lower.includes('status code 401') || lower.includes('unauthorized')) {
+    return 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.';
+  }
+  if (lower.includes('status code 403') || lower.includes('forbidden')) {
+    return 'Bạn không có quyền thực hiện thao tác này.';
+  }
+  if (lower.includes('status code 413') || lower.includes('payload too large')) {
+    return 'Dữ liệu gửi lên vượt quá dung lượng cho phép.';
+  }
+  if (lower.includes('status code 429') || lower.includes('too many requests')) {
+    return 'Bạn thao tác quá nhanh. Vui lòng đợi một lát rồi thử lại.';
+  }
+  if (lower.includes('status code 5') || lower.includes('internal server error')) {
+    return 'Máy chủ đang gặp sự cố tạm thời. Vui lòng thử lại sau.';
+  }
+
+  return fallbackVi;
 }
