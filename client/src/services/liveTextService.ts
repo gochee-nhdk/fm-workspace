@@ -1,4 +1,4 @@
-import type { Worker as TesseractWorker } from 'tesseract.js';
+import { createWorker, OEM, type Worker as TesseractWorker } from 'tesseract.js';
 import { api } from '@/lib/api';
 import {
   getActiveGeminiKeys,
@@ -279,32 +279,11 @@ async function resolveLangPath(): Promise<string> {
   return resolvedLangPathPromise;
 }
 
-const WORKER_IDLE_TIMEOUT_MS = 3 * 60 * 1000; // Auto-terminate idle WASM worker after 3 minutes to free 30-80 MB RAM
-let workerIdleTimer: ReturnType<typeof setTimeout> | null = null;
-
-function scheduleWorkerIdleTermination(): void {
-  if (workerIdleTimer) {
-    clearTimeout(workerIdleTimer);
-    workerIdleTimer = null;
-  }
-  workerIdleTimer = setTimeout(() => {
-    workerIdleTimer = null;
-    void terminateLiveTextWorker();
-  }, WORKER_IDLE_TIMEOUT_MS);
-}
-
 async function getOrCreateWorker(): Promise<TesseractWorker> {
-  if (workerIdleTimer) {
-    clearTimeout(workerIdleTimer);
-    workerIdleTimer = null;
-  }
   if (workerPromise) return workerPromise;
 
   workerPromise = (async () => {
-    const [{ createWorker, OEM }, langPath] = await Promise.all([
-      import('tesseract.js'),
-      resolveLangPath(),
-    ]);
+    const langPath = await resolveLangPath();
     const worker = await createWorker('vie+eng', OEM.LSTM_ONLY, {
       workerPath: SELF_HOSTED_WORKER_PATH,
       corePath: SELF_HOSTED_CORE_PATH,
@@ -329,18 +308,12 @@ async function getOrCreateWorker(): Promise<TesseractWorker> {
  */
 export function warmupLiveTextWorker(): void {
   if (typeof window === 'undefined' || typeof Worker === 'undefined') return;
-  void getOrCreateWorker()
-    .then(() => scheduleWorkerIdleTermination())
-    .catch(() => {
-      // Will retry cleanly when user opens an image
-    });
+  void getOrCreateWorker().catch(() => {
+    // Will retry cleanly when user opens an image
+  });
 }
 
 export async function terminateLiveTextWorker(): Promise<void> {
-  if (workerIdleTimer) {
-    clearTimeout(workerIdleTimer);
-    workerIdleTimer = null;
-  }
   const current = workerPromise;
   workerPromise = null;
   if (!current) return;
@@ -355,11 +328,7 @@ export async function terminateLiveTextWorker(): Promise<void> {
 function enqueueWorkerTask<T>(task: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   const run = async (): Promise<T> => {
     if (signal?.aborted) throw createAbortError();
-    try {
-      return await task();
-    } finally {
-      scheduleWorkerIdleTermination();
-    }
+    return task();
   };
 
   const next = workerQueue.then(run, run);

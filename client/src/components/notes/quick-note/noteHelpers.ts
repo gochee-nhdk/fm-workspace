@@ -506,7 +506,7 @@ const escapeHtmlAttr = (value: string): string =>
 const sanitizeMediaUrl = (url: string): string => {
   const trimmed = (url || '').trim();
   if (!trimmed || trimmed === '#') return '#';
-  if (/^(https?:|blob:|data:image\/(?!svg\+xml)|data:application\/pdf|data:audio\/|data:video\/|data:text\/plain)/i.test(trimmed)) {
+  if (/^(https?:|blob:|data:image\/|data:application\/pdf|data:audio\/|data:video\/|data:text\/)/i.test(trimmed)) {
     return trimmed;
   }
   return '#';

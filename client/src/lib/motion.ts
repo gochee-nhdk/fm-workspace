@@ -68,24 +68,12 @@ export const motionTokens = {
 } as const;
 
 /**
- * Respect OS/browser `prefers-reduced-motion: reduce` preference for accessibility & battery life.
+ * FM Workspace luôn luôn duy trì 100% hiệu ứng chuyển động, lò xo vật lý Apple
+ * và animation 120 FPS mượt mà — ngay cả khi cài đặt của Windows tắt animation.
+ * Luôn trả về `false` để đảm bảo app không bao giờ bị cắt giảm animation.
  */
 export function useReducedMotion(): boolean {
-  const [reduced, setReduced] = useState<boolean>(() => {
-    if (typeof window === 'undefined' || !window.matchMedia) return false;
-    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  });
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || !window.matchMedia) return;
-    const mql = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const onChange = (e: MediaQueryListEvent) => setReduced(e.matches);
-    setReduced(mql.matches);
-    mql.addEventListener?.('change', onChange);
-    return () => mql.removeEventListener?.('change', onChange);
-  }, []);
-
-  return reduced;
+  return false;
 }
 
 /**
@@ -272,14 +260,7 @@ export function useAppleTabSpring(
 
     state.lastTime = performance.now();
     state.animating = true;
-    // Set final layout dimension ONCE before animating so every rAF frame is 100% GPU-composited transform (zero layout thrashing)
-    pill.style.transformOrigin = 'left top';
-    if (isVertical) {
-      pill.style.height = `${targetSize.toFixed(3)}px`;
-    } else {
-      pill.style.width = `${targetSize.toFixed(3)}px`;
-    }
-    pill.style.willChange = 'transform';
+    pill.style.willChange = isVertical ? 'transform, height' : 'transform, width';
 
     const step = (now: number) => {
       if (!state.animating) return;
@@ -324,23 +305,27 @@ export function useAppleTabSpring(
       let scaleY = 1;
       if (allowDeformation) {
         const vAbs = Math.abs(state.vPos);
+        // Stretch dynamically along travel axis, compress perpendicular axis to conserve apparent volume
         const stretch  = Math.min(vAbs * 0.00007, 0.065);
         const compress = Math.min(vAbs * 0.000035, 0.032);
 
         if (isVertical) {
+          // Vertical motion: stretch vertically, squash horizontally
           scaleY = +(1 + stretch).toFixed(4);
           scaleX = +(1 - compress).toFixed(4);
         } else {
+          // Horizontal motion: stretch horizontally, squash vertically
           scaleX = +(1 + stretch).toFixed(4);
           scaleY = +(1 - compress).toFixed(4);
         }
       }
 
-      const sizeRatio = state.targetSize > 0 ? Math.max(0.2, state.size / state.targetSize) : 1;
       if (isVertical) {
-        pill.style.transform = `translate3d(0, ${state.pos.toFixed(3)}px, 0) scale(${scaleX}, ${(scaleY * sizeRatio).toFixed(4)})`;
+        pill.style.transform = `translate3d(0, ${state.pos.toFixed(3)}px, 0) scale(${scaleX}, ${scaleY})`;
+        pill.style.height    = `${state.size.toFixed(3)}px`;
       } else {
-        pill.style.transform = `translate3d(${state.pos.toFixed(3)}px, 0, 0) scale(${(scaleX * sizeRatio).toFixed(4)}, ${scaleY})`;
+        pill.style.transform = `translate3d(${state.pos.toFixed(3)}px, 0, 0) scale(${scaleX}, ${scaleY})`;
+        pill.style.width     = `${state.size.toFixed(3)}px`;
       }
 
       state.rafId = requestAnimationFrame(step);

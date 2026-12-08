@@ -4,8 +4,7 @@ import { SFShieldFill, SFLock, SFDeleteLeft, SFCircleGrid3x3 } from 'sf-symbols-
 import toast from 'react-hot-toast';
 
 export const LocalLockScreen: React.FC = () => {
-  const isLocked = useSecurityStore((s) => s.isLocked);
-  const unlock = useSecurityStore((s) => s.unlock);
+  const { isLocked, unlock } = useSecurityStore();
   const [pin, setPin] = useState('');
   const [isShaking, setIsShaking] = useState(false);
   const [isError, setIsError] = useState(false);

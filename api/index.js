@@ -1,10 +1,14 @@
 const { checkDbHealth, isHostedEnvironment } = require('./_lib/db');
 const {
   sanitizeObject,
-  scrubSecrets,
   applyCorsAndSecurityHeaders,
   sendError,
 } = require('./_lib/http');
+const { handleAuthRoute } = require('./_routes/auth');
+const { handleSettingsRoute } = require('./_routes/settings');
+const { handleAiRoute } = require('./_routes/ai');
+const { handleNotificationsRoute } = require('./_routes/notifications');
+const { handleSyncRoute } = require('./_routes/sync');
 
 const MAX_RAW_BODY_BYTES = 5 * 1024 * 1024;
 
@@ -45,12 +49,6 @@ module.exports = async function handler(req, res, forcedPath) {
 
   if (req.headers.origin && !isAllowedOrigin) {
     return sendError(res, 403, 'Forbidden', 'Origin không nằm trong danh sách cho phép');
-  }
-
-  // Enforce payload size limit even when Vercel pre-parses JSON body to object
-  const contentLength = Number(req.headers['content-length'] || 0);
-  if (Number.isFinite(contentLength) && contentLength > MAX_RAW_BODY_BYTES) {
-    return sendError(res, 413, 'PayloadTooLarge', 'Dung lượng yêu cầu vượt quá giới hạn cho phép');
   }
 
   // Parse string body if received as raw text (with size guard)
@@ -96,33 +94,28 @@ module.exports = async function handler(req, res, forcedPath) {
       }
     }
 
-    // 2. Auth Routes (lazy-loaded to minimize cold-start memory/latency)
+    // 2. Auth Routes
     if (pathname.startsWith('/auth/')) {
-      const { handleAuthRoute } = require('./_routes/auth');
       return await handleAuthRoute(req, res, pathname);
     }
 
     // 3. Settings Routes
     if (pathname.startsWith('/settings/')) {
-      const { handleSettingsRoute } = require('./_routes/settings');
       return await handleSettingsRoute(req, res, pathname);
     }
 
     // 4. AI Routes
     if (pathname.startsWith('/ai/')) {
-      const { handleAiRoute } = require('./_routes/ai');
       return await handleAiRoute(req, res, pathname);
     }
 
     // 5. Notifications / SMTP Routes
     if (pathname.startsWith('/notifications/')) {
-      const { handleNotificationsRoute } = require('./_routes/notifications');
       return await handleNotificationsRoute(req, res, pathname);
     }
 
     // 6. Sync / Backup Routes
     if (pathname.startsWith('/sync/')) {
-      const { handleSyncRoute } = require('./_routes/sync');
       return await handleSyncRoute(req, res, pathname);
     }
 
@@ -133,13 +126,13 @@ module.exports = async function handler(req, res, forcedPath) {
       `Endpoint ${pathname} không tồn tại trên Cloud API`
     );
   } catch (error) {
-    console.error('API Serverless Error:', scrubSecrets(String(error?.message || error)));
+    console.error('API Serverless Error:', error?.message || error);
     const hideDetails = isHostedEnvironment();
     return sendError(
       res,
       500,
       hideDetails ? 'ServerError' : error?.name || 'ServerError',
-      hideDetails ? 'Lỗi xử lý yêu cầu phía máy chủ' : scrubSecrets(String(error?.message || 'Lỗi xử lý yêu cầu phía máy chủ'))
+      hideDetails ? 'Lỗi xử lý yêu cầu phía máy chủ' : error?.message || 'Lỗi xử lý yêu cầu phía máy chủ'
     );
   }
 };

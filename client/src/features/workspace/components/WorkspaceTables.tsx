@@ -133,7 +133,7 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
             ) : (
               <div className="overflow-x-auto scrollbar-thin smooth-scroll-120 overscroll-y-auto">
                 <table className="w-full text-left text-[13px] text-[#1d1d1f] dark:text-[#f5f5f7]">
-                  <thead className="bg-[#f5f5f7]/95 dark:bg-[#181820]/95 border-b border-black/[0.08] dark:border-white/[0.12] text-[12px] font-bold text-[#1d1d1f] dark:text-white select-none sticky top-0 z-10 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+                  <thead className="bg-[#f5f5f7]/95 dark:bg-[#181820]/95 backdrop-blur-2xl border-b border-black/[0.08] dark:border-white/[0.12] text-[12px] font-bold text-[#1d1d1f] dark:text-white select-none sticky top-0 z-10 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
                     <tr>
                       <th className="w-10 px-2 py-3.5 text-center">
                         <input
@@ -162,8 +162,8 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
                           item={item}
                           isDragged={draggedId === item.id}
                           isDragOver={dragOverId === item.id}
-                          dropPosition={dragOverId === item.id ? dropPosition : null}
-                          copiedKey={copiedKey && copiedKey.includes(item.id) ? copiedKey : null}
+                          dropPosition={dropPosition}
+                          copiedKey={copiedKey}
                           isSelected={selectedIds.has(item.id)}
                           onToggleSelect={onToggleSelect}
                           onDragStart={onDragStart}
@@ -205,7 +205,7 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
             ) : (
               <div className="overflow-x-auto scrollbar-thin smooth-scroll-120 overscroll-y-auto">
                 <table className="w-full text-left text-[13px] text-[#1d1d1f] dark:text-white">
-                  <thead className="bg-[#f5f5f7]/95 dark:bg-[#181820]/95 border-b border-black/[0.08] dark:border-white/[0.12] text-[12px] font-bold text-[#1d1d1f] dark:text-white select-none sticky top-0 z-10 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+                  <thead className="bg-[#f5f5f7]/95 dark:bg-[#181820]/95 backdrop-blur-2xl border-b border-black/[0.08] dark:border-white/[0.12] text-[12px] font-bold text-[#1d1d1f] dark:text-white select-none sticky top-0 z-10 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
                     <tr>
                       <th className="w-10 px-2 py-3.5 text-center">
                         <input
@@ -234,8 +234,8 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
                           item={item}
                           isDragged={draggedId === item.id}
                           isDragOver={dragOverId === item.id}
-                          dropPosition={dragOverId === item.id ? dropPosition : null}
-                          copiedKey={copiedKey && copiedKey.includes(item.id) ? copiedKey : null}
+                          dropPosition={dropPosition}
+                          copiedKey={copiedKey}
                           showPassword={!!showPasswordMap[item.id]}
                           isSelected={selectedIds.has(item.id)}
                           onToggleSelect={onToggleSelect}
@@ -278,7 +278,7 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
             ) : (
               <div className="overflow-x-auto scrollbar-thin smooth-scroll-120 overscroll-y-auto">
                 <table className="w-full text-left text-[13px] text-[#1d1d1f] dark:text-white">
-                  <thead className="bg-[#f5f5f7]/95 dark:bg-[#181820]/95 border-b border-black/[0.08] dark:border-white/[0.12] text-[12px] font-bold text-[#1d1d1f] dark:text-white select-none sticky top-0 z-10 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+                  <thead className="bg-[#f5f5f7]/95 dark:bg-[#181820]/95 backdrop-blur-2xl border-b border-black/[0.08] dark:border-white/[0.12] text-[12px] font-bold text-[#1d1d1f] dark:text-white select-none sticky top-0 z-10 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
                     <tr>
                       <th className="w-10 px-2 py-3.5 text-center">
                         <input
@@ -306,8 +306,8 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
                           item={item}
                           isDragged={draggedId === item.id}
                           isDragOver={dragOverId === item.id}
-                          dropPosition={dragOverId === item.id ? dropPosition : null}
-                          copiedKey={copiedKey && copiedKey.includes(item.id) ? copiedKey : null}
+                          dropPosition={dropPosition}
+                          copiedKey={copiedKey}
                           isSelected={selectedIds.has(item.id)}
                           onToggleSelect={onToggleSelect}
                           onDragStart={onDragStart}

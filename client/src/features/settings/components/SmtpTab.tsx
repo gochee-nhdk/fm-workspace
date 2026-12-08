@@ -9,7 +9,6 @@ import {
 import { Button } from '@/components/ui/button';
 import { ConfirmDeleteDialog } from '@/components/ui/ConfirmDeleteDialog';
 import { reminderService } from '@/services/reminderService';
-import { formatUserError } from '@/lib/utils';
 import toast from 'react-hot-toast';
 
 export const SmtpTab: React.FC = React.memo(() => {
@@ -65,8 +64,6 @@ export const SmtpTab: React.FC = React.memo(() => {
       } else {
         toast.error(res.message, { duration: 6500 });
       }
-    } catch (err) {
-      toast.error(formatUserError(err, 'Không thể lưu cấu hình SMTP. Vui lòng thử lại.'));
     } finally {
       setIsSavingSmtp(false);
     }
@@ -84,8 +81,6 @@ export const SmtpTab: React.FC = React.memo(() => {
       } else {
         toast.error(res.message);
       }
-    } catch (err) {
-      toast.error(formatUserError(err, 'Không thể ngắt kết nối SMTP. Vui lòng thử lại.'));
     } finally {
       setIsDisconnectingSmtp(false);
       setConfirmDisconnectSmtpOpen(false);
@@ -107,18 +102,18 @@ export const SmtpTab: React.FC = React.memo(() => {
       if (res.success) {
         toast.success(`✉️ Đã gửi email thực tế tới ${testRecipient}! Hãy kiểm tra hộp thư đến (hoặc thư mục Spam).`, { duration: 6500 });
       } else {
-        toast.error(res.message || 'Gửi thử SMTP thất bại. Đang mở Gmail soạn thư dự phòng...', { duration: 5500 });
         const subject = encodeURIComponent('[FM Workspace] Kiểm tra gửi mail tự động');
         const body = encodeURIComponent('Xin chào! Đây là email kiểm tra tính năng thông báo tự động từ Hệ Thống Trợ Lý Thu Mua Farmers Market.');
         const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(testRecipient.trim())}&su=${subject}&body=${body}`;
         window.open(gmailUrl, '_blank', 'noopener,noreferrer');
+        toast.success(`📬 Đã chuyển tiếp soạn thư trực tiếp trên Gmail tới ${testRecipient}!`, { duration: 5500 });
       }
-    } catch (err) {
-      toast.error(formatUserError(err, 'Không thể kết nối máy chủ gửi mail. Đang mở Gmail soạn thư dự phòng...'), { duration: 5500 });
+    } catch {
       const subject = encodeURIComponent('[FM Workspace] Kiểm tra gửi mail tự động');
       const body = encodeURIComponent('Xin chào! Đây là email kiểm tra tính năng thông báo tự động từ Hệ Thống Trợ Lý Thu Mua Farmers Market.');
       const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(testRecipient.trim())}&su=${subject}&body=${body}`;
       window.open(gmailUrl, '_blank', 'noopener,noreferrer');
+      toast.success(`📬 Đã chuyển tiếp soạn thư trực tiếp trên Gmail tới ${testRecipient}!`, { duration: 5500 });
     } finally {
       setIsSendingTest(false);
     }

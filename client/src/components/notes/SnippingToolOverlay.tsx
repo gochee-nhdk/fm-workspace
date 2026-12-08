@@ -173,10 +173,9 @@ export const SnippingToolOverlay: React.FC<SnippingToolOverlayProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown, true);
   }, [onCancel, selection, handleConfirmCrop]);
 
-  const handleMouseDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    // Only primary pointer / left click
-    if (e.button !== 0 && e.pointerType === 'mouse') return;
-    e.currentTarget.setPointerCapture?.(e.pointerId);
+  const handleMouseDown = (e: React.MouseEvent) => {
+    // Only left click
+    if (e.button !== 0) return;
     const x = e.clientX;
     const y = e.clientY;
     setIsMouseDown(true);
@@ -184,7 +183,7 @@ export const SnippingToolOverlay: React.FC<SnippingToolOverlayProps> = ({
     setSelection(null);
   };
 
-  const handleMouseMove = (e: React.PointerEvent<HTMLDivElement>) => {
+  const handleMouseMove = (e: React.MouseEvent) => {
     // If dragging to reposition existing selection box
     if (isDraggingBox && selection && dragOffset) {
       const newX = Math.max(0, Math.min(window.innerWidth - selection.w, e.clientX - dragOffset.x));
@@ -246,14 +245,10 @@ export const SnippingToolOverlay: React.FC<SnippingToolOverlayProps> = ({
   return createPortal(
     <div
       ref={containerRef}
-      role="dialog"
-      aria-modal="true"
-      aria-label="Công cụ cắt ảnh màn hình"
-      onPointerDown={handleMouseDown}
-      onPointerMove={handleMouseMove}
-      onPointerUp={handleMouseUp}
-      onPointerCancel={handleMouseUp}
-      className="fixed inset-0 z-[11000] cursor-crosshair select-none touch-none overflow-hidden bg-black/90 animate-in fade-in duration-150"
+      onMouseDown={handleMouseDown}
+      onMouseMove={handleMouseMove}
+      onMouseUp={handleMouseUp}
+      className="fixed inset-0 z-[11000] cursor-crosshair select-none overflow-hidden bg-black/90 animate-in fade-in duration-150"
       style={{ userSelect: 'none' }}
     >
       {/* Background Frozen Snapshot Image */}

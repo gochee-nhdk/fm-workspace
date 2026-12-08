@@ -1,12 +1,6 @@
 const dns = require('dns').promises;
 const net = require('net');
-let _nodemailer = null;
-function getNodemailer() {
-  if (!_nodemailer) {
-    _nodemailer = require('nodemailer');
-  }
-  return _nodemailer;
-}
+const nodemailer = require('nodemailer');
 const { z } = require('zod');
 const { getDb } = require('../_lib/db');
 const { encryptSecret, decryptSecret, maskSecret } = require('../_lib/crypto');
@@ -19,13 +13,12 @@ const {
   verifyAuth,
 } = require('../_lib/http');
 
-const ALLOWED_SMTP_PORTS = new Set([465, 587, 2525]);
-const SMTP_OVERALL_DEADLINE_MS = 8500;
+const ALLOWED_SMTP_PORTS = new Set([25, 465, 587, 2525]);
 
 const smtpPortSchema = z.coerce
   .number()
   .int()
-  .refine((p) => ALLOWED_SMTP_PORTS.has(p), 'Cổng SMTP không được hỗ trợ (chỉ chấp nhận 465, 587, 2525)');
+  .refine((p) => ALLOWED_SMTP_PORTS.has(p), 'Cổng SMTP không được hỗ trợ (chỉ chấp nhận 25, 465, 587, 2525)');
 
 const smtpHostSchema = z
   .string()
@@ -116,7 +109,7 @@ async function assertSafeSmtpHost(host) {
     if (isPrivateOrReservedIp(normalized)) {
       return { safe: false, reason: 'Không cho phép kết nối tới địa chỉ IP nội bộ.' };
     }
-    return { safe: true, resolvedIp: normalized, servername: normalized };
+    return { safe: true };
   }
 
   try {
@@ -129,44 +122,30 @@ async function assertSafeSmtpHost(host) {
         return { safe: false, reason: 'Máy chủ SMTP trỏ tới địa chỉ mạng nội bộ không được phép.' };
       }
     }
-    const ipv4 = records.find((r) => net.isIPv4(r.address));
-    const resolvedIp = (ipv4 || records[0]).address;
-    return { safe: true, resolvedIp, servername: normalized };
+    return { safe: true };
   } catch (_) {
     return { safe: false, reason: 'Không thể phân giải tên miền máy chủ SMTP.' };
   }
 }
 
-function buildTransporter(host, port, secure, user, pass, timeoutMs = 4500, resolvedIp = null) {
-  const nodemailer = getNodemailer();
-  const targetHost = resolvedIp || host;
-  const tlsConfig = {
-    rejectUnauthorized: true,
-    minVersion: 'TLSv1.2',
-    ...(resolvedIp && !net.isIP(host) ? { servername: host } : {}),
-  };
+function buildTransporter(host, port, secure, user, pass, timeoutMs = 8000) {
   return nodemailer.createTransport({
-    host: targetHost,
+    host,
     port,
     secure,
-    requireTLS: !secure,
     auth: { user, pass },
-    tls: tlsConfig,
+    tls: { rejectUnauthorized: true, minVersion: 'TLSv1.2' },
     connectionTimeout: timeoutMs,
-    greetingTimeout: Math.min(timeoutMs, 4000),
-    socketTimeout: timeoutMs + 1500,
+    greetingTimeout: Math.min(timeoutMs, 6000),
+    socketTimeout: timeoutMs + 2000,
   });
 }
 
-async function verifySmtpConnection(host, primaryPort, user, pass, resolvedIp = null) {
+async function verifySmtpConnection(host, primaryPort, user, pass) {
   let lastErr = null;
-  const deadline = Date.now() + SMTP_OVERALL_DEADLINE_MS;
   const ports = [primaryPort, primaryPort === 465 ? 587 : 465];
   for (const p of ports) {
-    const remaining = deadline - Date.now();
-    if (remaining <= 1000) break;
-    const perAttemptTimeout = Math.min(4200, Math.max(1500, remaining - 300));
-    const t = buildTransporter(host, p, p === 465, user, pass, perAttemptTimeout, resolvedIp);
+    const t = buildTransporter(host, p, p === 465, user, pass, 8000);
     try {
       await t.verify();
       return { ok: true, port: p };
@@ -293,7 +272,7 @@ async function handleNotificationsRoute(req, res, pathname) {
     const isGmail = smtpHost.includes('gmail') || cleanUser.includes('@gmail.com');
     const primaryPort = parsed.data.port || (isGmail ? 465 : 587);
 
-    const check = await verifySmtpConnection(smtpHost, primaryPort, cleanUser, cleanPass, hostCheck.resolvedIp);
+    const check = await verifySmtpConnection(smtpHost, primaryPort, cleanUser, cleanPass);
     if (check.ok) {
       return res.status(200).json({
         success: true,
@@ -333,7 +312,7 @@ async function handleNotificationsRoute(req, res, pathname) {
     const primaryPort = parsed.data.port || (isGmail ? 465 : 587);
     const senderName = sanitizeHeaderValue(parsed.data.senderName || 'Trợ Lý Thu Mua • Farmers Market');
 
-    const check = await verifySmtpConnection(smtpHost, primaryPort, cleanUser, cleanPass, hostCheck.resolvedIp);
+    const check = await verifySmtpConnection(smtpHost, primaryPort, cleanUser, cleanPass);
     if (!check.ok) {
       return res.status(400).json({
         success: false,
@@ -420,19 +399,6 @@ async function handleNotificationsRoute(req, res, pathname) {
     const cleanUser = sanitizeHeaderValue(String(activeConfig.user));
     const cleanTo = sanitizeHeaderValue(to);
     const cleanPass = String(activeConfig.pass).trim().replace(/\s+/g, '');
-
-    // Prevent shared server SMTP relay abuse: fallback server SMTP can only send to the authenticated user's own email
-    if (!passedConfig && activeConfig.isPersonal === false) {
-      const authEmail = String(auth.user?.email || '').trim().toLowerCase();
-      if (!authEmail || cleanTo.toLowerCase() !== authEmail) {
-        return sendError(
-          res,
-          403,
-          'Forbidden',
-          'Cấu hình SMTP mặc định của hệ thống chỉ hỗ trợ gửi thông báo tới chính email tài khoản của bạn. Vui lòng kết nối SMTP cá nhân để gửi tới địa chỉ khác.'
-        );
-      }
-    }
     const smtpHost = activeConfig.host || 'smtp.gmail.com';
     const hostCheck = await assertSafeSmtpHost(smtpHost);
     if (!hostCheck.safe) {
@@ -470,21 +436,9 @@ async function handleNotificationsRoute(req, res, pathname) {
     `;
 
     let lastSendErr = null;
-    const sendDeadline = Date.now() + SMTP_OVERALL_DEADLINE_MS;
     const ports = [primaryPort, primaryPort === 465 ? 587 : 465];
     for (const p of ports) {
-      const remaining = sendDeadline - Date.now();
-      if (remaining <= 1000) break;
-      const perAttemptTimeout = Math.min(4500, Math.max(1500, remaining - 300));
-      const transporter = buildTransporter(
-        smtpHost,
-        p,
-        p === 465,
-        cleanUser,
-        cleanPass,
-        perAttemptTimeout,
-        hostCheck.resolvedIp
-      );
+      const transporter = buildTransporter(smtpHost, p, p === 465, cleanUser, cleanPass, 10000);
       try {
         await transporter.sendMail({
           from: { name: senderName, address: cleanUser },

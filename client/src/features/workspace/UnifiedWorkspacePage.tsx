@@ -386,24 +386,12 @@ export const UnifiedWorkspacePage: React.FC = () => {
     }
   }, [activeTab]);
 
-  const isExportingRef = useRef(false);
   const handleExport = useCallback(() => {
-    if (isExportingRef.current) return;
-    isExportingRef.current = true;
     const dataset = activeTab === 'links' ? 'LINK' : activeTab === 'accounts' ? 'ACCOUNT' : 'STORE';
-    const toastId = toast.loading('Đang tạo file Excel...');
-    excelService
-      .exportDataset(dataset)
-      .then(() => {
-        toast.success('Đã xuất file Excel thành công!', { id: toastId });
-      })
-      .catch((err) => {
-        console.error('Lỗi khi xuất Excel:', err);
-        toast.error('Không thể xuất file Excel. Vui lòng thử lại.', { id: toastId });
-      })
-      .finally(() => {
-        isExportingRef.current = false;
-      });
+    excelService.exportDataset(dataset).catch((err) => {
+      console.error('Lỗi khi xuất Excel:', err);
+      toast.error('Không thể xuất file Excel. Vui lòng thử lại.');
+    });
   }, [activeTab]);
 
   const resultCount =

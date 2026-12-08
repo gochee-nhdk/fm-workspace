@@ -3,7 +3,6 @@ import { api } from '@/lib/api';
 import { backupService } from '@/services/backupService';
 import { switchDatabaseUser, idbGetAll, STORES } from '@/services/storage/indexedDb';
 import { dataService } from '@/services/dataService';
-import { revokeAllCachedAttachmentUrls } from '@/services/attachmentService';
 import { useNoteStore } from './note-store';
 
 export interface User {
@@ -208,7 +207,6 @@ export const useAuthStore = create<AuthState>((set, get) => {
         localStorage.removeItem('user');
       }
       set({ token: null, user: null, authMode: 'local', isAuthenticated: false });
-      revokeAllCachedAttachmentUrls();
       await switchDatabaseUser(null);
       await reloadWorkspaceStores();
       if (typeof window !== 'undefined') {
@@ -263,8 +261,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
                 isAuthenticated: false,
                 isLoading: false,
               });
-              revokeAllCachedAttachmentUrls();
-      await switchDatabaseUser(null);
+              await switchDatabaseUser(null);
               await reloadWorkspaceStores();
             }
           }

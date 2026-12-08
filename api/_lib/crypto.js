@@ -77,14 +77,14 @@ function verifyPassword(password, storedHash) {
   return crypto.timingSafeEqual(expectedBuf, actualBuf);
 }
 
-// Constant-time dummy check to mitigate timing-based user enumeration (precomputed static hash — zero cold-start scrypt cost)
-const DUMMY_SCRYPT_HASH =
-  'scrypt:00112233445566778899aabbccddeeff:' +
-  '0000000000000000000000000000000000000000000000000000000000000000' +
-  '0000000000000000000000000000000000000000000000000000000000000000';
+// Constant-time dummy check to mitigate timing-based user enumeration (lazy-initialized)
+let dummyScryptHash = null;
 function dummyPasswordCheck(password) {
   try {
-    verifyPassword(password || 'dummy', DUMMY_SCRYPT_HASH);
+    if (!dummyScryptHash) {
+      dummyScryptHash = hashPassword('dummy_constant_time_password_2026');
+    }
+    verifyPassword(password || 'dummy', dummyScryptHash);
   } catch (_) {}
 }
 

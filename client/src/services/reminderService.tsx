@@ -346,9 +346,7 @@ class ReminderService {
     this.isChecking = true;
 
     try {
-      // Read from in-memory Zustand store to avoid running DOMPurify + IDB + localStorage.setItem every 20s
-      const storeNotes = useNoteStore.getState().notes;
-      const notes = storeNotes.length > 0 ? storeNotes : await noteService.getAllNotes();
+      const notes = await noteService.getAllNotes();
       const now = Date.now();
 
       for (const note of notes) {
@@ -377,17 +375,11 @@ class ReminderService {
               }
             }
             if (updated) {
-              const updatedTaskReminders = note.taskReminders.map((t) => ({ ...t }));
               await noteService.saveNote({
                 id: note.id,
-                taskReminders: updatedTaskReminders,
+                taskReminders: note.taskReminders,
               });
-              // Patch store surgically instead of full loadNotes() reload to avoid clobbering active typing
-              useNoteStore.setState((state) => ({
-                notes: state.notes.map((n) =>
-                  n.id === note.id ? { ...n, taskReminders: updatedTaskReminders } : n
-                ),
-              }));
+              await useNoteStore.getState().loadNotes().catch(() => {});
             }
           }
         } catch (noteErr) {
@@ -409,12 +401,7 @@ class ReminderService {
       id: note.id,
       reminderCompleted: true,
     });
-    // Patch store surgically instead of full loadNotes() reload
-    useNoteStore.setState((state) => ({
-      notes: state.notes.map((n) =>
-        n.id === note.id ? { ...n, reminderCompleted: true } : n
-      ),
-    }));
+    await useNoteStore.getState().loadNotes().catch(() => {});
 
     playAppleChime();
 

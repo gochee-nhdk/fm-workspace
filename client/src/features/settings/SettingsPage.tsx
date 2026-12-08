@@ -1,5 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   SFGearshapeFill,
   SFPaintpalette,
@@ -13,7 +12,6 @@ import { backupService } from '@/services/backupService';
 import { persistentStorage, StorageStatus } from '@/services/storage/persistentStorage';
 import { autoBackupManager } from '@/services/autoBackupManager';
 import { SegmentedNavigation } from '@/components/ui/SegmentedNavigation';
-import { ErrorBoundary } from '@/components/ui/error-boundary';
 import { useDirectionalTab } from '@/lib/motion';
 import { BackupTab, type WorkspaceCounts } from './components/BackupTab';
 import { ShieldTab } from './components/ShieldTab';
@@ -25,25 +23,7 @@ const SETTINGS_TABS = ['backup', 'shield', 'smtp', 'ai', 'appearance'] as const;
 type SettingsTab = (typeof SETTINGS_TABS)[number];
 
 export const SettingsPage: React.FC = () => {
-  const [searchParams, setSearchParams] = useSearchParams();
-  const initialTab = (SETTINGS_TABS.includes(searchParams.get('tab') as SettingsTab)
-    ? (searchParams.get('tab') as SettingsTab)
-    : 'backup');
-  const [activeTab, setActiveTabState] = useState<SettingsTab>(initialTab);
-  const setActiveTab = useCallback(
-    (tab: SettingsTab) => {
-      setActiveTabState(tab);
-      setSearchParams({ tab }, { replace: true });
-    },
-    [setSearchParams]
-  );
-  const isMountedRef = useRef(true);
-  useEffect(() => {
-    isMountedRef.current = true;
-    return () => {
-      isMountedRef.current = false;
-    };
-  }, []);
+  const [activeTab, setActiveTab] = useState<SettingsTab>('backup');
   const { animationClass } = useDirectionalTab(activeTab, SETTINGS_TABS);
 
   const [counts, setCounts] = useState<WorkspaceCounts>({
@@ -155,45 +135,35 @@ export const SettingsPage: React.FC = () => {
       <div className="max-w-4xl mx-auto mt-6">
         <div className="relative">
           <div className={activeTab === 'backup' ? `${animationClass} block` : 'hidden'}>
-            <ErrorBoundary>
-              <BackupTab
-                counts={counts}
-                storageBytes={storageBytes}
-                onRefreshStats={loadStats}
-                onRefreshSyncStatus={loadStorageAndSyncStatus}
-              />
-            </ErrorBoundary>
+            <BackupTab
+              counts={counts}
+              storageBytes={storageBytes}
+              onRefreshStats={loadStats}
+              onRefreshSyncStatus={loadStorageAndSyncStatus}
+            />
           </div>
 
           <div className={activeTab === 'shield' ? `${animationClass} block` : 'hidden'}>
-            <ErrorBoundary>
-              <ShieldTab
-                storageStatus={storageStatus}
-                serverHistory={serverHistory}
-                lastAutoBackupTime={lastAutoBackupTime}
-                isAutoSyncing={isAutoSyncing}
-                onRefreshStats={loadStats}
-                onRefreshSyncStatus={loadStorageAndSyncStatus}
-              />
-            </ErrorBoundary>
+            <ShieldTab
+              storageStatus={storageStatus}
+              serverHistory={serverHistory}
+              lastAutoBackupTime={lastAutoBackupTime}
+              isAutoSyncing={isAutoSyncing}
+              onRefreshStats={loadStats}
+              onRefreshSyncStatus={loadStorageAndSyncStatus}
+            />
           </div>
 
           <div className={activeTab === 'smtp' ? `${animationClass} block` : 'hidden'}>
-            <ErrorBoundary>
-              <SmtpTab />
-            </ErrorBoundary>
+            <SmtpTab />
           </div>
 
           <div className={activeTab === 'ai' ? `${animationClass} block` : 'hidden'}>
-            <ErrorBoundary>
-              <AiKeysTab />
-            </ErrorBoundary>
+            <AiKeysTab />
           </div>
 
           <div className={activeTab === 'appearance' ? `${animationClass} block` : 'hidden'}>
-            <ErrorBoundary>
-              <AppearanceTab />
-            </ErrorBoundary>
+            <AppearanceTab />
           </div>
         </div>
       </div>

@@ -730,7 +730,7 @@ export const freeTranslate = async (text: string, targetLang: 'vi' | 'en'): Prom
   // Primary endpoint: Google Translate single endpoint
   try {
     const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${targetLang}&dt=t&q=${encodeURIComponent(trimmed)}`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+    const res = await fetch(url);
     if (res.ok) {
       const data = await res.json();
       if (Array.isArray(data) && Array.isArray(data[0])) {
@@ -745,7 +745,7 @@ export const freeTranslate = async (text: string, targetLang: 'vi' | 'en'): Prom
   // Secondary endpoint: Google Translate client5 endpoint fallback
   try {
     const url2 = `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=${targetLang}&q=${encodeURIComponent(trimmed)}`;
-    const res2 = await fetch(url2, { signal: AbortSignal.timeout(8000) });
+    const res2 = await fetch(url2);
     if (res2.ok) {
       const data2 = await res2.json();
       if (Array.isArray(data2) && data2[0]) {

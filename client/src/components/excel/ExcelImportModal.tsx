@@ -14,7 +14,6 @@ import { Badge } from '@/components/ui/badge';
 import { CloseButton } from '@/components/ui/close-button';
 import { AppleLiquidDialog } from '@/components/ui/AppleLiquidDialog';
 import { excelService } from '@/services/excelService';
-import { formatUserError } from '@/lib/utils';
 import { ImportPreviewResult, DuplicateStrategy } from '@/types/workspace';
 import toast from 'react-hot-toast';
 
@@ -54,13 +53,6 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
     onClose();
   };
 
-  // Ensure modal always resets cleanly when closed externally (e.g. via onSuccess)
-  React.useEffect(() => {
-    if (!isOpen) {
-      handleReset();
-    }
-  }, [isOpen]);
-
   const processFile = async (file: File) => {
     const validExts = ['.xlsx', '.xls', '.csv'];
     const hasValidExt = validExts.some((ext) => file.name.toLowerCase().endsWith(ext));
@@ -77,7 +69,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
       setStep('preview');
     } catch (err: any) {
       console.error('Error reading excel file:', err);
-      toast.error(formatUserError(err, 'Không thể đọc file. Vui lòng kiểm tra lại định dạng Excel.'));
+      toast.error(`Không thể đọc file: ${err.message || 'File không đúng định dạng Excel'}`);
     } finally {
       setLoading(false);
     }
@@ -134,16 +126,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
   };
 
   const handleConfirmImport = async () => {
-    if (!previewData || loading) return;
-
-    const totalValid = previewData.sheets.reduce(
-      (acc, s) => (s.targetDataset !== 'IGNORE' ? acc + s.validCount : acc),
-      0
-    );
-    if (totalValid === 0) {
-      toast.error('Không có dòng dữ liệu hợp lệ nào để nhập. Vui lòng kiểm tra lại cấu hình sheet.');
-      return;
-    }
+    if (!previewData) return;
 
     try {
       setStep('importing');
@@ -158,12 +141,11 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
         `Import thành công! Đã nạp ${totalImported} bản ghi (${result.importedLinks} links, ${result.importedAccounts} tài khoản, ${result.importedStores} cửa hàng).`
       );
 
-      handleReset();
       onSuccess();
-      onClose();
+      handleClose();
     } catch (err: any) {
       console.error('Import error:', err);
-      toast.error(formatUserError(err, 'Lỗi khi nhập dữ liệu vào cơ sở dữ liệu.'));
+      toast.error(`Lỗi khi import: ${err.message || 'Không thể ghi vào cơ sở dữ liệu'}`);
       setStep('preview');
     } finally {
       setLoading(false);

@@ -3,13 +3,6 @@ import { createPortal } from 'react-dom';
 import { cn } from '@/lib/utils';
 import { motionTokens } from '@/lib/motion';
 import { useAnimatedPresence } from '@/hooks/useAnimatedPresence';
-import {
-  pushOverlay,
-  popOverlay,
-  isTopOverlay,
-  acquireBodyScrollLock,
-  releaseBodyScrollLock,
-} from '@/lib/modalStack';
 
 export interface AppleLiquidDialogProps {
   isOpen: boolean;
@@ -50,7 +43,6 @@ export const AppleLiquidDialog: React.FC<AppleLiquidDialogProps> = ({
   const lastChildrenRef = useRef<React.ReactNode | null>(null);
   const dialogPanelRef = useRef<HTMLDivElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
-  const overlayTokenRef = useRef<symbol>(Symbol('AppleLiquidDialog'));
 
   const handleClose = useCallback(() => {
     if (isExiting) return;
@@ -62,13 +54,12 @@ export const AppleLiquidDialog: React.FC<AppleLiquidDialogProps> = ({
     lastChildrenRef.current = typeof children === 'function' ? children({ handleClose, isClosing: false }) : children;
   }
 
-  // Save/restore focus and ref-counted body scroll lock while dialog is rendered
+  // Save/restore focus and lock body scroll while dialog is rendered
   useEffect(() => {
     if (!shouldRender) return;
-    const token = overlayTokenRef.current;
-    pushOverlay(token);
     previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    acquireBodyScrollLock();
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
 
     // Move focus inside dialog if nothing inside already has focus
     const panel = dialogPanelRef.current;
@@ -77,8 +68,7 @@ export const AppleLiquidDialog: React.FC<AppleLiquidDialogProps> = ({
     }
 
     return () => {
-      popOverlay(token);
-      releaseBodyScrollLock();
+      document.body.style.overflow = prevOverflow;
       const prevEl = previousFocusRef.current;
       if (prevEl && prevEl.isConnected) {
         prevEl.focus({ preventScroll: true });
@@ -87,12 +77,10 @@ export const AppleLiquidDialog: React.FC<AppleLiquidDialogProps> = ({
     };
   }, [shouldRender]);
 
-  // Escape key handler (topmost dialog only) + Tab focus trap
+  // Escape key handler + Tab focus trap
   useEffect(() => {
     if (!shouldRender || isExiting) return;
-    const token = overlayTokenRef.current;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (!isTopOverlay(token)) return;
       if (e.key === 'Escape' && closeOnEsc) {
         e.preventDefault();
         e.stopPropagation();

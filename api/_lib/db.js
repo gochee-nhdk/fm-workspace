@@ -116,12 +116,6 @@ async function ensureSchema() {
 
       CREATE INDEX IF NOT EXISTS idx_user_settings_user_key
         ON user_settings(user_id, setting_key);
-
-      CREATE INDEX IF NOT EXISTS idx_users_google_id
-        ON users(google_id);
-
-      CREATE INDEX IF NOT EXISTS idx_revoked_tokens_expires
-        ON revoked_tokens(expires_at);
     `);
   })().catch((err) => {
     schemaReadyPromise = null;
@@ -137,7 +131,7 @@ async function getDb() {
 }
 
 async function checkDbHealth() {
-  const client = getDbClient();
+  const client = await getDb();
   await client.execute('SELECT 1 AS ok');
   return {
     connected: true,

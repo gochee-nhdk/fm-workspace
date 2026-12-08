@@ -5,7 +5,7 @@ import { toggleThemeWithIris } from '@/lib/themeTransition';
 import { useAppleTabSpring } from '@/lib/motion';
 
 export const ThemeSegmentedControl: React.FC = React.memo(() => {
-  const theme = useUiStore((s) => s.theme);
+  const { theme } = useUiStore();
   const themeTrackRef = useRef<HTMLDivElement>(null);
   const themePillRef = useRef<HTMLDivElement>(null);
 

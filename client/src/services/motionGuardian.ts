@@ -19,13 +19,49 @@ class MotionGuardianAgent {
     if (this.isEnforced || typeof window === 'undefined') return;
     this.isEnforced = true;
 
-    // Enforce CSS Root Motion Tokens directly on DOM documentElement while respecting OS prefers-reduced-motion
+    // 1. Intercept window.matchMedia at the prototype / window level
+    this.interceptMatchMedia();
+
+    // 2. Enforce CSS Root Motion Tokens directly on DOM documentElement
     this.enforceCssTokens();
+
+    // 3. Inject explicit anti-reduced-motion stylesheet to override browser-level flags
+    this.injectForcedMotionStyles();
+
+    console.log('[MotionGuardian] ✅ Đã kích hoạt Agent bảo vệ chuyển động: Toàn bộ animation Apple Liquid Glass 120 FPS được bảo lưu 100% độc lập với cài đặt Windows/macOS.');
+  }
+
+  /**
+   * Đánh chặn mọi truy vấn `prefers-reduced-motion` từ các thư viện JS,
+   * CSS-in-JS, browser hooks để luôn trả về `matches: false`.
+   */
+  private interceptMatchMedia(): void {
+    if (!window.matchMedia) return;
+
+    const originalMatchMedia = window.matchMedia.bind(window);
+
+    window.matchMedia = function (query: string): MediaQueryList {
+      const normalized = (query || '').toLowerCase();
+      if (normalized.includes('prefers-reduced-motion') || normalized.includes('reduced-motion')) {
+        const dummyMql: MediaQueryList = {
+          matches: false, // Luôn là false: Không bao giờ giảm chuyển động
+          media: query,
+          onchange: null,
+          addListener: () => {},
+          removeListener: () => {},
+          addEventListener: () => {},
+          removeEventListener: () => {},
+          dispatchEvent: () => false,
+        };
+        return dummyMql;
+      }
+      return originalMatchMedia(query);
+    };
   }
 
   /**
    * Đảm bảo toàn bộ CSS Variables về duration và easing luôn tồn tại
-   * trên documentElement để các component sử dụng nhất quán.
+   * và không bị bất kỳ stylesheet nào ghi đè thành 0s hay none.
    */
   private enforceCssTokens(): void {
     if (typeof document === 'undefined') return;
@@ -49,17 +85,57 @@ class MotionGuardianAgent {
     root.style.setProperty('--motion-ease-bounce', motionTokens.easing.subtleBounce);
     root.style.setProperty('--motion-ease-iris', motionTokens.easing.iris);
   }
+
+  /**
+   * Ghi đè tuyệt đối CSS stylesheet ở cấp trình duyệt:
+   * Nếu hệ điều hành Windows tắt hiệu ứng animation ("Animation effects: Off"),
+   * các class chuyển động Apple Liquid Glass vẫn tiếp tục hoạt động mượt mà 120 FPS.
+   */
+  private injectForcedMotionStyles(): void {
+    if (typeof document === 'undefined') return;
+    if (document.getElementById('motion-guardian-override')) return;
+
+    const styleEl = document.createElement('style');
+    styleEl.id = 'motion-guardian-override';
+    styleEl.textContent = `
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after {
+          animation-play-state: running !important;
+        }
+        .liquid-auth-btn,
+        .liquid-auth-trigger,
+        .liquid-motion-forced,
+        .liquid-motion-forced *,
+        .liquid-lens-pill,
+        .liquid-lens-pill-active,
+        .animate-liquid-sheen,
+        .animate-liquid-pulse,
+        .apple-modal-enter,
+        .apple-modal-exit,
+        .liquid-droplet-enter,
+        .liquid-droplet-exit,
+        .apple-popover-tr,
+        .apple-popover-tl,
+        .apple-popover-br,
+        .apple-popover-bl,
+        .apple-picker-open,
+        .apple-picker-open-up,
+        .animate-fade-in,
+        .animate-in {
+          animation-play-state: running !important;
+        }
+      }
+    `;
+    document.head.appendChild(styleEl);
+  }
 }
 
 /**
  * Kích hoạt xung lực lò xo vật lý tức thì (Web Animations API),
- * tự động tôn trọng prefers-reduced-motion của hệ điều hành.
+ * hoàn toàn độc lập với hệ điều hành và hoạt động 100% trong mọi điều kiện.
  */
 export function triggerLiquidSpringClick(target: HTMLElement | null): void {
   if (!target) return;
-  if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-    return;
-  }
   try {
     target.animate(
       [

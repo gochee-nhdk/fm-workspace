@@ -168,7 +168,6 @@ export const AiKeysTab: React.FC = React.memo(() => {
   }, [isAuthenticated]);
 
   const handleAddGeminiKey = async () => {
-    if (isAddingKey) return;
     const key = newKeyInput.trim();
     if (!key) {
       toast.error('Vui lòng nhập API Key.');
@@ -320,7 +319,7 @@ export const AiKeysTab: React.FC = React.memo(() => {
     <div className="space-y-6">
       <div className="glass-material rounded-[22px] p-6 shadow-xs space-y-5">
         <div className="flex items-center justify-between pb-3.5 border-b border-[#e0e0e0] dark:border-white/10 flex-wrap gap-2">
-          <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+          <div className="flex items-center gap-2">
             <SFKey size={18} className="text-[#0071e3] dark:text-[#2997ff]" />
             <h3 className="text-[15px] font-semibold text-[#1d1d1f] dark:text-white">
               Cấu Hình API Key (AI Soạn Thảo &amp; OCR)
@@ -594,7 +593,7 @@ export const AiKeysTab: React.FC = React.memo(() => {
             </div>
           </div>
 
-          <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+          <div className="flex items-center gap-2">
             <div className="relative flex-1">
               <div className="absolute left-3.5 top-1/2 -translate-y-1/2 flex items-center gap-1.5 pointer-events-none">
                 <GeminiLogo className="w-4 h-4" />

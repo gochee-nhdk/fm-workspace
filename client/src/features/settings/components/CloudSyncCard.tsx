@@ -79,7 +79,7 @@ export const CloudSyncCard: React.FC<CloudSyncCardProps> = React.memo(({ onAuthC
         } finally {
           setIsSyncingAfterAuth(false);
         }
-      } else if (!useAuthStore.getState().error) {
+      } else {
         setLocalError('Không thể xác thực tài khoản. Vui lòng thử lại.');
       }
     } catch (err: any) {
@@ -94,12 +94,8 @@ export const CloudSyncCard: React.FC<CloudSyncCardProps> = React.memo(({ onAuthC
   };
 
   const handleLogout = async () => {
-    try {
-      await logout();
-      toast.success('Đã chuyển về chế độ Local-First trên thiết bị.');
-    } catch {
-      toast.error('Không thể đăng xuất lúc này. Vui lòng thử lại.');
-    }
+    toast.success('Đã chuyển về chế độ Local-First trên thiết bị.');
+    await logout();
   };
 
   return (

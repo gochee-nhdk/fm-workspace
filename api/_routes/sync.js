@@ -1,12 +1,8 @@
 const crypto = require('crypto');
 const zlib = require('zlib');
-const { promisify } = require('util');
 const { z } = require('zod');
 const { getDb } = require('../_lib/db');
 const { sendError, parseZodError, checkRateLimit, verifyAuth } = require('../_lib/http');
-
-const gzipAsync = promisify(zlib.gzip);
-const gunzipAsync = promisify(zlib.gunzip);
 
 // Vercel Hobby serverless request body limit is 4.5 MB
 const MAX_VERCEL_BODY_BYTES = 4.5 * 1024 * 1024;
@@ -24,12 +20,13 @@ const backupBodySchema = z.object({
   isEncrypted: z.boolean().optional().default(false),
 });
 
-async function decodeStoredPayload(payload, encoding) {
+function decodeStoredPayload(payload, encoding) {
   if (!payload || typeof payload !== 'string') return '';
   if (encoding === 'gzip-base64') {
     const compressedBuf = Buffer.from(payload, 'base64');
-    const out = await gunzipAsync(compressedBuf, { maxOutputLength: MAX_STORED_PAYLOAD_BYTES });
-    return out.toString('utf8');
+    return zlib
+      .gunzipSync(compressedBuf, { maxOutputLength: MAX_STORED_PAYLOAD_BYTES })
+      .toString('utf8');
   }
   return payload;
 }
@@ -97,7 +94,7 @@ async function handleSyncRoute(req, res, pathname) {
 
     if (payloadEncoding === 'gzip-base64') {
       try {
-        const decompressed = await decodeStoredPayload(rawPayloadStr, 'gzip-base64');
+        const decompressed = decodeStoredPayload(rawPayloadStr, 'gzip-base64');
         uncompressedSize = Buffer.byteLength(decompressed, 'utf8');
         if (uncompressedSize > MAX_STORED_PAYLOAD_BYTES) {
           return sendError(
@@ -120,8 +117,7 @@ async function handleSyncRoute(req, res, pathname) {
       }
     } else if (incomingBytes > 512 * 1024) {
       // Compress large plain payloads server-side to save Turso Cloud Free Tier storage
-      const compressed = await gzipAsync(Buffer.from(rawPayloadStr, 'utf8'));
-      storedPayload = compressed.toString('base64');
+      storedPayload = zlib.gzipSync(Buffer.from(rawPayloadStr, 'utf8')).toString('base64');
       storedEncoding = 'gzip-base64';
     }
 
@@ -129,40 +125,36 @@ async function handleSyncRoute(req, res, pathname) {
     const id = `backup-${crypto.randomUUID()}`;
     const now = new Date().toISOString();
 
-    await db.batch(
-      [
-        {
-          sql: `INSERT INTO user_backups (
-                  id, user_id, backup_type, device_name, checksum, item_counts, payload, encoding, is_encrypted, size_bytes, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          args: [
-            id,
-            userId,
-            backupType,
-            deviceName || 'Web Client',
-            checksum,
-            itemCountsStr,
-            storedPayload,
-            storedEncoding,
-            isEncrypted ? 1 : 0,
-            uncompressedSize,
-            now,
-          ],
-        },
-        // Retain at most 20 recent backups per user atomically
-        {
-          sql: `DELETE FROM user_backups
-                WHERE user_id = ? AND id NOT IN (
-                  SELECT id FROM user_backups
-                  WHERE user_id = ?
-                  ORDER BY created_at DESC
-                  LIMIT 20
-                )`,
-          args: [userId, userId],
-        },
+    await db.execute({
+      sql: `INSERT INTO user_backups (
+              id, user_id, backup_type, device_name, checksum, item_counts, payload, encoding, is_encrypted, size_bytes, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      args: [
+        id,
+        userId,
+        backupType,
+        deviceName || 'Web Client',
+        checksum,
+        itemCountsStr,
+        storedPayload,
+        storedEncoding,
+        isEncrypted ? 1 : 0,
+        uncompressedSize,
+        now,
       ],
-      'write'
-    );
+    });
+
+    // Retain at most 20 recent backups per user
+    await db.execute({
+      sql: `DELETE FROM user_backups
+            WHERE user_id = ? AND id NOT IN (
+              SELECT id FROM user_backups
+              WHERE user_id = ?
+              ORDER BY created_at DESC
+              LIMIT 20
+            )`,
+      args: [userId, userId],
+    });
 
     return res.status(200).json({
       success: true,
@@ -197,16 +189,9 @@ async function handleSyncRoute(req, res, pathname) {
       });
     }
 
-    const etag = `"${latest.checksum}"`;
-    res.setHeader('ETag', etag);
-    const ifNoneMatch = String(req.headers['if-none-match'] || '').trim();
-    if (ifNoneMatch && (ifNoneMatch === etag || ifNoneMatch === latest.checksum)) {
-      return res.status(304).end();
-    }
-
     let decodedPayload;
     try {
-      decodedPayload = await decodeStoredPayload(latest.payload, latest.encoding);
+      decodedPayload = decodeStoredPayload(latest.payload, latest.encoding);
     } catch (_) {
       return sendError(res, 500, 'BackupDecodeError', 'Không thể giải mã bản sao lưu mới nhất.');
     }
@@ -284,7 +269,7 @@ async function handleSyncRoute(req, res, pathname) {
 
     let decodedPayload;
     try {
-      decodedPayload = await decodeStoredPayload(target.payload, target.encoding);
+      decodedPayload = decodeStoredPayload(target.payload, target.encoding);
     } catch (_) {
       return sendError(res, 500, 'BackupDecodeError', 'Không thể giải mã bản sao lưu được yêu cầu.');
     }
