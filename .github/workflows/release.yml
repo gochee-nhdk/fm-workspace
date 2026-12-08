@@ -31,7 +31,7 @@ jobs:
       - name: Package Vercel Full-Stack Release
         run: |
           mkdir -p release-pkg
-          cp -r api dist package.json vercel.json .env.example release-pkg/
+          cp -r api client/dist package.json vercel.json .env.example release-pkg/
           cd release-pkg && zip -r ../FM-Workspace-Release.zip . && cd ..
           sha256sum FM-Workspace-Release.zip > checksums.sha256
 
