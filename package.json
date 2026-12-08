@@ -14,7 +14,7 @@
     "install:all": "npm install && npm --prefix client install --legacy-peer-deps",
     "dev": "npm --prefix client run dev",
     "dev:client": "npm --prefix client run dev",
-    "build": "npm --prefix client run build",
+    "build": "node scripts/build-vercel.cjs",
     "build:client": "npm --prefix client run build",
     "lint": "npm --prefix client run lint",
     "test": "npm --prefix client test",
