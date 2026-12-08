@@ -535,7 +535,8 @@ async function importFullBackup(
   progress('Đang nhập Ghi chú & Danh sách việc cần làm (To-do)...');
   for (const note of payload.notes ?? []) {
     try {
-      const cleanContent = sanitizeNoteHTML(note.content || (note.noteType === 'checklist' ? '<p><br></p>' : ''));
+      const isChecklist = note.noteType === 'checklist';
+      const cleanContent = sanitizeNoteHTML(note.content || (isChecklist ? '<p><br></p>' : ''));
       const cleanChecklist = note.checklistContent || '';
 
       const dup = existingNotes.find((e) => e.id === note.id);

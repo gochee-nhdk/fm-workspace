@@ -1,4 +1,4 @@
-import XLSX from 'xlsx-js-style';
+import type XLSXType from 'xlsx-js-style';
 import {
   LinkItem,
   AccountItem,
@@ -11,6 +11,20 @@ import { idbGetAll, idbBulkPut, idbPut, STORES } from './storage/indexedDb';
 import { dataService } from './dataService';
 import { noteService } from './noteService';
 import { sanitizeUrl } from '@/lib/utils';
+
+let _xlsxModule: typeof XLSXType | null = null;
+async function loadXlsx(): Promise<typeof XLSXType> {
+  if (_xlsxModule) return _xlsxModule;
+  const mod = await import('xlsx-js-style');
+  _xlsxModule = (mod.default ?? mod) as typeof XLSXType;
+  return _xlsxModule;
+}
+function getLoadedXlsx(): typeof XLSXType {
+  if (!_xlsxModule) {
+    throw new Error('Thư viện Excel chưa được khởi tạo. Vui lòng thử lại.');
+  }
+  return _xlsxModule;
+}
 
 const MAX_EXCEL_FILE_BYTES = 25 * 1024 * 1024; // 25 MB safety ceiling
 
@@ -107,8 +121,9 @@ export interface ExtractedSheetData {
 }
 
 // Smart Header Sniffing: searches first 12 rows for the row containing true column names
-export const extractStructuredRows = (worksheet: XLSX.WorkSheet): ExtractedSheetData => {
+export const extractStructuredRows = (worksheet: XLSXType.WorkSheet): ExtractedSheetData => {
   if (!worksheet) return { headers: [], rows: [], detectedHeaderRowIndex: 0 };
+  const XLSX = getLoadedXlsx();
   const grid: any[][] = XLSX.utils.sheet_to_json(worksheet, { header: 1, defval: '' });
   if (!grid || grid.length === 0) return { headers: [], rows: [], detectedHeaderRowIndex: 0 };
 
@@ -177,7 +192,7 @@ interface ColWidthRule {
 export const calculateAutoFitCols = (
   rows: Record<string, any>[],
   rules: Record<string, ColWidthRule> = {}
-): XLSX.ColInfo[] => {
+): XLSXType.ColInfo[] => {
   if (!rows || rows.length === 0) return [];
   const keys = Object.keys(rows[0]);
 
@@ -203,7 +218,7 @@ export const calculateAutoFitCols = (
 
 // Formats a worksheet with executive Apple-grade styling: bold headers with fill, full borders, zebra striping, auto column widths, freeze panes, autofilter
 export const applyWorksheetStyles = (
-  ws: XLSX.WorkSheet,
+  ws: XLSXType.WorkSheet,
   rows: Record<string, any>[],
   colRules: Record<string, ColWidthRule> = {}
 ) => {
@@ -223,6 +238,7 @@ export const applyWorksheetStyles = (
 
   // 5. Apply full cell styling (borders, bold headers, fills, alignments)
   if (!ws['!ref']) return;
+  const XLSX = getLoadedXlsx();
   const range = XLSX.utils.decode_range(ws['!ref']);
 
   const thinBorder = {
@@ -309,10 +325,11 @@ export const applyWorksheetStyles = (
 
 class ExcelService {
   // Read and parse uploaded file into SheetJS workbook
-  async readWorkbook(file: File): Promise<XLSX.WorkBook> {
+  async readWorkbook(file: File): Promise<XLSXType.WorkBook> {
     if (file.size > MAX_EXCEL_FILE_BYTES) {
       throw new Error(`File Excel quá lớn (${(file.size / (1024 * 1024)).toFixed(1)} MB). Giới hạn tối đa là 25 MB.`);
     }
+    const XLSX = await loadXlsx();
     const arrayBuffer = await file.arrayBuffer();
     return XLSX.read(arrayBuffer, { type: 'array' });
   }
@@ -767,6 +784,7 @@ class ExcelService {
   // ==================== EXPORT EXCEL (ENHANCED & PROFESSIONAL) ====================
   // Export single dataset to .xlsx with auto-fit columns and filters
   async exportDataset(dataset: 'LINK' | 'ACCOUNT' | 'STORE', options: { maskPasswords?: boolean } = {}): Promise<void> {
+    const XLSX = await loadXlsx();
     const wb = XLSX.utils.book_new();
 
     if (dataset === 'LINK') {
@@ -838,7 +856,8 @@ class ExcelService {
   }
 
   // Download empty template file for offline data entry
-  downloadTemplate(): void {
+  async downloadTemplate(): Promise<void> {
+    const XLSX = await loadXlsx();
     const wb = XLSX.utils.book_new();
 
     const sampleLinks = [
@@ -869,6 +888,7 @@ class ExcelService {
 
   // Export full workspace to a multi-sheet workbook with Cover Summary + auto-fit columns
   async exportFullWorkspace(options: { maskPasswords?: boolean } = {}): Promise<void> {
+    const XLSX = await loadXlsx();
     const wb = XLSX.utils.book_new();
 
     const [links, accounts, stores, allNotes] = await Promise.all([

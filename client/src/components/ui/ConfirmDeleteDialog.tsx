@@ -3,6 +3,8 @@ import { SFExclamationmarkTriangleFill, SFTrash } from 'sf-symbols-lib';
 import { Button } from './button';
 import { CloseButton } from '@/components/ui/close-button';
 import { AppleLiquidDialog } from '@/components/ui/AppleLiquidDialog';
+import { formatUserError } from '@/lib/utils';
+import toast from 'react-hot-toast';
 
 interface ConfirmDeleteDialogProps {
   isOpen: boolean;
@@ -50,6 +52,7 @@ export const ConfirmDeleteDialog: React.FC<ConfirmDeleteDialogProps> = ({
       if (onCancel) onCancel();
     } catch (err) {
       console.error(err);
+      toast.error(formatUserError(err, 'Không thể xóa mục này. Vui lòng thử lại.'));
     } finally {
       setInternalLoading(false);
     }

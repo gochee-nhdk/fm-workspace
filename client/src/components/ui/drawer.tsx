@@ -4,6 +4,13 @@ import { cn } from '@/lib/utils';
 import { CloseButton } from '@/components/ui/close-button';
 import { motionTokens } from '@/lib/motion';
 import { useAnimatedPresence } from '@/hooks/useAnimatedPresence';
+import {
+  pushOverlay,
+  popOverlay,
+  isTopOverlay,
+  acquireBodyScrollLock,
+  releaseBodyScrollLock,
+} from '@/lib/modalStack';
 
 export interface DrawerProps {
   isOpen: boolean;
@@ -37,12 +44,15 @@ export const Drawer: React.FC<DrawerProps> = ({
     onClose();
   }, [isExiting, onClose]);
 
-  // Save/restore focus and lock body scroll while drawer is open
+  const overlayTokenRef = useRef<symbol>(Symbol('Drawer'));
+
+  // Save/restore focus and ref-counted body scroll lock while drawer is open
   useEffect(() => {
     if (!shouldRender) return;
+    const token = overlayTokenRef.current;
+    pushOverlay(token);
     previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    acquireBodyScrollLock();
 
     const panel = drawerPanelRef.current;
     if (panel && !panel.contains(document.activeElement)) {
@@ -50,7 +60,8 @@ export const Drawer: React.FC<DrawerProps> = ({
     }
 
     return () => {
-      document.body.style.overflow = prevOverflow;
+      popOverlay(token);
+      releaseBodyScrollLock();
       const prevEl = previousFocusRef.current;
       if (prevEl && prevEl.isConnected) {
         prevEl.focus({ preventScroll: true });
@@ -59,10 +70,12 @@ export const Drawer: React.FC<DrawerProps> = ({
     };
   }, [shouldRender]);
 
-  // Escape key listener + Tab focus trap
+  // Escape key listener (topmost overlay only) + Tab focus trap
   useEffect(() => {
     if (!shouldRender || isExiting) return;
+    const token = overlayTokenRef.current;
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (!isTopOverlay(token)) return;
       if (e.key === 'Escape') {
         if (document.querySelector('[role="listbox"]')) {
           return;

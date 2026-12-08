@@ -231,8 +231,18 @@ export const useNoteStore = create<NoteStoreState>((set, get) => ({
         activeChecklistId: validChecklistId,
         activeNoteId: activeNoteId || validTextId || validChecklistId,
       });
+    } else if (get().loading || loadNotesPromise) {
+      // Notes are still loading from IndexedDB on startup — open window and wait instead of creating a junk note
+      set({ isOpen: true, isMinimized: false });
+      const pending = loadNotesPromise || get().loadNotes();
+      void pending.then(() => {
+        const after = get().notes;
+        if (after.length === 0) {
+          void get().createNote().catch((err) => console.warn('Auto-create note failed:', err));
+        }
+      });
     } else {
-      // If no notes exist, auto-create one
+      // If no notes exist after load, auto-create one
       void get().createNote().catch((err) => {
         console.warn('Auto-create note failed:', err);
       });

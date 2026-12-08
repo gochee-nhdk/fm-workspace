@@ -3,16 +3,17 @@ import { useNoteStore } from '@/stores/note-store';
 import { SFSquareAndPencil } from 'sf-symbols-lib';
 
 export const QuickNoteFloatingButton: React.FC = () => {
-  const { isOpen, isMinimized, toggleNote, notes } = useNoteStore();
+  const isOpen = useNoteStore((s) => s.isOpen);
+  const isMinimized = useNoteStore((s) => s.isMinimized);
+  const toggleNote = useNoteStore((s) => s.toggleNote);
+  const noteCount = useNoteStore(
+    (s) => s.notes.reduce((acc, note) => (note.noteType !== 'checklist' ? acc + 1 : acc), 0)
+  );
 
   // When note window is open (and not minimized), hide this launcher button
   if (isOpen && !isMinimized) {
     return null;
   }
-
-  // Count only text notes here; To-do lists are a separate note type and live
-  // in their own tab, so including them makes the Notes badge misleading.
-  const noteCount = notes.filter((note) => note.noteType !== 'checklist').length;
 
   return (
     <div className="hidden sm:block fixed bottom-[calc(env(safe-area-inset-bottom,0px)+1.25rem)] right-[calc(env(safe-area-inset-right,0px)+1.25rem)] z-40 print:hidden animate-in fade-in zoom-in-75 duration-200">
@@ -21,18 +22,17 @@ export const QuickNoteFloatingButton: React.FC = () => {
         title="Ghi chú nhanh (Alt + N hoặc Ctrl + J)"
         aria-label="Mở ghi chú nhanh"
         className={`group relative flex items-center gap-2.5 p-2.5 sm:px-4 sm:py-2.5 rounded-full
-          backdrop-blur-[36px] saturate-[210%] bg-white/85 dark:bg-[#1c1c24]/90
+          backdrop-blur-[20px] saturate-[180%] bg-white/88 dark:bg-[#1c1c24]/92
           border border-white/80 dark:border-white/25
           shadow-[0_16px_36px_-8px_rgba(0,0,0,0.18),inset_0_1.5px_1px_rgba(255,255,255,0.95),inset_0_-1.5px_1.5px_rgba(0,0,0,0.08)]
           hover:shadow-[0_20px_44px_-8px_rgba(245,158,11,0.35),0_0_24px_rgba(245,158,11,0.2),inset_0_1.5px_1px_rgba(255,255,255,1)]
           hover:scale-[1.07] active:scale-[0.91]
-          transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-200 ease-spring cursor-pointer
+          transition-[transform,opacity,background-color,border-color,color] duration-200 ease-spring cursor-pointer
           overflow-visible
         `}
       >
-        {/* Soft Ambient Spring Pulse Halo (Idle breath) */}
-        <span className="absolute -inset-1 rounded-full bg-amber-400/20 dark:bg-amber-400/15 animate-ping opacity-35 duration-1000 pointer-events-none group-hover:opacity-0" />
-        <span className="absolute -inset-0.5 rounded-full bg-gradient-to-r from-amber-400/20 via-amber-300/10 to-amber-500/20 blur-sm pointer-events-none opacity-60 group-hover:opacity-100 transition-opacity duration-300" />
+        {/* Soft Ambient Hover Glow (zero idle GPU churn) */}
+        <span className="absolute -inset-0.5 rounded-full bg-gradient-to-r from-amber-400/20 via-amber-300/10 to-amber-500/20 blur-sm pointer-events-none opacity-45 group-hover:opacity-100 transition-opacity duration-300" />
 
         {/* Specular Meniscus Highlight */}
         <div className="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/90 dark:via-white/30 to-transparent pointer-events-none rounded-t-full" />

@@ -1,7 +1,7 @@
 import React, { Suspense } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { AppShell } from '@/components/layout/AppShell';
-import { ErrorBoundary, PageLoading } from '@/components/ui';
+import { ErrorBoundary } from '@/components/ui';
 import { UnifiedWorkspacePage } from '@/features/workspace/UnifiedWorkspacePage';
 
 const SettingsPage = React.lazy(() =>
@@ -23,7 +23,7 @@ export default function RoutesConfig() {
           <Route
             path="settings"
             element={
-              <Suspense fallback={<PageLoading />}>
+              <Suspense fallback={null}>
                 <SettingsPage />
               </Suspense>
             }
@@ -39,7 +39,7 @@ export default function RoutesConfig() {
           <Route
             path="*"
             element={
-              <Suspense fallback={<PageLoading />}>
+              <Suspense fallback={null}>
                 <NotFoundPage />
               </Suspense>
             }

@@ -13,13 +13,21 @@ import {
   SFSidebarLeft,
   SFSquareAndPencil,
 } from '@/components/ui/AppleIcon';
-import { CommandPalette } from '@/components/ui/command-palette';
 import { SFLock } from 'sf-symbols-lib';
-import { ExcelImportModal } from '@/components/excel/ExcelImportModal';
 import { QuickNoteFloatingButton } from '@/components/notes/QuickNoteFloatingButton';
+import { ErrorBoundary } from '@/components/ui/error-boundary';
 
+const CommandPalette = React.lazy(() =>
+  import('@/components/ui/command-palette').then((m) => ({ default: m.CommandPalette }))
+);
+const ExcelImportModal = React.lazy(() =>
+  import('@/components/excel/ExcelImportModal').then((m) => ({ default: m.ExcelImportModal }))
+);
 const QuickNoteWindow = React.lazy(() =>
   import('@/components/notes/QuickNoteWindow').then((m) => ({ default: m.QuickNoteWindow }))
+);
+const LocalLockScreen = React.lazy(() =>
+  import('@/components/security/LocalLockScreen').then((m) => ({ default: m.LocalLockScreen }))
 );
 import { useUiStore, resolveTheme } from '@/stores/ui-store';
 import { toggleThemeWithIris } from '@/lib/themeTransition';
@@ -30,7 +38,6 @@ import { useAppleTabSpring, motionTokens } from '@/lib/motion';
 import { useAnimatedPresence } from '@/hooks/useAnimatedPresence';
 import { useSecurityStore } from '@/stores/security-store';
 import { useAuthStore } from '@/stores/auth-store';
-import { LocalLockScreen } from '@/components/security/LocalLockScreen';
 import { cn } from '@/lib/utils';
 
 const navItems = [
@@ -71,12 +78,20 @@ export const AppShell: React.FC = () => {
   const theme = useUiStore((state) => state.theme);
 
   const toggleNote = useNoteStore((state) => state.toggleNote);
+  const isNoteOpen = useNoteStore((state) => state.isOpen);
+  const [hasOpenedQuickNote, setHasOpenedQuickNote] = useState(false);
+  useEffect(() => {
+    if (isNoteOpen && !hasOpenedQuickNote) {
+      setHasOpenedQuickNote(true);
+    }
+  }, [isNoteOpen, hasOpenedQuickNote]);
   // Count only text notes (excluding To-do checklists) to stay 100% consistent with QuickNoteFloatingButton badge
   const notesCount = useNoteStore((state) =>
     state.notes.reduce((acc, n) => (n.noteType !== 'checklist' ? acc + 1 : acc), 0)
   );
 
   const isLockEnabled = useSecurityStore((state) => state.isLockEnabled);
+  const isScreenLocked = useSecurityStore((state) => state.isLocked);
   const lockNow = useSecurityStore((state) => state.lockNow);
   const recordActivity = useSecurityStore((state) => state.recordActivity);
   const checkAutoLock = useSecurityStore((state) => state.checkAutoLock);
@@ -158,9 +173,10 @@ export const AppShell: React.FC = () => {
     mainRef.current?.scrollTo({ top: 0, behavior: 'instant' });
   }, [location.pathname]);
 
-  // ✅ Global Ctrl+K / ⌘K, Ctrl+\, and Alt+N / Ctrl+J listeners
+  // ✅ Global Ctrl+K / ⌘K, Ctrl+\, and Alt+N / Ctrl+J listeners (blocked when PIN Lock Screen is active)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (useSecurityStore.getState().isLocked) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setCommandPaletteOpen((open) => !open);
@@ -653,31 +669,47 @@ export const AppShell: React.FC = () => {
           document.body
         )}
 
-      {/* Global Command Palette */}
-      <CommandPalette
-        isOpen={commandPaletteOpen}
-        onClose={() => setCommandPaletteOpen(false)}
-        onOpenImportModal={() => setImportModalOpen(true)}
-      />
+      {/* Global Command Palette (Lazy-loaded on first open) */}
+      {commandPaletteOpen && (
+        <React.Suspense fallback={null}>
+          <CommandPalette
+            isOpen={commandPaletteOpen}
+            onClose={() => setCommandPaletteOpen(false)}
+            onOpenImportModal={() => setImportModalOpen(true)}
+          />
+        </React.Suspense>
+      )}
 
-      {/* Excel Import Modal */}
-      <ExcelImportModal
-        isOpen={importModalOpen}
-        onClose={() => setImportModalOpen(false)}
-        onSuccess={() => {
-          setImportModalOpen(false);
-          window.dispatchEvent(new CustomEvent('fm:workspace-refresh'));
-        }}
-      />
+      {/* Excel Import Modal (Lazy-loaded on demand) */}
+      {importModalOpen && (
+        <React.Suspense fallback={null}>
+          <ExcelImportModal
+            isOpen={importModalOpen}
+            onClose={() => setImportModalOpen(false)}
+            onSuccess={() => {
+              setImportModalOpen(false);
+              window.dispatchEvent(new CustomEvent('fm:workspace-refresh'));
+            }}
+          />
+        </React.Suspense>
+      )}
 
-      {/* Quick Note Floating Capsule & Interactive Window (120fps Lazy-loaded) */}
-      <React.Suspense fallback={null}>
-        <QuickNoteWindow />
-      </React.Suspense>
+      {/* Quick Note Floating Capsule & Interactive Window (True lazy mount + isolated ErrorBoundary) */}
+      {hasOpenedQuickNote && (
+        <ErrorBoundary>
+          <React.Suspense fallback={null}>
+            <QuickNoteWindow />
+          </React.Suspense>
+        </ErrorBoundary>
+      )}
       <QuickNoteFloatingButton />
 
-      {/* Local Privacy Screen Shield */}
-      <LocalLockScreen />
+      {/* Local Privacy Screen Shield (Lazy-loaded only when locked) */}
+      {isScreenLocked && (
+        <React.Suspense fallback={null}>
+          <LocalLockScreen />
+        </React.Suspense>
+      )}
     </div>
   );
 };

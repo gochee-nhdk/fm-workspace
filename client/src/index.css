@@ -518,8 +518,8 @@
 /* 1. Authentic Liquid Glass 3D Lens Pill (Image 1 floating toolbar) */
 .liquid-lens-pill {
   background: rgba(255, 255, 255, 0.52);
-  backdrop-filter: blur(44px) saturate(210%) contrast(102%) brightness(104%);
-  -webkit-backdrop-filter: blur(44px) saturate(210%) contrast(102%) brightness(104%);
+  backdrop-filter: blur(20px) saturate(210%) contrast(102%) brightness(104%);
+  -webkit-backdrop-filter: blur(20px) saturate(210%) contrast(102%) brightness(104%);
   border-radius: 9999px;
   border: 1px solid rgba(255, 255, 255, 0.68);
   box-shadow: 
@@ -543,8 +543,8 @@
 
 .dark .liquid-lens-pill {
   background: rgba(30, 30, 38, 0.55);
-  backdrop-filter: blur(48px) saturate(220%) contrast(105%);
-  -webkit-backdrop-filter: blur(48px) saturate(220%) contrast(105%);
+  backdrop-filter: blur(24px) saturate(220%) contrast(105%);
+  -webkit-backdrop-filter: blur(24px) saturate(220%) contrast(105%);
   border: 1px solid rgba(255, 255, 255, 0.18);
   box-shadow: 
     inset 0 1.5px 1px 0 rgba(255, 255, 255, 0.45),
@@ -558,8 +558,8 @@
 /* 2. Authentic Liquid Glass 3D Circular Button (Image 1 floating action button) */
 .liquid-lens-circle {
   background: rgba(255, 255, 255, 0.58);
-  backdrop-filter: blur(44px) saturate(210%) contrast(102%) brightness(104%);
-  -webkit-backdrop-filter: blur(44px) saturate(210%) contrast(102%) brightness(104%);
+  backdrop-filter: blur(20px) saturate(210%) contrast(102%) brightness(104%);
+  -webkit-backdrop-filter: blur(20px) saturate(210%) contrast(102%) brightness(104%);
   border-radius: 9999px;
   border: 1px solid rgba(255, 255, 255, 0.72);
   box-shadow: 
@@ -629,8 +629,8 @@
 /* 3. visionOS Frosted Floating Sidebar Panel (High translucency, crystal-clear readability) */
 .vision-glass-sidebar {
   background: rgba(255, 255, 255, 0.42);
-  backdrop-filter: blur(48px) saturate(210%) brightness(102%);
-  -webkit-backdrop-filter: blur(48px) saturate(210%) brightness(102%);
+  backdrop-filter: blur(24px) saturate(210%) brightness(102%);
+  -webkit-backdrop-filter: blur(24px) saturate(210%) brightness(102%);
   border-right: 1px solid rgba(255, 255, 255, 0.65);
   box-shadow: 
     inset -1px 0 1px 0 rgba(255, 255, 255, 0.75),
@@ -642,8 +642,8 @@
 
 .dark .vision-glass-sidebar {
   background: rgba(18, 18, 24, 0.48);
-  backdrop-filter: blur(52px) saturate(220%) brightness(104%);
-  -webkit-backdrop-filter: blur(52px) saturate(220%) brightness(104%);
+  backdrop-filter: blur(24px) saturate(220%) brightness(104%);
+  -webkit-backdrop-filter: blur(24px) saturate(220%) brightness(104%);
   border-right: 1px solid rgba(255, 255, 255, 0.10);
   box-shadow: 
     inset -1px 0 1px 0 rgba(255, 255, 255, 0.15),
@@ -655,8 +655,8 @@
 .ios-glass-panel,
 .glass-material {
   background: rgba(255, 255, 255, 0.48);
-  backdrop-filter: blur(38px) saturate(210%) brightness(103%);
-  -webkit-backdrop-filter: blur(38px) saturate(210%) brightness(103%);
+  backdrop-filter: blur(20px) saturate(210%) brightness(103%);
+  -webkit-backdrop-filter: blur(20px) saturate(210%) brightness(103%);
   border: 1px solid rgba(255, 255, 255, 0.75);
   box-shadow: 
     inset 0 1.5px 1px 0 rgba(255, 255, 255, 0.92),
@@ -676,8 +676,8 @@
 .dark .ios-glass-panel,
 .dark .glass-material {
   background: rgba(22, 22, 28, 0.52);
-  backdrop-filter: blur(42px) saturate(220%) brightness(105%);
-  -webkit-backdrop-filter: blur(42px) saturate(220%) brightness(105%);
+  backdrop-filter: blur(20px) saturate(220%) brightness(105%);
+  -webkit-backdrop-filter: blur(20px) saturate(220%) brightness(105%);
   border: 1px solid rgba(255, 255, 255, 0.14);
   box-shadow: 
     inset 0 1.5px 1px 0 rgba(255, 255, 255, 0.28),
@@ -758,8 +758,8 @@
 .liquid-glass-3d,
 .glass-material-interactive {
   background: rgba(255, 255, 255, 0.46);
-  backdrop-filter: blur(38px) saturate(215%) brightness(104%);
-  -webkit-backdrop-filter: blur(38px) saturate(215%) brightness(104%);
+  backdrop-filter: blur(20px) saturate(215%) brightness(104%);
+  -webkit-backdrop-filter: blur(20px) saturate(215%) brightness(104%);
   border: 1px solid rgba(255, 255, 255, 0.82);
   box-shadow: 
     inset 0 1.5px 1.5px 0 rgba(255, 255, 255, 0.98),
@@ -847,8 +847,8 @@
 /* 7. Glass Grouping Container */
 .glass-container {
   background: rgba(255, 255, 255, 0.45);
-  backdrop-filter: blur(36px) saturate(210%) brightness(103%);
-  -webkit-backdrop-filter: blur(36px) saturate(210%) brightness(103%);
+  backdrop-filter: blur(20px) saturate(210%) brightness(103%);
+  -webkit-backdrop-filter: blur(20px) saturate(210%) brightness(103%);
   border: 1px solid rgba(255, 255, 255, 0.72);
   box-shadow: 
     inset 0 1px 1.5px 0 rgba(255, 255, 255, 0.95),
@@ -963,8 +963,8 @@
 
 .dark .liquid-glass-segmented-track {
   background: rgba(255, 255, 255, 0.05);
-  backdrop-filter: blur(32px) saturate(200%);
-  -webkit-backdrop-filter: blur(32px) saturate(200%);
+  backdrop-filter: blur(20px) saturate(200%);
+  -webkit-backdrop-filter: blur(20px) saturate(200%);
   border: 0.5px solid rgba(255, 255, 255, 0.1);
   box-shadow: 
     inset 0 1px 2px 0 rgba(0, 0, 0, 0.3),
@@ -2129,8 +2129,8 @@ tbody td {
   flex-shrink: 0;
   margin: 0 0 0 auto;
   background: rgba(255, 255, 255, 0.88);
-  backdrop-filter: blur(40px) saturate(210%) contrast(105%) brightness(103%);
-  -webkit-backdrop-filter: blur(40px) saturate(210%) contrast(105%) brightness(103%);
+  backdrop-filter: blur(20px) saturate(210%) contrast(105%) brightness(103%);
+  -webkit-backdrop-filter: blur(20px) saturate(210%) contrast(105%) brightness(103%);
   border: 1px solid rgba(255, 255, 255, 0.9);
   box-shadow: 
     /* Specular highlights */
@@ -2172,8 +2172,8 @@ tbody td {
 .dark .liquid-glass-macos27-toast,
 .dark .apple-hud-toast {
   background: rgba(28, 28, 34, 0.88);
-  backdrop-filter: blur(40px) saturate(210%) contrast(105%);
-  -webkit-backdrop-filter: blur(40px) saturate(210%) contrast(105%);
+  backdrop-filter: blur(20px) saturate(210%) contrast(105%);
+  -webkit-backdrop-filter: blur(20px) saturate(210%) contrast(105%);
   border: 1px solid rgba(255, 255, 255, 0.2);
   box-shadow: 
     inset 0 1.5px 1px 0 rgba(255, 255, 255, 0.35),
@@ -2458,15 +2458,15 @@ tbody td {
 /* 5. SYMBOLS: Liquid Glass Materials & Modals */
 .macos-window-surface {
   background: rgba(255, 255, 255, 0.88);
-  backdrop-filter: blur(40px) saturate(200%);
-  -webkit-backdrop-filter: blur(40px) saturate(200%);
+  backdrop-filter: blur(20px) saturate(200%);
+  -webkit-backdrop-filter: blur(20px) saturate(200%);
   border: 1px solid rgba(255, 255, 255, 0.8);
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.16), inset 0 1px 1px rgba(255, 255, 255, 1);
 }
 .dark .macos-window-surface {
   background: rgba(30, 30, 30, 0.88);
-  backdrop-filter: blur(40px) saturate(210%);
-  -webkit-backdrop-filter: blur(40px) saturate(210%);
+  backdrop-filter: blur(20px) saturate(210%);
+  -webkit-backdrop-filter: blur(20px) saturate(210%);
   border: 1px solid rgba(255, 255, 255, 0.14);
   box-shadow: 0 28px 70px rgba(0, 0, 0, 0.65), inset 0 1px 1px rgba(255, 255, 255, 0.18);
 }
@@ -2602,8 +2602,8 @@ tbody td {
    ========================================================================== */
 .apple-liquid-glass-control {
   background: rgba(255, 255, 255, 0.68);
-  backdrop-filter: blur(32px) saturate(210%) contrast(102%) brightness(104%);
-  -webkit-backdrop-filter: blur(32px) saturate(210%) contrast(102%) brightness(104%);
+  backdrop-filter: blur(20px) saturate(210%) contrast(102%) brightness(104%);
+  -webkit-backdrop-filter: blur(20px) saturate(210%) contrast(102%) brightness(104%);
   border: 1px solid rgba(255, 255, 255, 0.8);
   box-shadow:
     inset 0 1.25px 0.75px 0 rgba(255, 255, 255, 0.95),
@@ -2617,8 +2617,8 @@ tbody td {
 
 .dark .apple-liquid-glass-control {
   background: rgba(22, 22, 28, 0.62);
-  backdrop-filter: blur(36px) saturate(220%) contrast(105%) brightness(105%);
-  -webkit-backdrop-filter: blur(36px) saturate(220%) contrast(105%) brightness(105%);
+  backdrop-filter: blur(20px) saturate(220%) contrast(105%) brightness(105%);
+  -webkit-backdrop-filter: blur(20px) saturate(220%) contrast(105%) brightness(105%);
   border: 1px solid rgba(255, 255, 255, 0.18);
   box-shadow:
     inset 0 1.25px 0.75px 0 rgba(255, 255, 255, 0.35),
@@ -2636,8 +2636,8 @@ tbody td {
   top: -1rem;
   z-index: 30;
   background-color: rgba(248, 249, 252, 0.96);
-  backdrop-filter: blur(52px) saturate(200%) contrast(102%) brightness(102%);
-  -webkit-backdrop-filter: blur(52px) saturate(200%) contrast(102%) brightness(102%);
+  backdrop-filter: blur(24px) saturate(200%) contrast(102%) brightness(102%);
+  -webkit-backdrop-filter: blur(24px) saturate(200%) contrast(102%) brightness(102%);
   border-bottom: 1px solid rgba(0, 0, 0, 0.08);
   box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.06);
 }
@@ -2656,8 +2656,8 @@ tbody td {
 
 .dark .sticky-liquid-header {
   background-color: rgba(18, 18, 22, 0.96);
-  backdrop-filter: blur(52px) saturate(210%) contrast(108%) brightness(105%);
-  -webkit-backdrop-filter: blur(52px) saturate(210%) contrast(108%) brightness(105%);
+  backdrop-filter: blur(24px) saturate(210%) contrast(108%) brightness(105%);
+  -webkit-backdrop-filter: blur(24px) saturate(210%) contrast(108%) brightness(105%);
   border-bottom: 1px solid rgba(255, 255, 255, 0.10);
   box-shadow: 0 14px 40px -10px rgba(0, 0, 0, 0.85);
 }
@@ -3709,7 +3709,6 @@ tbody td {
 button:not(:disabled):not([data-no-motion]),
 [role="button"]:not([aria-disabled="true"]):not([data-no-motion]) {
   transition: transform var(--motion-duration-micro) var(--motion-ease-spring),
-              box-shadow var(--motion-duration-hover) var(--motion-ease-spring),
               background-color var(--motion-duration-hover) var(--motion-ease-spring),
               border-color var(--motion-duration-hover) var(--motion-ease-spring),
               opacity var(--motion-duration-micro) var(--motion-ease-spring);

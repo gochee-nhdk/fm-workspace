@@ -66,9 +66,18 @@ import {
   copyImageToClipboard,
   formatFileSize,
 } from '@/services/noteImageService';
-import { SnippingToolOverlay } from '@/components/notes/SnippingToolOverlay';
-import { ImageEditorModal } from '@/components/notes/ImageEditorModal';
-import { LiveTextOverlay, type LiveTextStatus } from '@/components/notes/LiveTextOverlay';
+import type { LiveTextStatus } from '@/components/notes/LiveTextOverlay';
+import { ErrorBoundary } from '@/components/ui/error-boundary';
+
+const SnippingToolOverlay = React.lazy(() =>
+  import('@/components/notes/SnippingToolOverlay').then((m) => ({ default: m.SnippingToolOverlay }))
+);
+const ImageEditorModal = React.lazy(() =>
+  import('@/components/notes/ImageEditorModal').then((m) => ({ default: m.ImageEditorModal }))
+);
+const LiveTextOverlay = React.lazy(() =>
+  import('@/components/notes/LiveTextOverlay').then((m) => ({ default: m.LiveTextOverlay }))
+);
 import { tryCalculateInlineMath } from '@/services/mathNotesService';
 import {
   runWritingTool,
@@ -2573,9 +2582,24 @@ export const QuickNoteWindow: React.FC = () => {
     }, 200);
   }, [setMinimized, savePendingDraft]);
 
-  // Clean up closing timer & any in-flight Writing Tools request on unmount
+  // Clean up closing timer & any in-flight Writing Tools request on unmount, and flush pending draft on tab hide/close
   useEffect(() => {
+    const flushOnLeave = () => {
+      if (activeNoteIdRef.current) {
+        savePendingDraft(activeNoteIdRef.current);
+      }
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushOnLeave();
+      }
+    };
+    window.addEventListener('pagehide', flushOnLeave);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
     return () => {
+      window.removeEventListener('pagehide', flushOnLeave);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       if (closeWindowTimerRef.current) {
         clearTimeout(closeWindowTimerRef.current);
       }
@@ -2584,7 +2608,7 @@ export const QuickNoteWindow: React.FC = () => {
         writingToolAbortControllerRef.current = null;
       }
     };
-  }, []);
+  }, [savePendingDraft]);
 
   // Handle Escape key to close note window smoothly if no inner popup is active
   useEffect(() => {
@@ -2593,8 +2617,8 @@ export const QuickNoteWindow: React.FC = () => {
     const handleWindowEscape = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
 
-      // If any modal/popover/preview/editor/snipping is currently open, let their own handlers dismiss them first
-      if (isEditingImage || snippingSnapshot) {
+      // If any modal/popover/preview/editor/snipping/aiDraft/deleteDialog is currently open, let their own handlers dismiss them first
+      if (isEditingImage || snippingSnapshot || aiDraft || noteToDelete) {
         return;
       }
 
@@ -2630,6 +2654,8 @@ export const QuickNoteWindow: React.FC = () => {
     isWindowClosing,
     isEditingImage,
     snippingSnapshot,
+    aiDraft,
+    noteToDelete,
     lightboxImage,
     filePreviewModal,
     showReminderModal,
@@ -6443,11 +6469,15 @@ export const QuickNoteWindow: React.FC = () => {
 
       {/* ─────────────────── Snipping Tool Interactive Overlay ─────────────────── */}
       {snippingSnapshot && (
-        <SnippingToolOverlay
-          snapshotDataUrl={snippingSnapshot}
-          onCropComplete={handleSnippingCropComplete}
-          onCancel={() => setSnippingSnapshot(null)}
-        />
+        <ErrorBoundary>
+          <React.Suspense fallback={null}>
+            <SnippingToolOverlay
+              snapshotDataUrl={snippingSnapshot}
+              onCropComplete={handleSnippingCropComplete}
+              onCancel={() => setSnippingSnapshot(null)}
+            />
+          </React.Suspense>
+        </ErrorBoundary>
       )}
 
 
@@ -6710,12 +6740,18 @@ export const QuickNoteWindow: React.FC = () => {
                       }}
                       className="block max-h-[calc(100vh-170px)] max-w-[90vw] object-contain select-none pointer-events-none"
                     />
-                    <LiveTextOverlay
-                      imageId={activeImg.id}
-                      imageUrl={activeImg.url}
-                      enabled={liveTextEnabled}
-                      onStatusChange={setLiveTextStatus}
-                    />
+                    {liveTextEnabled && (
+                      <ErrorBoundary>
+                        <React.Suspense fallback={null}>
+                          <LiveTextOverlay
+                            imageId={activeImg.id}
+                            imageUrl={activeImg.url}
+                            enabled={liveTextEnabled}
+                            onStatusChange={setLiveTextStatus}
+                          />
+                        </React.Suspense>
+                      </ErrorBoundary>
+                    )}
                   </div>
                 </div>
 
@@ -7167,13 +7203,17 @@ export const QuickNoteWindow: React.FC = () => {
       </AppleLiquidDialog>
 
       {/* ────────────────── Apple Markup Image Editor Modal ────────────────── */}
-      {(lightboxImage || lastLightboxImageRef.current) && (
-        <ImageEditorModal
-          isOpen={isEditingImage}
-          onClose={() => setIsEditingImage(false)}
-          image={(lightboxImage || lastLightboxImageRef.current)!}
-          onSave={handleSaveEditedImage}
-        />
+      {isEditingImage && (lightboxImage || lastLightboxImageRef.current) && (
+        <ErrorBoundary>
+          <React.Suspense fallback={null}>
+            <ImageEditorModal
+              isOpen={isEditingImage}
+              onClose={() => setIsEditingImage(false)}
+              image={(lightboxImage || lastLightboxImageRef.current)!}
+              onSave={handleSaveEditedImage}
+            />
+          </React.Suspense>
+        </ErrorBoundary>
       )}
 
       {/* Unified Apple Confirm Delete Dialog for Notes */}
@@ -7184,10 +7224,10 @@ export const QuickNoteWindow: React.FC = () => {
         itemLabel={noteToDelete?.title}
         confirmText="Xóa ghi chú"
         cancelText="Hủy"
-        onConfirm={() => {
+        onConfirm={async () => {
           if (noteToDelete) {
-            deleteNote(noteToDelete.id);
-            toast.success(`Đã xóa "${noteToDelete.title}"`);
+            const targetId = noteToDelete.id;
+            await deleteNote(targetId);
             setNoteToDelete(null);
           }
         }}
