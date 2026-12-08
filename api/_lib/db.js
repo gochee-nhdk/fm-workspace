@@ -57,12 +57,6 @@ async function ensureSchema() {
   schemaReadyPromise = (async () => {
     const client = getDbClient();
     await client.executeMultiple(`
-      CREATE TABLE IF NOT EXISTS schema_migrations (
-        version INTEGER PRIMARY KEY,
-        name TEXT NOT NULL,
-        applied_at TEXT NOT NULL
-      );
-
       CREATE TABLE IF NOT EXISTS users (
         id TEXT PRIMARY KEY,
         email TEXT UNIQUE NOT NULL,
@@ -81,25 +75,6 @@ async function ensureSchema() {
         user_id TEXT,
         expires_at TEXT,
         created_at TEXT NOT NULL
-      );
-
-      CREATE INDEX IF NOT EXISTS idx_revoked_tokens_expires
-        ON revoked_tokens(expires_at);
-
-      CREATE TABLE IF NOT EXISTS refresh_tokens (
-        token_hash TEXT PRIMARY KEY,
-        user_id TEXT NOT NULL,
-        expires_at TEXT NOT NULL,
-        created_at TEXT NOT NULL
-      );
-
-      CREATE INDEX IF NOT EXISTS idx_refresh_tokens_user_expires
-        ON refresh_tokens(user_id, expires_at);
-
-      CREATE TABLE IF NOT EXISTS rate_limits (
-        bucket_key TEXT PRIMARY KEY,
-        count INTEGER NOT NULL DEFAULT 1,
-        reset_at INTEGER NOT NULL
       );
 
       CREATE TABLE IF NOT EXISTS user_settings (
@@ -133,7 +108,6 @@ async function ensureSchema() {
         encoding TEXT NOT NULL DEFAULT 'plain',
         is_encrypted INTEGER NOT NULL DEFAULT 0,
         size_bytes INTEGER NOT NULL DEFAULT 0,
-        revision INTEGER NOT NULL DEFAULT 1,
         created_at TEXT NOT NULL
       );
 
@@ -143,21 +117,6 @@ async function ensureSchema() {
       CREATE INDEX IF NOT EXISTS idx_user_settings_user_key
         ON user_settings(user_id, setting_key);
     `);
-
-    // Idempotent column migration for existing user_backups tables lacking `revision`
-    try {
-      const cols = await client.execute('PRAGMA table_info(user_backups)');
-      const hasRevision = cols.rows.some((r) => String(r.name) === 'revision');
-      if (!hasRevision) {
-        await client.execute('ALTER TABLE user_backups ADD COLUMN revision INTEGER NOT NULL DEFAULT 1');
-      }
-      await client.execute({
-        sql: `INSERT OR IGNORE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)`,
-        args: [2, 'v2_rate_limits_refresh_tokens_backup_revision', new Date().toISOString()],
-      });
-    } catch (_) {
-      // Safe to ignore if already migrated
-    }
   })().catch((err) => {
     schemaReadyPromise = null;
     throw err;

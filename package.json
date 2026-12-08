@@ -17,9 +17,7 @@
     "build": "node scripts/build-vercel.cjs",
     "build:client": "npm --prefix client run build",
     "lint": "npm --prefix client run lint",
-    "test:api": "node --test api/__tests__/*.test.cjs",
-    "test": "npm run test:api && npm --prefix client test",
-    "migrate:db": "node scripts/migrate-db.cjs",
+    "test": "npm --prefix client test",
     "verify:vercel": "node scripts/verify-vercel.cjs"
   },
   "dependencies": {

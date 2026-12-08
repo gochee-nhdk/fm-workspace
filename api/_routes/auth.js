@@ -2,31 +2,25 @@ const crypto = require('crypto');
 const { z } = require('zod');
 const { getDb, isHostedEnvironment, getDbMode } = require('../_lib/db');
 const {
-  REFRESH_TOKEN_TTL_SEC,
-  hashPasswordAsync,
-  verifyPasswordAsync,
+  hashPassword,
+  verifyPassword,
   dummyPasswordCheck,
   signJwt,
-  signRefreshToken,
   verifyJwt,
   hashToken,
-  parseCookies,
-  setAuthCookies,
-  clearAuthCookies,
 } = require('../_lib/crypto');
 const {
   sendError,
   parseZodError,
   getClientIp,
   isLoopbackIp,
-  extractAccessToken,
   checkRateLimit,
   verifyAuth,
 } = require('../_lib/http');
 
 const registerSchema = z.object({
   email: z.string().trim().email('Định dạng email không hợp lệ').max(254),
-  password: z.string().min(8, 'Mật khẩu phải chứa ít nhất 8 ký tự để đảm bảo an toàn').max(200),
+  password: z.string().min(6, 'Mật khẩu phải chứa ít nhất 6 ký tự để đảm bảo an toàn').max(200),
   full_name: z.string().trim().max(120).optional(),
 });
 
@@ -61,30 +55,10 @@ function formatUserPayload(row) {
   };
 }
 
-async function issueSessionTokens(db, res, userPayload) {
-  const token = signJwt({
-    id: userPayload.id,
-    email: userPayload.email,
-    role: userPayload.role,
-    full_name: userPayload.full_name,
-    avatar_url: userPayload.avatar_url || null,
-  });
-  const refreshToken = signRefreshToken(userPayload.id);
-  const nowIso = new Date().toISOString();
-  const expiresAt = new Date(Date.now() + REFRESH_TOKEN_TTL_SEC * 1000).toISOString();
-  await db.execute({
-    sql: `INSERT OR REPLACE INTO refresh_tokens (token_hash, user_id, expires_at, created_at)
-          VALUES (?, ?, ?, ?)`,
-    args: [hashToken(refreshToken), userPayload.id, expiresAt, nowIso],
-  });
-  setAuthCookies(res, token, refreshToken, isHostedEnvironment());
-  return token;
-}
-
 async function handleAuthRoute(req, res, pathname) {
   // POST /auth/register
   if (pathname === '/auth/register' && req.method === 'POST') {
-    if (!(await checkRateLimit(req, res, 'auth:register', { max: 15, windowMs: 15 * 60 * 1000 }))) {
+    if (!checkRateLimit(req, res, 'auth:register', { max: 15, windowMs: 15 * 60 * 1000 })) {
       return;
     }
     const parsed = registerSchema.safeParse(req.body || {});
@@ -115,7 +89,7 @@ async function handleAuthRoute(req, res, pathname) {
         : cleanEmail.split('@')[0];
     const avatarUrl = `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(name)}&backgroundColor=10b981,0ea5e9,6366f1&textColor=ffffff`;
     const now = new Date().toISOString();
-    const pwHash = await hashPasswordAsync(parsed.data.password);
+    const pwHash = hashPassword(parsed.data.password);
     const assignedRole = 'staff';
     const userId = crypto.randomUUID();
 
@@ -133,7 +107,13 @@ async function handleAuthRoute(req, res, pathname) {
       avatar_url: avatarUrl,
       google_id: null,
     };
-    const token = await issueSessionTokens(db, res, userPayload);
+    const token = signJwt({
+      id: userId,
+      email: cleanEmail,
+      role: assignedRole,
+      full_name: name,
+      avatar_url: avatarUrl,
+    });
 
     return res.status(201).json({
       success: true,
@@ -146,7 +126,7 @@ async function handleAuthRoute(req, res, pathname) {
 
   // POST /auth/login
   if (pathname === '/auth/login' && req.method === 'POST') {
-    if (!(await checkRateLimit(req, res, 'auth:login', { max: 20, windowMs: 15 * 60 * 1000 }))) {
+    if (!checkRateLimit(req, res, 'auth:login', { max: 20, windowMs: 15 * 60 * 1000 })) {
       return;
     }
     const parsed = loginSchema.safeParse(req.body || {});
@@ -163,16 +143,22 @@ async function handleAuthRoute(req, res, pathname) {
     const user = userRes.rows[0];
 
     if (!user || Number(user.is_active) === 0 || !user.password_hash) {
-      await dummyPasswordCheck(parsed.data.password);
+      dummyPasswordCheck(parsed.data.password);
       return sendError(res, 401, 'Unauthorized', 'Email hoặc mật khẩu không chính xác');
     }
 
-    if (!(await verifyPasswordAsync(parsed.data.password, user.password_hash))) {
+    if (!verifyPassword(parsed.data.password, user.password_hash)) {
       return sendError(res, 401, 'Unauthorized', 'Email hoặc mật khẩu không chính xác');
     }
 
     const userPayload = formatUserPayload(user);
-    const token = await issueSessionTokens(db, res, userPayload);
+    const token = signJwt({
+      id: user.id,
+      email: user.email,
+      role: user.role,
+      full_name: user.full_name,
+      avatar_url: user.avatar_url || null,
+    });
 
     return res.status(200).json({
       success: true,
@@ -185,7 +171,7 @@ async function handleAuthRoute(req, res, pathname) {
 
   // POST /auth/google
   if (pathname === '/auth/google' && req.method === 'POST') {
-    if (!(await checkRateLimit(req, res, 'auth:google', { max: 20, windowMs: 15 * 60 * 1000 }))) {
+    if (!checkRateLimit(req, res, 'auth:google', { max: 20, windowMs: 15 * 60 * 1000 })) {
       return;
     }
     const parsed = googleSchema.safeParse(req.body || {});
@@ -199,15 +185,6 @@ async function handleAuthRoute(req, res, pathname) {
       ''
     ).trim();
 
-    if (!expectedGoogleClientId && isHostedEnvironment()) {
-      return sendError(
-        res,
-        503,
-        'ServiceUnavailable',
-        'Đăng nhập Google chưa được cấu hình GOOGLE_CLIENT_ID trên máy chủ.'
-      );
-    }
-
     let googleProfile = null;
     try {
       const verifyRes = await fetch(
@@ -220,7 +197,7 @@ async function handleAuthRoute(req, res, pathname) {
           data.iss === 'https://accounts.google.com' || data.iss === 'accounts.google.com';
         const notExpired = data.exp && Number(data.exp) * 1000 > Date.now();
         const validAudience =
-          Boolean(expectedGoogleClientId) && String(data.aud || '').trim() === expectedGoogleClientId;
+          !expectedGoogleClientId || String(data.aud || '').trim() === expectedGoogleClientId;
         const safePicture =
           typeof data.picture === 'string' && /^https:\/\//i.test(data.picture)
             ? data.picture
@@ -258,29 +235,12 @@ async function handleAuthRoute(req, res, pathname) {
     const db = await getDb();
     const now = new Date().toISOString();
     const existingRes = await db.execute({
-      sql: 'SELECT * FROM users WHERE google_id = ? OR email = ? LIMIT 1',
-      args: [googleProfile.sub, googleProfile.email],
+      sql: 'SELECT * FROM users WHERE email = ? OR google_id = ? LIMIT 1',
+      args: [googleProfile.email, googleProfile.sub],
     });
     let user = existingRes.rows[0];
 
     if (user) {
-      // Prevent silent account takeover: do not auto-link Google to an existing password account without prior binding
-      if (user.password_hash && !user.google_id) {
-        return sendError(
-          res,
-          409,
-          'AccountLinkRequired',
-          'Email này đã được đăng ký bằng mật khẩu. Vui lòng đăng nhập bằng mật khẩu để bảo vệ tài khoản.'
-        );
-      }
-      if (user.google_id && user.google_id !== googleProfile.sub) {
-        return sendError(
-          res,
-          409,
-          'Conflict',
-          'Email này đã được liên kết với một tài khoản Google khác.'
-        );
-      }
       await db.execute({
         sql: `UPDATE users
               SET google_id = ?, avatar_url = COALESCE(?, avatar_url), full_name = COALESCE(?, full_name), updated_at = ?
@@ -311,7 +271,13 @@ async function handleAuthRoute(req, res, pathname) {
     }
 
     const userPayload = formatUserPayload(user);
-    const token = await issueSessionTokens(db, res, userPayload);
+    const token = signJwt({
+      id: user.id,
+      email: user.email,
+      role: user.role,
+      full_name: user.full_name,
+      avatar_url: user.avatar_url || null,
+    });
 
     return res.status(200).json({
       success: true,
@@ -411,93 +377,35 @@ async function handleAuthRoute(req, res, pathname) {
     });
   }
 
-  // POST /auth/refresh — Rotate HttpOnly refresh cookie & issue fresh short-lived access token
-  if (pathname === '/auth/refresh' && req.method === 'POST') {
-    if (!(await checkRateLimit(req, res, 'auth:refresh', { max: 40, windowMs: 15 * 60 * 1000 }))) {
-      return;
-    }
-    const cookies = parseCookies(req);
-    const rawRefresh = cookies.fm_refresh_token || '';
-    const check = verifyJwt(rawRefresh);
-    if (!check.valid || check.user?.typ !== 'refresh' || !check.user?.id) {
-      clearAuthCookies(res, isHostedEnvironment());
-      return sendError(res, 401, 'Unauthorized', 'Phiên làm mới đã hết hạn. Vui lòng đăng nhập lại.');
-    }
-
-    const db = await getDb();
-    const refreshHash = hashToken(rawRefresh);
-    const storedRes = await db.execute({
-      sql: 'SELECT token_hash, user_id, expires_at FROM refresh_tokens WHERE token_hash = ? LIMIT 1',
-      args: [refreshHash],
-    });
-    const stored = storedRes.rows[0];
-    if (!stored || new Date(stored.expires_at).getTime() <= Date.now()) {
-      clearAuthCookies(res, isHostedEnvironment());
-      return sendError(res, 401, 'Unauthorized', 'Phiên làm mới không hợp lệ hoặc đã bị thu hồi.');
-    }
-
-    // Consume old refresh token (rotation)
-    await db.execute({
-      sql: 'DELETE FROM refresh_tokens WHERE token_hash = ?',
-      args: [refreshHash],
-    });
-
-    const userRes = await db.execute({
-      sql: 'SELECT id, email, full_name, role, avatar_url, google_id, is_active FROM users WHERE id = ? LIMIT 1',
-      args: [stored.user_id],
-    });
-    const user = userRes.rows[0];
-    if (!user || Number(user.is_active) === 0) {
-      clearAuthCookies(res, isHostedEnvironment());
-      return sendError(res, 401, 'Unauthorized', 'Tài khoản không tồn tại hoặc đã bị vô hiệu hóa.');
-    }
-
-    const userPayload = formatUserPayload(user);
-    const token = await issueSessionTokens(db, res, userPayload);
-    return res.status(200).json({
-      success: true,
-      token,
-      user: userPayload,
-      data: { token, user: userPayload },
-    });
-  }
-
   // POST /auth/logout
   if (pathname === '/auth/logout' && req.method === 'POST') {
-    const token = extractAccessToken(req);
-    const cookies = parseCookies(req);
-    const rawRefresh = cookies.fm_refresh_token || '';
-
-    try {
-      const db = await getDb();
-      const nowIso = new Date().toISOString();
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      const token = authHeader.slice(7).trim();
       if (token) {
-        const check = verifyJwt(token);
-        if (check.valid && check.user) {
-          const tokenHash = hashToken(token);
-          const expiresAt = check.user.exp
-            ? new Date(check.user.exp * 1000).toISOString()
-            : new Date(Date.now() + 60 * 60 * 1000).toISOString();
-          await db.execute({
-            sql: `INSERT OR IGNORE INTO revoked_tokens (token_hash, user_id, expires_at, created_at)
-                  VALUES (?, ?, ?, ?)`,
-            args: [tokenHash, check.user.id || null, expiresAt, nowIso],
-          });
-          await db.execute({
-            sql: 'DELETE FROM revoked_tokens WHERE expires_at < ?',
-            args: [nowIso],
-          });
-        }
+        try {
+          const check = verifyJwt(token);
+          if (check.valid && check.user) {
+            const db = await getDb();
+            const tokenHash = hashToken(token);
+            const nowIso = new Date().toISOString();
+            const expiresAt = check.user.exp
+              ? new Date(check.user.exp * 1000).toISOString()
+              : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+            await db.execute({
+              sql: `INSERT OR IGNORE INTO revoked_tokens (token_hash, user_id, expires_at, created_at)
+                    VALUES (?, ?, ?, ?)`,
+              args: [tokenHash, check.user.id || null, expiresAt, nowIso],
+            });
+            // Prune expired revocations so the table stays bounded
+            await db.execute({
+              sql: 'DELETE FROM revoked_tokens WHERE expires_at < ?',
+              args: [nowIso],
+            });
+          }
+        } catch (_) {}
       }
-      if (rawRefresh) {
-        await db.execute({
-          sql: 'DELETE FROM refresh_tokens WHERE token_hash = ? OR expires_at < ?',
-          args: [hashToken(rawRefresh), nowIso],
-        });
-      }
-    } catch (_) {}
-
-    clearAuthCookies(res, isHostedEnvironment());
+    }
     return res.status(200).json({
       success: true,
       message: 'Đăng xuất thành công',

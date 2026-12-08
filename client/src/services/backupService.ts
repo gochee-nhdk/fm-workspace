@@ -17,7 +17,6 @@ import { STORES, idbGetAll, idbPut } from './storage/indexedDb';
 import { noteService } from './noteService';
 import { cryptoService } from './cryptoService';
 import { api } from '@/lib/api';
-import { useSyncStore } from '@/stores/sync-store';
 import { sanitizeUrl } from '@/lib/utils';
 import { useNoteStore } from '@/stores/note-store';
 import DOMPurify from 'dompurify';
@@ -100,15 +99,15 @@ export function sanitizeNoteHTML(dirty: string): string {
             'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'b', 'strong', 'i', 'em', 'u', 's', 'strike',
             'ul', 'ol', 'li', 'blockquote', 'span', 'div', 'br', 'hr', 'a', 'img',
             'table', 'tr', 'td', 'th', 'tbody', 'thead', 'tfoot', 'colgroup', 'col',
-            'button', 'mark', 'code', 'pre'
+            'svg', 'line', 'path', 'circle', 'rect', 'polyline', 'polygon', 'button', 'mark', 'code', 'pre'
           ],
           ALLOWED_ATTR: [
             'href', 'target', 'rel', 'src', 'alt', 'title', 'class', 'style', 'width', 'height',
             'contenteditable', 'data-media-type', 'data-checked', 'data-id', 'data-url', 'data-name', 'data-size',
-            'type'
+            'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'fill', 'viewBox', 'type'
           ],
           ALLOW_DATA_ATTR: true,
-          FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'form', 'input', 'base', 'meta', 'link', 'svg', 'math'],
+          FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'form', 'input', 'base', 'meta', 'link'],
           FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover', 'onfocus', 'onblur', 'formaction'],
         });
       }
@@ -135,9 +134,9 @@ export function sanitizeNoteHTML(dirty: string): string {
     '$1=""'
   );
 
-  // Strip non-image data: URIs (explicitly disallow data:image/svg+xml to prevent SVG script execution)
+  // Strip non-image data: URIs
   clean = clean.replace(
-    /src\s*=\s*["']data:(?!image\/(?:png|jpeg|jpg|gif|webp))[^"']*["']/gi,
+    /src\s*=\s*["']data:(?!image\/(?:png|jpeg|jpg|gif|webp|svg\+xml))[^"']*["']/gi,
     'src=""'
   );
 
@@ -740,10 +739,7 @@ async function generateBackupPayload(): Promise<{ payloadStr: string; checksum: 
 /**
  * Sync current workspace state to backend dual-storage (Server SQLite & Disk Vault)
  */
-async function syncToServer(
-  backupType: 'auto' | 'manual' | 'snapshot' = 'auto',
-  options?: { forceOverwrite?: boolean }
-): Promise<{ success: boolean; conflict?: boolean; currentRevision?: number; revision?: number; message?: string }> {
+async function syncToServer(backupType: 'auto' | 'manual' | 'snapshot' = 'auto'): Promise<{ success: boolean; message?: string }> {
   try {
     const { payloadStr, checksum, itemCounts } = await generateBackupPayload();
 
@@ -769,8 +765,7 @@ async function syncToServer(
       }
     }
 
-    const currentKnownRevision = useSyncStore.getState().revision;
-    const bodyObj: Record<string, any> = {
+    const bodyObj = {
       backupType,
       deviceName: typeof navigator !== 'undefined' ? `${navigator.platform || 'Device'} (${navigator.userAgent.slice(0, 30)})` : 'Web Client',
       checksum,
@@ -778,9 +773,6 @@ async function syncToServer(
       payload: wirePayload,
       payloadEncoding,
       isEncrypted: false,
-      ...(!options?.forceOverwrite && typeof currentKnownRevision === 'number'
-        ? { baseRevision: currentKnownRevision }
-        : {}),
     };
 
     const requestSizeBytes = new Blob([JSON.stringify(bodyObj)]).size;
@@ -791,24 +783,11 @@ async function syncToServer(
       };
     }
 
-    const res = await api.post('/sync/backup', bodyObj, { suppressErrorToast: true });
-    const nextRev = typeof res.data?.data?.revision === 'number' ? res.data.data.revision : undefined;
-    if (typeof nextRev === 'number') {
-      useSyncStore.getState().setRevision(nextRev);
-    }
+    const res = await api.post('/sync/backup', bodyObj);
 
-    return { success: res.data?.success ?? true, revision: nextRev };
+    return { success: res.data?.success ?? true };
   } catch (err: any) {
     console.warn('Failed to sync workspace to server, local emergency backup preserved:', err);
-    if (err.response?.status === 409) {
-      const currentRevision = err.response?.data?.details?.currentRevision;
-      return {
-        success: false,
-        conflict: true,
-        currentRevision,
-        message: err.response?.data?.message || 'Phát hiện xung đột đồng bộ từ thiết bị hoặc tab khác.',
-      };
-    }
     if (err.response?.status === 405 || err.response?.status === 404 || !err.response) {
       return {
         success: false,

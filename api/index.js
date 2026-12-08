@@ -1,5 +1,4 @@
 const { checkDbHealth, isHostedEnvironment } = require('./_lib/db');
-const logger = require('./_lib/logger');
 const {
   sanitizeObject,
   applyCorsAndSecurityHeaders,
@@ -52,12 +51,6 @@ module.exports = async function handler(req, res, forcedPath) {
     return sendError(res, 403, 'Forbidden', 'Origin không nằm trong danh sách cho phép');
   }
 
-  // Upfront Content-Length guard (covers both raw string and pre-parsed JSON objects on Vercel)
-  const contentLengthHeader = Number(req.headers['content-length'] || 0);
-  if (Number.isFinite(contentLengthHeader) && contentLengthHeader > MAX_RAW_BODY_BYTES) {
-    return sendError(res, 413, 'PayloadTooLarge', 'Dung lượng yêu cầu vượt quá giới hạn cho phép');
-  }
-
   // Parse string body if received as raw text (with size guard)
   if (req.body && typeof req.body === 'string') {
     if (Buffer.byteLength(req.body, 'utf8') > MAX_RAW_BODY_BYTES) {
@@ -67,11 +60,6 @@ module.exports = async function handler(req, res, forcedPath) {
       req.body = JSON.parse(req.body);
     } catch (_) {
       return sendError(res, 400, 'BadRequest', 'Payload JSON không hợp lệ');
-    }
-  } else if (req.body && typeof req.body === 'object' && !contentLengthHeader) {
-    const estSize = Buffer.byteLength(JSON.stringify(req.body), 'utf8');
-    if (estSize > MAX_RAW_BODY_BYTES) {
-      return sendError(res, 413, 'PayloadTooLarge', 'Dung lượng yêu cầu vượt quá giới hạn cho phép');
     }
   }
 
@@ -138,7 +126,7 @@ module.exports = async function handler(req, res, forcedPath) {
       `Endpoint ${pathname} không tồn tại trên Cloud API`
     );
   } catch (error) {
-    logger.error('API Serverless Error', { pathname, method: req.method, error: error?.message || String(error) }, req);
+    console.error('API Serverless Error:', error?.message || error);
     const hideDetails = isHostedEnvironment();
     return sendError(
       res,

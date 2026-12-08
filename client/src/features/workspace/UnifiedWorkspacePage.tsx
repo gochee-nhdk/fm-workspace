@@ -16,9 +16,6 @@ import { LinkDrawerForm } from '@/components/forms/LinkDrawerForm';
 import { AccountDrawerForm } from '@/components/forms/AccountDrawerForm';
 import { StoreDrawerForm } from '@/components/forms/StoreDrawerForm';
 import { ConfirmDeleteDialog } from '@/components/ui/ConfirmDeleteDialog';
-import { notify } from '@/lib/notify';
-import { MESSAGES_VI } from '@/lib/messages.vi';
-import { STORES, idbPut } from '@/services/storage/indexedDb';
 import { MapPreviewModal } from '@/components/ui/MapPreviewModal';
 import { SegmentedNavigation } from '@/components/ui/SegmentedNavigation';
 import { useDirectionalTab } from '@/lib/motion';
@@ -255,32 +252,13 @@ export const UnifiedWorkspacePage: React.FC = () => {
 
   const handleConfirmDelete = useCallback(async () => {
     if (!deleteTarget) return;
-    const snapshot =
-      deleteTarget.type === 'links'
-        ? links.find((l) => l.id === deleteTarget.id)
-        : deleteTarget.type === 'accounts'
-        ? accounts.find((a) => a.id === deleteTarget.id)
-        : stores.find((s) => s.id === deleteTarget.id);
-    const targetCopy = { ...deleteTarget };
     try {
-      await deleteSingleItem(targetCopy);
+      await deleteSingleItem(deleteTarget);
       setDeleteTarget(null);
-      if (snapshot) {
-        const storeName =
-          targetCopy.type === 'links'
-            ? STORES.LINKS
-            : targetCopy.type === 'accounts'
-            ? STORES.ACCOUNTS
-            : STORES.STORES;
-        notify.undo(MESSAGES_VI.actions.deletedWithUndo(targetCopy.label), async () => {
-          await idbPut(storeName, snapshot);
-          window.dispatchEvent(new CustomEvent('fm:workspace-refresh'));
-        });
-      }
     } catch {
       toast.error('Lỗi khi xóa mục này', { id: 'delete-status' });
     }
-  }, [deleteTarget, deleteSingleItem, links, accounts, stores]);
+  }, [deleteTarget, deleteSingleItem]);
 
   const categories = useMemo(() => {
     const set = new Set<string>();

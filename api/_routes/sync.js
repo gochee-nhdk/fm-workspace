@@ -18,7 +18,6 @@ const backupBodySchema = z.object({
   payload: z.union([z.string().min(1), z.record(z.unknown())]),
   payloadEncoding: z.enum(['plain', 'gzip-base64']).optional().default('plain'),
   isEncrypted: z.boolean().optional().default(false),
-  baseRevision: z.number().int().min(0).optional(),
 });
 
 function decodeStoredPayload(payload, encoding) {
@@ -60,7 +59,7 @@ async function handleSyncRoute(req, res, pathname) {
 
   // POST /sync/backup
   if (pathname === '/sync/backup' && req.method === 'POST') {
-    if (!(await checkRateLimit(req, res, 'sync:backup', { max: 30, windowMs: 5 * 60 * 1000, keySuffix: userId }))) {
+    if (!checkRateLimit(req, res, 'sync:backup', { max: 30, windowMs: 5 * 60 * 1000, keySuffix: userId })) {
       return;
     }
     const parsed = backupBodySchema.safeParse(req.body || {});
@@ -68,7 +67,7 @@ async function handleSyncRoute(req, res, pathname) {
       return sendError(res, 400, 'ValidationError', parseZodError(parsed.error));
     }
 
-    const { backupType, deviceName, checksum, itemCounts, payload, payloadEncoding, isEncrypted, baseRevision } =
+    const { backupType, deviceName, checksum, itemCounts, payload, payloadEncoding, isEncrypted } =
       parsed.data;
 
     const itemCountsStr =
@@ -123,39 +122,13 @@ async function handleSyncRoute(req, res, pathname) {
     }
 
     const db = await getDb();
-
-    // Optimistic concurrency check to prevent silent multi-device/multi-tab clobbering
-    const latestMetaRes = await db.execute({
-      sql: `SELECT id, revision, created_at FROM user_backups
-            WHERE user_id = ?
-            ORDER BY revision DESC, created_at DESC
-            LIMIT 1`,
-      args: [userId],
-    });
-    const latestMeta = latestMetaRes.rows[0];
-    const currentRevision = latestMeta ? Number(latestMeta.revision || 1) : 0;
-    if (typeof baseRevision === 'number' && baseRevision !== currentRevision) {
-      return sendError(
-        res,
-        409,
-        'SyncConflict',
-        'Dữ liệu đám mây đã được cập nhật từ thiết bị hoặc tab khác. Vui lòng đồng bộ lại trước khi ghi đè.',
-        {
-          currentRevision,
-          latestBackupId: latestMeta?.id || null,
-          latestCreatedAt: latestMeta?.created_at || null,
-        }
-      );
-    }
-
-    const nextRevision = currentRevision + 1;
     const id = `backup-${crypto.randomUUID()}`;
     const now = new Date().toISOString();
 
     await db.execute({
       sql: `INSERT INTO user_backups (
-              id, user_id, backup_type, device_name, checksum, item_counts, payload, encoding, is_encrypted, size_bytes, revision, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              id, user_id, backup_type, device_name, checksum, item_counts, payload, encoding, is_encrypted, size_bytes, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       args: [
         id,
         userId,
@@ -167,7 +140,6 @@ async function handleSyncRoute(req, res, pathname) {
         storedEncoding,
         isEncrypted ? 1 : 0,
         uncompressedSize,
-        nextRevision,
         now,
       ],
     });
@@ -178,7 +150,7 @@ async function handleSyncRoute(req, res, pathname) {
             WHERE user_id = ? AND id NOT IN (
               SELECT id FROM user_backups
               WHERE user_id = ?
-              ORDER BY revision DESC, created_at DESC
+              ORDER BY created_at DESC
               LIMIT 20
             )`,
       args: [userId, userId],
@@ -189,7 +161,6 @@ async function handleSyncRoute(req, res, pathname) {
       message: 'Đã lưu bản sao lưu an toàn thành công trên máy chủ đám mây.',
       data: {
         backupId: id,
-        revision: nextRevision,
         createdAt: now,
         checksum,
         compressed: storedEncoding === 'gzip-base64',
@@ -201,10 +172,10 @@ async function handleSyncRoute(req, res, pathname) {
   if (pathname === '/sync/latest' && req.method === 'GET') {
     const db = await getDb();
     const result = await db.execute({
-      sql: `SELECT id, user_id, backup_type, device_name, checksum, item_counts, payload, encoding, is_encrypted, revision, created_at
+      sql: `SELECT id, user_id, backup_type, device_name, checksum, item_counts, payload, encoding, is_encrypted, created_at
             FROM user_backups
             WHERE user_id = ?
-            ORDER BY revision DESC, created_at DESC
+            ORDER BY created_at DESC
             LIMIT 1`,
       args: [userId],
     });
@@ -235,7 +206,6 @@ async function handleSyncRoute(req, res, pathname) {
         item_counts: parseItemCounts(latest.item_counts),
         payload: decodedPayload,
         is_encrypted: Boolean(latest.is_encrypted),
-        revision: Number(latest.revision || 1),
         created_at: latest.created_at,
       },
     });
@@ -245,10 +215,10 @@ async function handleSyncRoute(req, res, pathname) {
   if (pathname === '/sync/history' && req.method === 'GET') {
     const db = await getDb();
     const result = await db.execute({
-      sql: `SELECT id, backup_type, device_name, checksum, item_counts, is_encrypted, size_bytes, revision, created_at
+      sql: `SELECT id, backup_type, device_name, checksum, item_counts, is_encrypted, size_bytes, created_at
             FROM user_backups
             WHERE user_id = ?
-            ORDER BY revision DESC, created_at DESC
+            ORDER BY created_at DESC
             LIMIT 20`,
       args: [userId],
     });
@@ -261,7 +231,6 @@ async function handleSyncRoute(req, res, pathname) {
       item_counts: parseItemCounts(row.item_counts),
       is_encrypted: Boolean(row.is_encrypted),
       size_bytes: Number(row.size_bytes || 0),
-      revision: Number(row.revision || 1),
       created_at: row.created_at,
     }));
 

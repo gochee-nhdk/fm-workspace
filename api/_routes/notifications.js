@@ -61,20 +61,9 @@ function isPrivateOrReservedIp(ip) {
   if (!ip || typeof ip !== 'string') return true;
   const cleaned = ip.trim().toLowerCase();
 
-  // IPv4-mapped IPv6 in dotted-quad (::ffff:127.0.0.1) or hex (::ffff:7f00:1) form
+  // IPv4-mapped IPv6 (e.g. ::ffff:127.0.0.1)
   if (cleaned.startsWith('::ffff:')) {
-    const rest = cleaned.slice(7);
-    if (net.isIPv4(rest)) return isPrivateOrReservedIp(rest);
-    const hexParts = rest.split(':');
-    if (hexParts.length === 2) {
-      const hi = parseInt(hexParts[0], 16);
-      const lo = parseInt(hexParts[1], 16);
-      if (Number.isFinite(hi) && Number.isFinite(lo) && hi >= 0 && hi <= 0xffff && lo >= 0 && lo <= 0xffff) {
-        const ipv4 = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
-        return isPrivateOrReservedIp(ipv4);
-      }
-    }
-    return true;
+    return isPrivateOrReservedIp(cleaned.slice(7));
   }
 
   if (net.isIPv4(cleaned)) {
@@ -98,10 +87,6 @@ function isPrivateOrReservedIp(ip) {
       return true; // link-local fe80::/10
     }
     if (cleaned.startsWith('ff')) return true; // multicast
-    if (cleaned.startsWith('64:ff9b:')) return true; // NAT64 64:ff9b::/96
-    if (cleaned.startsWith('2002:')) return true; // 6to4 2002::/16
-    if (cleaned.startsWith('2001:0:') || cleaned.startsWith('2001:0000:')) return true; // Teredo
-    if (cleaned.startsWith('100::')) return true; // discard-only
     return false;
   }
 
@@ -124,7 +109,7 @@ async function assertSafeSmtpHost(host) {
     if (isPrivateOrReservedIp(normalized)) {
       return { safe: false, reason: 'Không cho phép kết nối tới địa chỉ IP nội bộ.' };
     }
-    return { safe: true, resolvedIp: normalized, servername: normalized };
+    return { safe: true };
   }
 
   try {
@@ -137,36 +122,30 @@ async function assertSafeSmtpHost(host) {
         return { safe: false, reason: 'Máy chủ SMTP trỏ tới địa chỉ mạng nội bộ không được phép.' };
       }
     }
-    // Pin resolved IP to prevent DNS rebinding TOCTOU SSRF
-    const preferred = records.find((r) => r.family === 4) || records[0];
-    return { safe: true, resolvedIp: preferred.address, servername: normalized };
+    return { safe: true };
   } catch (_) {
     return { safe: false, reason: 'Không thể phân giải tên miền máy chủ SMTP.' };
   }
 }
 
-function buildTransporter(resolvedIp, servername, port, secure, user, pass, timeoutMs = 6000) {
+function buildTransporter(host, port, secure, user, pass, timeoutMs = 8000) {
   return nodemailer.createTransport({
-    host: resolvedIp,
+    host,
     port,
     secure,
     auth: { user, pass },
-    tls: {
-      rejectUnauthorized: true,
-      minVersion: 'TLSv1.2',
-      ...(servername && !net.isIP(servername) ? { servername } : {}),
-    },
+    tls: { rejectUnauthorized: true, minVersion: 'TLSv1.2' },
     connectionTimeout: timeoutMs,
-    greetingTimeout: Math.min(timeoutMs, 5000),
+    greetingTimeout: Math.min(timeoutMs, 6000),
     socketTimeout: timeoutMs + 2000,
   });
 }
 
-async function verifySmtpConnection(resolvedIp, servername, primaryPort, user, pass) {
+async function verifySmtpConnection(host, primaryPort, user, pass) {
   let lastErr = null;
   const ports = [primaryPort, primaryPort === 465 ? 587 : 465];
   for (const p of ports) {
-    const t = buildTransporter(resolvedIp, servername, p, p === 465, user, pass, 6000);
+    const t = buildTransporter(host, p, p === 465, user, pass, 8000);
     try {
       await t.verify();
       return { ok: true, port: p };
@@ -274,7 +253,7 @@ async function handleNotificationsRoute(req, res, pathname) {
 
   // POST /notifications/verify-smtp
   if (pathname === '/notifications/verify-smtp' && req.method === 'POST') {
-    if (!(await checkRateLimit(req, res, 'smtp:verify', { max: 15, windowMs: 10 * 60 * 1000, keySuffix: userId }))) {
+    if (!checkRateLimit(req, res, 'smtp:verify', { max: 15, windowMs: 10 * 60 * 1000, keySuffix: userId })) {
       return;
     }
     const parsed = verifySmtpSchema.safeParse(req.body || {});
@@ -293,13 +272,7 @@ async function handleNotificationsRoute(req, res, pathname) {
     const isGmail = smtpHost.includes('gmail') || cleanUser.includes('@gmail.com');
     const primaryPort = parsed.data.port || (isGmail ? 465 : 587);
 
-    const check = await verifySmtpConnection(
-      hostCheck.resolvedIp,
-      hostCheck.servername,
-      primaryPort,
-      cleanUser,
-      cleanPass
-    );
+    const check = await verifySmtpConnection(smtpHost, primaryPort, cleanUser, cleanPass);
     if (check.ok) {
       return res.status(200).json({
         success: true,
@@ -319,7 +292,7 @@ async function handleNotificationsRoute(req, res, pathname) {
 
   // POST /notifications/smtp-config
   if (pathname === '/notifications/smtp-config' && req.method === 'POST') {
-    if (!(await checkRateLimit(req, res, 'smtp:config', { max: 15, windowMs: 10 * 60 * 1000, keySuffix: userId }))) {
+    if (!checkRateLimit(req, res, 'smtp:config', { max: 15, windowMs: 10 * 60 * 1000, keySuffix: userId })) {
       return;
     }
     const parsed = smtpConfigSchema.safeParse(req.body || {});
@@ -339,13 +312,7 @@ async function handleNotificationsRoute(req, res, pathname) {
     const primaryPort = parsed.data.port || (isGmail ? 465 : 587);
     const senderName = sanitizeHeaderValue(parsed.data.senderName || 'Trợ Lý Thu Mua • Farmers Market');
 
-    const check = await verifySmtpConnection(
-      hostCheck.resolvedIp,
-      hostCheck.servername,
-      primaryPort,
-      cleanUser,
-      cleanPass
-    );
+    const check = await verifySmtpConnection(smtpHost, primaryPort, cleanUser, cleanPass);
     if (!check.ok) {
       return res.status(400).json({
         success: false,
@@ -401,7 +368,7 @@ async function handleNotificationsRoute(req, res, pathname) {
     (pathname === '/notifications/send-reminder-email' || pathname === '/notifications/test-email') &&
     req.method === 'POST'
   ) {
-    if (!(await checkRateLimit(req, res, 'smtp:send', { max: 20, windowMs: 10 * 60 * 1000, keySuffix: userId }))) {
+    if (!checkRateLimit(req, res, 'smtp:send', { max: 20, windowMs: 10 * 60 * 1000, keySuffix: userId })) {
       return;
     }
     const parsed = sendEmailSchema.safeParse(req.body || {});
@@ -418,7 +385,6 @@ async function handleNotificationsRoute(req, res, pathname) {
           host: passedConfig.host || 'smtp.gmail.com',
           port: passedConfig.port || 465,
           senderName: passedConfig.senderName || 'Trợ Lý Thu Mua • Farmers Market',
-          isPersonal: true,
         }
       : savedConfig;
 
@@ -432,21 +398,6 @@ async function handleNotificationsRoute(req, res, pathname) {
 
     const cleanUser = sanitizeHeaderValue(String(activeConfig.user));
     const cleanTo = sanitizeHeaderValue(to);
-    // Prevent spam relay abuse when falling back to shared server SMTP
-    if (!activeConfig.isPersonal && auth.user.role !== 'admin') {
-      const userEmail = String(auth.user.email || '').toLowerCase().trim();
-      if (!userEmail || cleanTo.toLowerCase() !== userEmail) {
-        return sendError(
-          res,
-          403,
-          'Forbidden',
-          'Cấu hình SMTP mặc định của hệ thống chỉ cho phép gửi nhắc việc tới chính email tài khoản của bạn. Vui lòng cấu hình SMTP cá nhân để gửi cho người khác.'
-        );
-      }
-      if (!(await checkRateLimit(req, res, 'smtp:shared_daily', { max: 30, windowMs: 24 * 60 * 60 * 1000, keySuffix: userId }))) {
-        return;
-      }
-    }
     const cleanPass = String(activeConfig.pass).trim().replace(/\s+/g, '');
     const smtpHost = activeConfig.host || 'smtp.gmail.com';
     const hostCheck = await assertSafeSmtpHost(smtpHost);
@@ -487,15 +438,7 @@ async function handleNotificationsRoute(req, res, pathname) {
     let lastSendErr = null;
     const ports = [primaryPort, primaryPort === 465 ? 587 : 465];
     for (const p of ports) {
-      const transporter = buildTransporter(
-        hostCheck.resolvedIp,
-        hostCheck.servername,
-        p,
-        p === 465,
-        cleanUser,
-        cleanPass,
-        6000
-      );
+      const transporter = buildTransporter(smtpHost, p, p === 465, cleanUser, cleanPass, 10000);
       try {
         await transporter.sendMail({
           from: { name: senderName, address: cleanUser },

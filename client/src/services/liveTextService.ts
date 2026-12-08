@@ -1,4 +1,4 @@
-import type { Worker as TesseractWorker } from 'tesseract.js';
+import { createWorker, OEM, type Worker as TesseractWorker } from 'tesseract.js';
 import { api } from '@/lib/api';
 import {
   getActiveGeminiKeys,
@@ -125,17 +125,7 @@ function openCacheDb(): Promise<IDBDatabase | null> {
           store.createIndex('lastAccessedAt', 'lastAccessedAt', { unique: false });
         }
       };
-      request.onblocked = () => {
-        console.warn('[LiveText] IndexedDB cache upgrade blocked by another open tab.');
-      };
-      request.onsuccess = () => {
-        const db = request.result;
-        db.onversionchange = () => {
-          try { db.close(); } catch (_) {}
-          dbPromise = null;
-        };
-        resolve(db);
-      };
+      request.onsuccess = () => resolve(request.result);
       request.onerror = () => {
         dbPromise = null;
         resolve(null);
@@ -293,10 +283,7 @@ async function getOrCreateWorker(): Promise<TesseractWorker> {
   if (workerPromise) return workerPromise;
 
   workerPromise = (async () => {
-    const [{ createWorker, OEM }, langPath] = await Promise.all([
-      import('tesseract.js'),
-      resolveLangPath(),
-    ]);
+    const langPath = await resolveLangPath();
     const worker = await createWorker('vie+eng', OEM.LSTM_ONLY, {
       workerPath: SELF_HOSTED_WORKER_PATH,
       corePath: SELF_HOSTED_CORE_PATH,

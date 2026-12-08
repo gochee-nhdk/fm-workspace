@@ -30,25 +30,16 @@ import { useAppleTabSpring, motionTokens } from '@/lib/motion';
 import { useAnimatedPresence } from '@/hooks/useAnimatedPresence';
 import { useSecurityStore } from '@/stores/security-store';
 import { useAuthStore } from '@/stores/auth-store';
-import { useSyncStore } from '@/stores/sync-store';
-import { useNetworkStatus } from '@/hooks/useNetworkStatus';
-import { autoBackupManager } from '@/services/autoBackupManager';
-import { ShortcutsHelpModal } from '@/components/ui/ShortcutsHelpModal';
-import { MESSAGES_VI } from '@/lib/messages.vi';
 import { LocalLockScreen } from '@/components/security/LocalLockScreen';
 import { cn } from '@/lib/utils';
 
 const navItems = [
-  { to: '/', label: 'Tổng quan', icon: <SFSquareGrid2x2 size={16} /> },
-  { to: '/workspace', label: 'Bàn làm việc', icon: <SFTablecells size={16} /> },
-  { to: '/notes', label: 'Ghi chú', icon: <SFSquareAndPencil size={16} /> },
+  { to: '/', label: 'Bàn làm việc chính', icon: <SFSquareGrid2x2 size={16} /> },
   { to: '/settings', label: 'Cài đặt & Dữ liệu', icon: <SFGearshapeFill size={16} /> },
 ];
 
 const PAGE_TITLES: Record<string, string> = {
-  '/': 'Tổng quan',
-  '/workspace': 'Bàn làm việc',
-  '/notes': 'Ghi chú',
+  '/': 'Bàn làm việc',
   '/settings': 'Cài đặt & Dữ liệu',
 };
 
@@ -60,10 +51,6 @@ export const AppShell: React.FC = () => {
   );
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
-  const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const isOnline = useNetworkStatus();
-  const syncStatus = useSyncStore((s) => s.status);
-  const syncError = useSyncStore((s) => s.lastError);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
     const saved = localStorage.getItem('fm_sidebar_collapsed');
     if (saved !== null) return saved === 'true';
@@ -142,10 +129,6 @@ export const AppShell: React.FC = () => {
 
   const activeTabKey = location.pathname.startsWith('/settings')
     ? '/settings'
-    : location.pathname.startsWith('/workspace')
-    ? '/workspace'
-    : location.pathname.startsWith('/notes')
-    ? '/notes'
     : '/';
   const sidebarTrackRef = useRef<HTMLDivElement>(null);
   const sidebarPillRef = useRef<HTMLDivElement>(null);
@@ -193,14 +176,6 @@ export const AppShell: React.FC = () => {
       }
       if (e.key === 'Escape' && mobileMenuOpen) {
         handleCloseMobileMenu();
-      }
-      if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        const tag = (e.target as HTMLElement | null)?.tagName;
-        const editable = (e.target as HTMLElement | null)?.isContentEditable;
-        if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT' && !editable) {
-          e.preventDefault();
-          setShortcutsOpen((open) => !open);
-        }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -430,31 +405,15 @@ export const AppShell: React.FC = () => {
               </h2>
               <button
                 type="button"
-                onClick={() => {
-                  if (syncStatus === 'error' || syncStatus === 'conflict') {
-                    autoBackupManager.triggerSync('manual').catch(() => {});
-                  } else {
-                    navigate('/settings?tab=backup');
-                  }
-                }}
+                onClick={() => navigate('/settings')}
                 className={cn(
                   'hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border transition-[transform,opacity,background-color,border-color] duration-150 active:scale-95 cursor-pointer shrink-0',
-                  !isOnline || syncStatus === 'offline'
-                    ? 'bg-amber-500/12 text-amber-700 dark:text-amber-300 border-amber-500/30'
-                    : syncStatus === 'error' || syncStatus === 'conflict'
-                    ? 'bg-rose-500/12 text-rose-700 dark:text-rose-300 border-rose-500/30'
-                    : syncStatus === 'saving'
-                    ? 'bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/25'
-                    : isCloudSync
+                  isCloudSync
                     ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/25 hover:bg-emerald-500/15'
                     : 'bg-black/[0.04] dark:bg-white/[0.06] text-[#555558] dark:text-[#a1a1a6] border-black/[0.08] dark:border-white/[0.10] hover:bg-black/[0.07] dark:hover:bg-white/[0.10]'
                 )}
                 title={
-                  !isOnline || syncStatus === 'offline'
-                    ? 'Đang ngoại tuyến — Dữ liệu vẫn được lưu an toàn trên thiết bị'
-                    : syncStatus === 'error' || syncStatus === 'conflict'
-                    ? `${syncError || 'Lỗi đồng bộ'} — Nhấp để thử lại`
-                    : isCloudSync
+                  isCloudSync
                     ? `Đang đồng bộ Cloud Sync (${authUser?.email})`
                     : 'Chế độ Local-First — Nhấp để bật Cloud Sync'
                 }
@@ -462,30 +421,10 @@ export const AppShell: React.FC = () => {
                 <span
                   className={cn(
                     'w-1.5 h-1.5 rounded-full shrink-0',
-                    !isOnline || syncStatus === 'offline'
-                      ? 'bg-amber-500'
-                      : syncStatus === 'error' || syncStatus === 'conflict'
-                      ? 'bg-rose-500'
-                      : syncStatus === 'saving'
-                      ? 'bg-blue-500 animate-pulse'
-                      : isCloudSync
-                      ? 'bg-emerald-500'
-                      : 'bg-[#0088FF] dark:bg-[#0091FF]'
+                    isCloudSync ? 'bg-emerald-500' : 'bg-[#0088FF] dark:bg-[#0091FF]'
                   )}
                 />
-                <span>
-                  {!isOnline || syncStatus === 'offline'
-                    ? MESSAGES_VI.sync.offline
-                    : syncStatus === 'saving'
-                    ? MESSAGES_VI.sync.saving
-                    : syncStatus === 'conflict'
-                    ? `${MESSAGES_VI.sync.conflict} · ${MESSAGES_VI.actions.retry}`
-                    : syncStatus === 'error'
-                    ? `${MESSAGES_VI.sync.error} · ${MESSAGES_VI.actions.retry}`
-                    : isCloudSync
-                    ? MESSAGES_VI.sync.synced
-                    : MESSAGES_VI.sync.local}
-                </span>
+                <span>{isCloudSync ? 'Cloud Sync' : 'Local-First'}</span>
               </button>
             </div>
           </div>
@@ -719,12 +658,6 @@ export const AppShell: React.FC = () => {
         isOpen={commandPaletteOpen}
         onClose={() => setCommandPaletteOpen(false)}
         onOpenImportModal={() => setImportModalOpen(true)}
-      />
-
-      {/* Keyboard Shortcuts Help Cheatsheet (?) */}
-      <ShortcutsHelpModal
-        isOpen={shortcutsOpen}
-        onClose={() => setShortcutsOpen(false)}
       />
 
       {/* Excel Import Modal */}
