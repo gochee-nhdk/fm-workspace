@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   SFGearshapeFill,
   SFPaintpalette,
@@ -23,7 +24,15 @@ const SETTINGS_TABS = ['backup', 'shield', 'smtp', 'ai', 'appearance'] as const;
 type SettingsTab = (typeof SETTINGS_TABS)[number];
 
 export const SettingsPage: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<SettingsTab>('backup');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const rawTab = searchParams.get('tab') as SettingsTab | null;
+  const activeTab: SettingsTab = rawTab && SETTINGS_TABS.includes(rawTab) ? rawTab : 'backup';
+  const setActiveTab = useCallback(
+    (tab: SettingsTab) => {
+      setSearchParams({ tab }, { replace: true });
+    },
+    [setSearchParams]
+  );
   const { animationClass } = useDirectionalTab(activeTab, SETTINGS_TABS);
 
   const [counts, setCounts] = useState<WorkspaceCounts>({

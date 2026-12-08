@@ -2,18 +2,21 @@ const crypto = require('crypto');
 const { z } = require('zod');
 const { getDb } = require('../_lib/db');
 const { encryptSecret, decryptSecret, maskSecret } = require('../_lib/crypto');
-const { sendError, parseZodError, verifyAuth } = require('../_lib/http');
+const { sendError, parseZodError, checkRateLimit, verifyAuth } = require('../_lib/http');
 
 const GEMINI_POOL_KEY = 'gemini_api_keys_pool';
 const GEMINI_SINGLE_KEY = 'gemini_api_key';
 
+const ALLOWED_PROVIDERS = ['gemini', 'openai', 'deepseek', 'claude', 'anthropic', 'vertex', 'other'];
+const ALLOWED_STATUSES = ['active', 'invalid', 'quota_exceeded', 'error', 'unchecked'];
+
 const poolItemSchema = z.object({
-  id: z.string().optional(),
+  id: z.string().max(120).optional(),
   name: z.string().max(120).optional(),
   key: z.string().max(500).optional(),
-  provider: z.string().max(50).optional(),
+  provider: z.enum(ALLOWED_PROVIDERS).optional(),
   isActive: z.boolean().optional(),
-  status: z.string().max(50).optional(),
+  status: z.enum(ALLOWED_STATUSES).optional(),
   statusMessage: z.string().max(500).optional(),
   model: z.string().max(120).optional(),
   lastCheckedAt: z.string().max(100).optional(),
@@ -124,6 +127,9 @@ async function handleSettingsRoute(req, res, pathname) {
 
   // PUT /settings/gemini-keys-pool
   if (pathname === '/settings/gemini-keys-pool' && req.method === 'PUT') {
+    if (!(await checkRateLimit(req, res, 'settings:write', { max: 30, windowMs: 10 * 60 * 1000, keySuffix: userId }))) {
+      return;
+    }
     const parsed = putPoolSchema.safeParse(req.body || {});
     if (!parsed.success) {
       return sendError(res, 400, 'ValidationError', parseZodError(parsed.error));
@@ -175,6 +181,9 @@ async function handleSettingsRoute(req, res, pathname) {
 
   // PUT /settings/gemini-key
   if (pathname === '/settings/gemini-key' && req.method === 'PUT') {
+    if (!(await checkRateLimit(req, res, 'settings:write', { max: 30, windowMs: 10 * 60 * 1000, keySuffix: userId }))) {
+      return;
+    }
     const parsed = putSingleKeySchema.safeParse(req.body || {});
     if (!parsed.success) {
       return sendError(res, 400, 'ValidationError', parseZodError(parsed.error));

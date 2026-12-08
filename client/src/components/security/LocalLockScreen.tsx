@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useSecurityStore } from '@/stores/security-store';
+import { idbClearAll } from '@/services/storage/indexedDb';
 import { SFShieldFill, SFLock, SFDeleteLeft, SFCircleGrid3x3 } from 'sf-symbols-lib';
 import toast from 'react-hot-toast';
 
@@ -117,9 +118,17 @@ export const LocalLockScreen: React.FC = () => {
     inputRef.current?.focus();
   };
 
-  const handleEmergencyReset = () => {
+  const handleFactoryReset = async () => {
+    try {
+      await idbClearAll();
+      if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem('fm_quick_notes_cache');
+        localStorage.removeItem('FM_LOCAL_EMERGENCY_BACKUP_METADATA');
+        localStorage.removeItem('fm_user_smtp_vault');
+      }
+    } catch (_) {}
     useSecurityStore.setState({ isLocked: false, isLockEnabled: false, pinHash: null });
-    toast.success('🛡️ Đã mở khóa workspace và đặt lại mã PIN. Dữ liệu của bạn được giữ nguyên an toàn 100%.');
+    toast.success('Đã xóa toàn bộ dữ liệu cục bộ và đặt lại mã PIN. Bạn có thể đăng nhập lại Cloud để khôi phục bản sao lưu.');
     setShowResetConfirm(false);
     setFailedAttempts(0);
     setPin('');
@@ -278,7 +287,7 @@ export const LocalLockScreen: React.FC = () => {
           </div>
         )}
 
-        {/* Emergency Reset Box if multiple failed attempts */}
+        {/* Secure Factory Reset Box if multiple failed attempts (never bypasses PIN while keeping local data) */}
         {failedAttempts >= 3 && !showResetConfirm && (
           <div className="pt-1 animate-fade-in text-center">
             <button
@@ -289,7 +298,7 @@ export const LocalLockScreen: React.FC = () => {
               }}
               className="text-[11.5px] font-medium text-rose-500 hover:text-rose-600 dark:text-rose-400 dark:hover:text-rose-300 underline underline-offset-2 transition-colors cursor-pointer"
             >
-              Quên mã PIN? Mở khóa khẩn cấp
+              Quên mã PIN? Xóa dữ liệu cục bộ & Đặt lại
             </button>
           </div>
         )}
@@ -300,7 +309,7 @@ export const LocalLockScreen: React.FC = () => {
             className="p-3 rounded-2xl bg-rose-500/10 dark:bg-rose-500/15 border border-rose-500/20 text-center space-y-2 animate-fade-in"
           >
             <p className="text-[11.5px] text-rose-600 dark:text-rose-300 font-medium leading-relaxed">
-              Đặt lại mã PIN và mở khóa ngay? Dữ liệu hàng hóa của bạn sẽ được giữ nguyên an toàn 100%.
+              Để bảo vệ quyền riêng tư, đặt lại PIN sẽ <strong>xóa sạch toàn bộ dữ liệu cục bộ</strong> trên trình duyệt này. Nếu có tài khoản Cloud, bạn có thể đăng nhập lại để khôi phục.
             </p>
             <div className="flex items-center justify-center gap-2 pt-1">
               <button
@@ -312,10 +321,10 @@ export const LocalLockScreen: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={handleEmergencyReset}
+                onClick={handleFactoryReset}
                 className="px-3 py-1 rounded-full text-[11px] font-medium text-white bg-rose-500 hover:bg-rose-600 transition-colors shadow-xs cursor-pointer active:scale-95"
               >
-                Xác nhận mở khóa
+                Xóa dữ liệu & Đặt lại
               </button>
             </div>
           </div>

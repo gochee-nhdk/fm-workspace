@@ -27,37 +27,9 @@ const getLocalStorageNotes = (): QuickNoteItem[] => {
   }
 };
 
-const saveLocalStorageNotes = (notes: QuickNoteItem[]): void => {
-  if (typeof localStorage === 'undefined') return;
-  const key = getLocalStorageKey();
-  try {
-    // Keep localStorage light without deleting actual user text content
-    const lightweightNotes = notes.map((n) => ({
-      ...n,
-      // Strip oversized inline image data if exceeding 150KB to preserve localStorage quota
-      content: n.content && n.content.length > 150000 ? n.content.replace(/data:image\/[^"'\s)]+/g, '') : n.content,
-      images: n.images?.map((img) => ({
-        ...img,
-        url: img.url && img.url.startsWith('data:image') && img.url.length > 50000 ? '' : img.url,
-      })),
-    }));
-    localStorage.setItem(key, JSON.stringify(lightweightNotes));
-  } catch (_) {
-    // If quota still exceeded, persist essential note info and truncated text, keeping IDB primary
-    try {
-      const stripped = notes.map((n) => ({
-        id: n.id,
-        title: n.title,
-        content: n.content ? n.content.slice(0, 10000) : '',
-        updatedAt: n.updatedAt,
-        pinned: n.pinned,
-        color: n.color,
-        tags: n.tags,
-        noteType: n.noteType,
-      }));
-      localStorage.setItem(key, JSON.stringify(stripped));
-    } catch (_) {}
-  }
+// IndexedDB is the single source of truth for notes (avoids localStorage 5MB truncation & deleted-note resurrection)
+const saveLocalStorageNotes = (_notes: QuickNoteItem[]): void => {
+  // No-op: legacy localStorage mirror removed to prevent truncation/resurrection bugs
 };
 
 export const noteService = {
@@ -73,69 +45,38 @@ export const noteService = {
       console.warn('IDB note fetch error, falling back to cache:', err);
     }
 
-    const cached = getLocalStorageNotes();
-
-    // Trigger background self-healing migration for legacy blob: URLs once per DB per session
-    if (typeof window !== 'undefined') {
-      const activeDb = getActiveDbName();
-      if (!selfHealedDbs.has(activeDb)) {
-        selfHealedDbs.add(activeDb);
-        setTimeout(() => {
-          this.selfHealBlobImages().catch(() => {});
-        }, 500);
-      }
-    }
-
-    // If IDB has notes, merge with cache so any note having fuller content in IDB or cache is preserved
+    // IndexedDB is the authoritative store. Only migrate legacy localStorage cache once if IDB is completely empty.
     if (idbItems && idbItems.length > 0) {
-      const mergedMap = new Map<string, QuickNoteItem>();
-      
-      // Seed with cached notes (sanitized)
-      for (const item of cached) {
-        mergedMap.set(item.id, {
-          ...item,
-          content: sanitizeNoteHTML(item.content || ''),
-        });
-      }
-
-      // Overwrite/merge with IDB notes based on newest timestamp
-      for (const item of idbItems) {
-        const isChecklist = item.noteType === 'checklist';
-        const sanitizedItem = {
-          ...item,
-          content: isChecklist ? (item.content || '<p><br></p>') : sanitizeNoteHTML(item.content || ''),
-        };
-        const existingCached = mergedMap.get(item.id);
-        if (!existingCached) {
-          mergedMap.set(item.id, sanitizedItem);
-        } else {
-          // Compare updatedAt timestamps: fresher note wins
-          const itemTime = new Date(item.updatedAt || 0).getTime();
-          const cacheTime = new Date(existingCached.updatedAt || 0).getTime();
-          const isItemFresher = itemTime >= cacheTime;
-          const winner = isItemFresher ? sanitizedItem : existingCached;
-          mergedMap.set(item.id, {
-            ...existingCached,
-            ...sanitizedItem,
-            title: winner.title || sanitizedItem.title,
-            content: winner.content,
-            checklistContent: winner.checklistContent !== undefined ? winner.checklistContent : sanitizedItem.checklistContent,
-            noteType: winner.noteType || sanitizedItem.noteType,
-            pinned: winner.pinned !== undefined ? winner.pinned : sanitizedItem.pinned,
-            color: winner.color || sanitizedItem.color,
-            tags: winner.tags || sanitizedItem.tags,
-            images: (winner.images && winner.images.length > 0) ? winner.images : existingCached.images,
-          });
+      const sanitized = idbItems.map((item) => ({
+        ...item,
+        content: item.noteType === 'checklist' ? (item.content || '<p><br></p>') : sanitizeNoteHTML(item.content || ''),
+      }));
+      // Clean up legacy localStorage mirror once IDB has data
+      try {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.removeItem(getLocalStorageKey());
         }
-      }
-
-      const mergedList = Array.from(mergedMap.values());
-      saveLocalStorageNotes(mergedList);
-      return this.sortNotes(mergedList);
+      } catch (_) {}
+      return this.sortNotes(sanitized);
     }
 
-    // Fallback to cache if IDB is empty or offline
-    return this.sortNotes(cached);
+    // One-time legacy fallback migration if IDB is empty
+    const legacyCached = getLocalStorageNotes();
+    if (legacyCached.length > 0) {
+      const sanitizedLegacy = legacyCached.map((item) => ({
+        ...item,
+        content: item.noteType === 'checklist' ? (item.content || '<p><br></p>') : sanitizeNoteHTML(item.content || ''),
+      }));
+      try {
+        await Promise.all(sanitizedLegacy.map((n) => idbPut(STORES.NOTES, n)));
+        if (typeof localStorage !== 'undefined') {
+          localStorage.removeItem(getLocalStorageKey());
+        }
+      } catch (_) {}
+      return this.sortNotes(sanitizedLegacy);
+    }
+
+    return [];
   },
 
   /**

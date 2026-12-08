@@ -21,12 +21,33 @@ export const getApiBaseUrl = (): string => {
 export const api = axios.create({
   baseURL: getApiBaseUrl(),
   timeout: 30000,
+  withCredentials: true,
   headers: {
     'Content-Type': 'application/json'
   }
 });
 
-// Request interceptor to attach real JWT token if available
+let refreshPromise: Promise<string | null> | null = null;
+
+async function attemptSilentRefresh(): Promise<string | null> {
+  if (refreshPromise) return refreshPromise;
+  refreshPromise = axios
+    .post(`${getApiBaseUrl()}/auth/refresh`, {}, { withCredentials: true, timeout: 10000 })
+    .then((res) => {
+      const nextToken = res.data?.token || res.data?.data?.token || null;
+      if (nextToken && typeof localStorage !== 'undefined') {
+        localStorage.setItem('token', nextToken);
+      }
+      return nextToken;
+    })
+    .catch(() => null)
+    .finally(() => {
+      refreshPromise = null;
+    });
+  return refreshPromise;
+}
+
+// Request interceptor to attach real JWT token if available (in addition to HttpOnly cookie)
 api.interceptors.request.use((config) => {
   const token = typeof localStorage !== 'undefined' ? localStorage.getItem('token') : null;
   if (token && token !== 'cloud-web-session' && config.headers) {
@@ -37,12 +58,30 @@ api.interceptors.request.use((config) => {
 
 api.interceptors.response.use(
   (response) => response,
-  (error: AxiosError<any>) => {
+  async (error: AxiosError<any>) => {
+    const originalConfig = error.config as (AxiosError['config'] & { _retried?: boolean }) | undefined;
     const suppressErrorToast = Boolean(
-      error.config?.suppressErrorToast ||
-      error.config?.headers?.['X-Suppress-Error-Toast'] ||
-      error.config?.headers?.['x-suppress-error-toast']
+      originalConfig?.suppressErrorToast ||
+      originalConfig?.headers?.['X-Suppress-Error-Toast'] ||
+      originalConfig?.headers?.['x-suppress-error-toast']
     );
+
+    if (
+      error.response?.status === 401 &&
+      originalConfig &&
+      !originalConfig._retried &&
+      !String(originalConfig.url || '').includes('/auth/refresh') &&
+      !String(originalConfig.url || '').includes('/auth/login')
+    ) {
+      originalConfig._retried = true;
+      const refreshedToken = await attemptSilentRefresh();
+      if (refreshedToken) {
+        if (originalConfig.headers) {
+          originalConfig.headers.Authorization = `Bearer ${refreshedToken}`;
+        }
+        return api.request(originalConfig);
+      }
+    }
 
     if (error.response?.status === 401) {
       if (typeof localStorage !== 'undefined') {

@@ -10,14 +10,19 @@ export interface EncryptedPackage {
   algorithm: 'AES-GCM-256';
   kdf: 'PBKDF2';
   iterations: number;
+  aadVersion?: 2;
   salt: string; // Base64
   iv: string;   // Base64
   ciphertext: string; // Base64
 }
 
-const KDF_ITERATIONS = 100000;
-const MIN_KDF_ITERATIONS = 10000;
+const KDF_ITERATIONS = 600000;
+const MIN_KDF_ITERATIONS = 100000;
 const MAX_KDF_ITERATIONS = 1000000;
+
+function buildAadBytes(algorithm: string, kdf: string, iterations: number): Uint8Array {
+  return new TextEncoder().encode(`v2|${algorithm}|${kdf}|${iterations}`);
+}
 
 function bufferToBase64(buffer: ArrayBuffer | Uint8Array): string {
   const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
@@ -86,11 +91,13 @@ export const cryptoService = {
     // 4. Generate 12 bytes random IV for AES-GCM
     const iv = crypto.getRandomValues(new Uint8Array(12));
 
-    // 5. Encrypt data
+    // 5. Encrypt data with AAD binding header metadata (algorithm, kdf, iterations)
+    const aad = buildAadBytes('AES-GCM-256', 'PBKDF2', KDF_ITERATIONS);
     const encrypted = await crypto.subtle.encrypt(
       {
         name: 'AES-GCM',
         iv,
+        additionalData: aad as BufferSource,
       },
       aesKey,
       data
@@ -100,6 +107,7 @@ export const cryptoService = {
       algorithm: 'AES-GCM-256',
       kdf: 'PBKDF2',
       iterations: KDF_ITERATIONS,
+      aadVersion: 2,
       salt: bufferToBase64(salt),
       iv: bufferToBase64(iv),
       ciphertext: bufferToBase64(encrypted),
@@ -150,13 +158,21 @@ export const cryptoService = {
       ['decrypt']
     );
 
-    // 3. Decrypt data (will reject if wrong password or tampered data)
+    // 3. Decrypt data (will reject if wrong password, tampered header AAD, or tampered ciphertext)
     try {
+      const decryptParams: AesGcmParams = {
+        name: 'AES-GCM',
+        iv: iv as BufferSource,
+      };
+      if (pkg.aadVersion === 2) {
+        decryptParams.additionalData = buildAadBytes(
+          pkg.algorithm || 'AES-GCM-256',
+          pkg.kdf || 'PBKDF2',
+          iterations
+        ) as BufferSource;
+      }
       const decrypted = await crypto.subtle.decrypt(
-        {
-          name: 'AES-GCM',
-          iv: iv as BufferSource,
-        },
+        decryptParams,
         aesKey,
         ciphertext as BufferSource
       );

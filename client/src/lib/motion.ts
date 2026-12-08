@@ -67,14 +67,8 @@ export const motionTokens = {
   }
 } as const;
 
-/**
- * FM Workspace luôn luôn duy trì 100% hiệu ứng chuyển động, lò xo vật lý Apple
- * và animation 120 FPS mượt mà — ngay cả khi cài đặt của Windows tắt animation.
- * Luôn trả về `false` để đảm bảo app không bao giờ bị cắt giảm animation.
- */
-export function useReducedMotion(): boolean {
-  return false;
-}
+import { useReducedMotion } from '@/hooks/useReducedMotion';
+export { useReducedMotion };
 
 /**
  * Persistent Active Tab Indicator Hook

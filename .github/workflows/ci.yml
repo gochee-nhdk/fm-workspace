@@ -33,8 +33,8 @@ jobs:
           npm --prefix client run lint
           find api -name "*.js" -print0 | xargs -0 -n1 node --check
 
-      - name: Run Test Suites
-        run: npm --prefix client test
+      - name: Run Test Suites (Backend + Frontend)
+        run: npm test
 
       - name: Verify Production Build
         run: npm run build

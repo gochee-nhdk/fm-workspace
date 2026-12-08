@@ -32,6 +32,17 @@ export default {
         ],
       },
       colors: {
+        ink: 'var(--fm-ink)',
+        'ink-secondary': 'var(--fm-ink-secondary)',
+        'ink-tertiary': 'var(--fm-ink-tertiary)',
+        canvas: 'var(--fm-canvas)',
+        surface: 'var(--fm-surface)',
+        'surface-solid': 'var(--fm-surface-solid)',
+        hairline: 'var(--fm-hairline)',
+        accent: {
+          DEFAULT: 'var(--fm-accent)',
+          hover: 'var(--fm-accent-hover)',
+        },
         fm: {
           blue: '#0066cc',
           focus: '#0071e3',

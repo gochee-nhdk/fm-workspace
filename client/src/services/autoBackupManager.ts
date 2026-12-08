@@ -8,6 +8,8 @@
 
 import { backupService } from './backupService';
 import { persistentStorage } from './storage/persistentStorage';
+import { useSyncStore } from '@/stores/sync-store';
+import toast from 'react-hot-toast';
 
 class AutoBackupManager {
   private syncTimer: ReturnType<typeof setTimeout> | null = null;
@@ -167,18 +169,38 @@ class AutoBackupManager {
       return false;
     }
 
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      useSyncStore.getState().setStatus('offline');
+      return false;
+    }
+
     this.isSyncing = true;
     this.pendingResync = false;
+    useSyncStore.getState().setStatus('saving');
     this.notify();
 
     try {
       const res = await backupService.syncToServer(type);
       if (res.success) {
         this.lastBackupTime = new Date();
+        useSyncStore.getState().markSynced(res.revision);
+      } else if (res.conflict) {
+        useSyncStore.getState().setStatus('conflict', res.message || 'Xung đột đồng bộ');
+        toast.error(res.message || 'Phát hiện xung đột đồng bộ từ thiết bị khác. Hãy mở Cài đặt → Sao lưu để đồng bộ lại.', {
+          id: 'fm-sync-conflict',
+          duration: 6000,
+        });
+      } else if (res.message) {
+        const isSizeError = res.message.includes('4.5 MB');
+        useSyncStore.getState().setStatus('error', res.message);
+        if (isSizeError) {
+          toast.error(res.message, { id: 'fm-sync-size-limit', duration: 7000 });
+        }
       }
       return res.success;
-    } catch (err) {
+    } catch (err: any) {
       console.warn('[AutoBackup] Background auto-sync attempt failed (will retry):', err);
+      useSyncStore.getState().setStatus('error', err?.message || 'Lỗi đồng bộ');
       return false;
     } finally {
       this.isSyncing = false;

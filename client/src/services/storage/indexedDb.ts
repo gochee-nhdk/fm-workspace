@@ -182,6 +182,13 @@ export const getDB = (): Promise<IDBDatabase> => {
       resolve(db);
     };
 
+    request.onblocked = () => {
+      console.warn('[IndexedDB] Database upgrade blocked by another open tab.');
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('fm:idb-blocked'));
+      }
+    };
+
     request.onerror = (event) => {
       if (dbOpenPromise === openPromise) {
         dbOpenPromise = null;
@@ -223,6 +230,46 @@ export const idbGetById = async <T>(storeName: StoreName, id: string): Promise<T
   });
 };
 
+// Cross-tab BroadcastChannel synchronization
+const SYNC_CHANNEL_NAME = 'fm-workspace-sync';
+const TAB_ID = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+let syncChannel: BroadcastChannel | null = null;
+
+function getSyncChannel(): BroadcastChannel | null {
+  if (typeof window === 'undefined' || typeof BroadcastChannel === 'undefined') return null;
+  if (!syncChannel) {
+    try {
+      syncChannel = new BroadcastChannel(SYNC_CHANNEL_NAME);
+    } catch (_) {
+      return null;
+    }
+  }
+  return syncChannel;
+}
+
+export function broadcastDataChange(storeName: StoreName | 'all'): void {
+  const ch = getSyncChannel();
+  if (!ch) return;
+  try {
+    ch.postMessage({ type: 'idb-mutation', store: storeName, dbName: getActiveDbName(), sender: TAB_ID, ts: Date.now() });
+  } catch (_) {}
+}
+
+export function subscribeDataChanges(
+  handler: (payload: { store: StoreName | 'all'; dbName: string; ts: number }) => void
+): () => void {
+  const ch = getSyncChannel();
+  if (!ch) return () => {};
+  const listener = (ev: MessageEvent) => {
+    const data = ev.data;
+    if (!data || data.type !== 'idb-mutation' || data.sender === TAB_ID) return;
+    if (data.dbName && data.dbName !== getActiveDbName()) return;
+    handler({ store: data.store, dbName: data.dbName, ts: data.ts });
+  };
+  ch.addEventListener('message', listener);
+  return () => ch.removeEventListener('message', listener);
+}
+
 export const idbPut = async <T>(storeName: StoreName, item: T): Promise<T> => {
   const db = await getDB();
   return new Promise((resolve, reject) => {
@@ -231,7 +278,10 @@ export const idbPut = async <T>(storeName: StoreName, item: T): Promise<T> => {
     const request = store.put(item);
 
     request.onerror = () => reject(request.error || new Error('IndexedDB put failed'));
-    tx.oncomplete = () => resolve(item);
+    tx.oncomplete = () => {
+      broadcastDataChange(storeName);
+      resolve(item);
+    };
     tx.onerror = () => reject(tx.error || request.error || new Error('IndexedDB transaction failed'));
     tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
   });
@@ -247,7 +297,10 @@ export const idbBulkPut = async <T>(storeName: StoreName, items: T[]): Promise<v
       store.put(item);
     });
 
-    tx.oncomplete = () => resolve();
+    tx.oncomplete = () => {
+      broadcastDataChange(storeName);
+      resolve();
+    };
     tx.onerror = () => reject(tx.error || new Error('IndexedDB bulk put failed'));
     tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
   });
@@ -261,7 +314,10 @@ export const idbDelete = async (storeName: StoreName, id: string): Promise<void>
     const request = store.delete(id);
 
     request.onerror = () => reject(request.error || new Error('IndexedDB delete failed'));
-    tx.oncomplete = () => resolve();
+    tx.oncomplete = () => {
+      broadcastDataChange(storeName);
+      resolve();
+    };
     tx.onerror = () => reject(tx.error || request.error || new Error('IndexedDB transaction failed'));
     tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
   });

@@ -1,6 +1,7 @@
 const { z } = require('zod');
 const { hashToken } = require('../_lib/crypto');
 const { sendError, parseZodError, checkRateLimit, verifyAuth } = require('../_lib/http');
+const { scrubString } = require('../_lib/logger');
 const {
   SYSTEM_INSTRUCTION,
   buildWritingPrompt,
@@ -350,52 +351,65 @@ function parseRefinedOcrJson(rawText, expectedLength) {
   }
 }
 
-async function resolveCandidateKeys(req, { apiKeys, apiKey }) {
+async function resolveCandidateKeys(req, res, { apiKeys, apiKey }, auth) {
   let storedUserKeys = [];
-  let isAuthenticated = false;
-  try {
-    const auth = await verifyAuth(req);
-    if (auth.valid && auth.user?.id) {
-      isAuthenticated = true;
+  const isAuthenticated = Boolean(auth?.valid && auth?.user?.id);
+  if (isAuthenticated) {
+    try {
       storedUserKeys = await getUserGeminiKeysList(auth.user.id);
-    }
-  } catch (_) {}
+    } catch (_) {}
+  }
 
-  const raw = [
+  const userProvided = [
     ...(Array.isArray(apiKeys) ? apiKeys : []),
     apiKey,
     ...storedUserKeys,
-    // Only allow server-level GEMINI_API_KEY fallback for authenticated sessions
-    ...(isAuthenticated ? [process.env.GEMINI_API_KEY] : []),
-  ];
-  return Array.from(
-    new Set(
-      raw
-        .filter((k) => typeof k === 'string' && k.trim().length > 0)
-        .map((k) => k.trim())
-        .filter((k) => !k.includes('••••'))
-    )
-  );
+  ]
+    .filter((k) => typeof k === 'string' && k.trim().length > 0)
+    .map((k) => k.trim())
+    .filter((k) => !k.includes('••••'));
+
+  if (userProvided.length > 0) {
+    return Array.from(new Set(userProvided));
+  }
+
+  // Fallback to shared server GEMINI_API_KEY only for authenticated users within daily quota
+  if (isAuthenticated && process.env.GEMINI_API_KEY?.trim()) {
+    if (auth.user.role !== 'admin') {
+      const withinQuota = await checkRateLimit(req, res, 'ai:server_quota', {
+        max: 50,
+        windowMs: 24 * 60 * 60 * 1000,
+        keySuffix: auth.user.id,
+      });
+      if (!withinQuota) return null; // Response already sent (429)
+    }
+    return [process.env.GEMINI_API_KEY.trim()];
+  }
+
+  return [];
 }
 
 async function handleAiRoute(req, res, pathname) {
-  if (!checkRateLimit(req, res, 'ai:proxy', { max: 40, windowMs: 5 * 60 * 1000 })) {
+  const auth = await verifyAuth(req);
+  if (!auth.valid) {
+    return sendError(res, 401, 'Unauthorized', auth.error || 'Yêu cầu đăng nhập để sử dụng AI Proxy.');
+  }
+
+  if (!(await checkRateLimit(req, res, 'ai:proxy', { max: 40, windowMs: 5 * 60 * 1000, keySuffix: auth.user.id }))) {
     return;
   }
 
   // POST /ai/verify-key — Always verifies via REAL inference (generateContent / chat completion)
   if (pathname === '/ai/verify-key' && req.method === 'POST') {
+    const verifyDeadline = Date.now() + 18000;
     const parsed = verifyKeySchema.safeParse(req.body || {});
     if (!parsed.success) {
       return sendError(res, 400, 'ValidationError', parseZodError(parsed.error));
     }
 
     let key = parsed.data.apiKey;
-    if (!key) {
-      const auth = await verifyAuth(req).catch(() => ({ valid: false }));
-      if (auth.valid) {
-        key = process.env.GEMINI_API_KEY;
-      }
+    if (!key && auth.user.role === 'admin') {
+      key = process.env.GEMINI_API_KEY;
     }
     if (!key || typeof key !== 'string' || !key.trim()) {
       return sendError(res, 400, 'ValidationError', 'Vui lòng cung cấp API key để kiểm tra');
@@ -610,8 +624,11 @@ async function handleAiRoute(req, res, pathname) {
     let sawQuota = null;
 
     for (const useVertex of endpointModes) {
+      if (Date.now() >= verifyDeadline) break;
       const modelsToTest = useVertex ? candidateModels.slice(0, 2) : candidateModels.slice(0, 2);
       for (const testModel of modelsToTest) {
+        const remainingMs = verifyDeadline - Date.now();
+        if (remainingMs < 1500) break;
         try {
           const reqInfo = buildGeminiGenerateRequest(cleanKey, testModel, useVertex);
           const fetchRes = await fetch(reqInfo.url, {
@@ -624,7 +641,7 @@ async function handleAiRoute(req, res, pathname) {
                 maxOutputTokens: 4,
               }),
             }),
-            signal: AbortSignal.timeout(10000),
+            signal: AbortSignal.timeout(Math.min(8000, remainingMs)),
           });
 
           if (fetchRes.ok) {
@@ -678,7 +695,7 @@ async function handleAiRoute(req, res, pathname) {
           }
         } catch (err) {
           lastFailure = {
-            ...classifyKeyHealthFailure(0, err?.message, err, providerLabel),
+            ...classifyKeyHealthFailure(0, scrubString(err?.message || ''), err, providerLabel),
             model: testModel,
             endpointType: useVertex ? 'vertex_express' : 'google_ai_studio',
           };
@@ -715,7 +732,8 @@ async function handleAiRoute(req, res, pathname) {
     }
 
     const { imageDataUrl, apiKeys, apiKey } = parsed.data;
-    const uniqueKeys = await resolveCandidateKeys(req, { apiKeys, apiKey });
+    const uniqueKeys = await resolveCandidateKeys(req, res, { apiKeys, apiKey }, auth);
+    if (uniqueKeys === null) return;
     const geminiKeys = uniqueKeys.filter((k) => !k.startsWith('sk-'));
     if (geminiKeys.length === 0) {
       return sendAiFailure(
@@ -847,7 +865,8 @@ async function handleAiRoute(req, res, pathname) {
     }
 
     const { lines, apiKeys, apiKey } = parsed.data;
-    const uniqueKeys = await resolveCandidateKeys(req, { apiKeys, apiKey });
+    const uniqueKeys = await resolveCandidateKeys(req, res, { apiKeys, apiKey }, auth);
+    if (uniqueKeys === null) return;
     const geminiKeys = uniqueKeys.filter((k) => !k.startsWith('sk-'));
     if (geminiKeys.length === 0) {
       return sendAiFailure(
@@ -976,7 +995,8 @@ async function handleAiRoute(req, res, pathname) {
     }
 
     const { text, action = 'proofread', apiKeys, apiKey } = parsed.data;
-    const uniqueKeys = await resolveCandidateKeys(req, { apiKeys, apiKey });
+    const uniqueKeys = await resolveCandidateKeys(req, res, { apiKeys, apiKey }, auth);
+    if (uniqueKeys === null) return;
     if (uniqueKeys.length === 0) {
       return sendAiFailure(
         res,
@@ -1319,7 +1339,8 @@ async function handleAiRoute(req, res, pathname) {
     }
 
     const { message, conversationId, apiKeys, apiKey } = parsed.data;
-    const uniqueKeys = await resolveCandidateKeys(req, { apiKeys, apiKey });
+    const uniqueKeys = await resolveCandidateKeys(req, res, { apiKeys, apiKey }, auth);
+    if (uniqueKeys === null) return;
     const geminiKeys = uniqueKeys.filter(
       (k) => k.startsWith('AIzaSy') || k.startsWith('AQ.') || (!k.startsWith('sk-') && k.length >= 20)
     );
