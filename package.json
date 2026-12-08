@@ -6,9 +6,6 @@
   "private": true,
   "description": "FM Workspace - Personal Work OS & Procurement Assistant (Vercel Serverless + Turso)",
   "main": "api/index.js",
-  "engines": {
-    "node": ">=20.0.0"
-  },
   "scripts": {
     "setup": "npm install && npm --prefix client install --legacy-peer-deps && npm run build",
     "install:all": "npm install && npm --prefix client install --legacy-peer-deps",
@@ -17,12 +14,14 @@
     "build": "npm --prefix client run build",
     "build:client": "npm --prefix client run build",
     "lint": "npm --prefix client run lint",
-    "test": "npm --prefix client test",
-    "verify:vercel": "node scripts/verify-vercel.cjs"
+    "test": "npm --prefix client test"
   },
   "dependencies": {
     "@libsql/client": "^0.18.0",
     "nodemailer": "^10.2.1",
     "zod": "^3.24.2"
+  },
+  "allowScripts": {
+    "esbuild@0.27.0": true
   }
 }

@@ -11,58 +11,19 @@ export type WritingToolAction =
   | 'translate_en'
   | 'translate_vi';
 
-export type GeminiKeyStatus = 'active' | 'quota_exceeded' | 'invalid' | 'error' | 'unchecked';
+export type GeminiKeyStatus = 'active' | 'quota_exceeded' | 'invalid' | 'unchecked';
 export type AIProvider = 'gemini' | 'deepseek' | 'openai' | 'claude' | 'custom';
-export type ApiKeyEndpointType = 'google_ai_studio' | 'vertex_express';
-
-export const API_KEY_STATUS_UPDATED_EVENT = 'fm:api-key-status-updated';
 
 export interface GeminiKeyItem {
   id: string;
   name: string;
   key: string;
   provider?: AIProvider;
-  endpointType?: ApiKeyEndpointType;
   isActive: boolean;
   status: GeminiKeyStatus;
   statusMessage?: string;
-  httpStatus?: number;
   lastCheckedAt?: string;
-  lastUsedAt?: string;
-  cooldownUntil?: string;
   model?: string;
-}
-
-export interface ApiKeyVerificationResult {
-  success: boolean;
-  status: GeminiKeyStatus;
-  message: string;
-  model?: string;
-  provider?: AIProvider;
-  endpointType?: ApiKeyEndpointType;
-  httpStatus?: number;
-  retryAfterSeconds?: number;
-  checkedAt?: string;
-}
-
-export interface ApiKeyAttemptTelemetry {
-  keyIndex: number;
-  status: GeminiKeyStatus;
-  httpStatus?: number;
-  model?: string;
-  endpointType?: ApiKeyEndpointType;
-  message?: string;
-  retryAfterSeconds?: number;
-}
-
-export interface ApiKeyPoolSummary {
-  total: number;
-  active: number;
-  quotaExceeded: number;
-  invalid: number;
-  error: number;
-  unchecked: number;
-  disabled: number;
 }
 
 const GEMINI_KEY_STORAGE = 'fm_gemini_api_key';
@@ -208,166 +169,7 @@ export const sanitizeAiWritingOutput = (rawText: string): string => {
 };
 
 export const detectProvider = (key: string): AIProvider => {
-  const clean = (key || '').trim();
-  if (clean.startsWith('sk-ant-')) return 'claude';
-  if (clean.startsWith('sk-proj-')) return 'openai';
-  if (clean.startsWith('sk-')) return 'deepseek';
   return 'gemini';
-};
-
-export const isVertexExpressKey = (key: string): boolean => {
-  return (key || '').trim().startsWith('AQ.');
-};
-
-export const getCooldownRemainingSeconds = (
-  item: Pick<GeminiKeyItem, 'cooldownUntil'>,
-  nowMs: number = Date.now()
-): number => {
-  if (!item.cooldownUntil) return 0;
-  const untilMs = Date.parse(item.cooldownUntil);
-  if (!Number.isFinite(untilMs) || untilMs <= nowMs) return 0;
-  return Math.ceil((untilMs - nowMs) / 1000);
-};
-
-export const isKeyInCooldown = (
-  item: Pick<GeminiKeyItem, 'status' | 'cooldownUntil'>,
-  nowMs: number = Date.now()
-): boolean => {
-  return item.status === 'quota_exceeded' && getCooldownRemainingSeconds(item, nowMs) > 0;
-};
-
-export const summarizeApiKeyPool = (pool: GeminiKeyItem[]): ApiKeyPoolSummary => {
-  const summary: ApiKeyPoolSummary = {
-    total: pool.length,
-    active: 0,
-    quotaExceeded: 0,
-    invalid: 0,
-    error: 0,
-    unchecked: 0,
-    disabled: 0,
-  };
-
-  for (const item of pool) {
-    if (!item.isActive) {
-      summary.disabled += 1;
-      continue;
-    }
-    switch (item.status) {
-      case 'active':
-        summary.active += 1;
-        break;
-      case 'quota_exceeded':
-        summary.quotaExceeded += 1;
-        break;
-      case 'invalid':
-        summary.invalid += 1;
-        break;
-      case 'error':
-        summary.error += 1;
-        break;
-      default:
-        summary.unchecked += 1;
-        break;
-    }
-  }
-
-  return summary;
-};
-
-export const parseRetryAfterSecondsFromMessage = (message?: string, retryAfterHeader?: string | null): number => {
-  if (retryAfterHeader) {
-    const asNum = Number(retryAfterHeader);
-    if (Number.isFinite(asNum) && asNum > 0) {
-      return Math.min(3600, Math.max(5, Math.ceil(asNum)));
-    }
-    const asDate = Date.parse(retryAfterHeader);
-    if (Number.isFinite(asDate)) {
-      const delta = Math.ceil((asDate - Date.now()) / 1000);
-      if (delta > 0) return Math.min(3600, Math.max(5, delta));
-    }
-  }
-  const msg = String(message || '');
-  const secMatch = msg.match(/retry\s+(?:in|after)\s+(\d+(?:\.\d+)?)\s*s/i);
-  if (secMatch) {
-    const parsed = Math.ceil(Number(secMatch[1]));
-    if (Number.isFinite(parsed) && parsed > 0) {
-      return Math.min(3600, Math.max(5, parsed));
-    }
-  }
-  return 60;
-};
-
-export const classifyApiKeyError = (
-  httpStatus: number,
-  rawMessage?: string,
-  err?: any,
-  providerLabel: string = 'Google Gemini',
-  retryAfterHeader?: string | null
-): {
-  status: 'quota_exceeded' | 'invalid' | 'error';
-  httpStatus: number;
-  retryAfterSeconds?: number;
-  message: string;
-} => {
-  const cleanRaw = String(rawMessage || err?.message || '').trim();
-  if (
-    err?.name === 'TimeoutError' ||
-    err?.name === 'AbortError' ||
-    /timeout|timed out|aborted/i.test(cleanRaw)
-  ) {
-    return {
-      status: 'error',
-      httpStatus: httpStatus || 504,
-      message: `Hết thời gian chờ kết nối tới ${providerLabel} (Timeout).`,
-    };
-  }
-
-  if (
-    httpStatus === 429 ||
-    /\b429\b|quota|rate.?limit|resource_exhausted|too many requests|exhausted/i.test(cleanRaw)
-  ) {
-    const retryAfterSeconds = parseRetryAfterSecondsFromMessage(cleanRaw, retryAfterHeader);
-    return {
-      status: 'quota_exceeded',
-      httpStatus: httpStatus || 429,
-      retryAfterSeconds,
-      message: cleanRaw
-        ? `Hết hạn mức ${providerLabel} (HTTP ${httpStatus || 429}): ${cleanRaw}`
-        : `Hết hạn mức ${providerLabel} (HTTP 429) — Đang chờ hồi hoặc chuyển khóa dự phòng.`,
-    };
-  }
-
-  if (
-    httpStatus === 401 ||
-    httpStatus === 403 ||
-    /API_KEY_INVALID|key not valid|PERMISSION_DENIED|invalid.?api.?key|unauthorized|authentication|api key expired|billing|revoked/i.test(
-      cleanRaw
-    )
-  ) {
-    const isPermissionOrBilling = httpStatus === 403 || /PERMISSION_DENIED|billing|not enabled/i.test(cleanRaw);
-    return {
-      status: 'invalid',
-      httpStatus: httpStatus || 401,
-      message: isPermissionOrBilling
-        ? `Khóa ${providerLabel} bị từ chối quyền hoặc chưa bật thanh toán (HTTP ${httpStatus || 403})${cleanRaw ? `: ${cleanRaw}` : ''}`
-        : `Khóa ${providerLabel} không hợp lệ hoặc đã bị thu hồi (HTTP ${httpStatus || 401})${cleanRaw ? `: ${cleanRaw}` : ''}`,
-    };
-  }
-
-  return {
-    status: 'error',
-    httpStatus: httpStatus || 0,
-    message: cleanRaw
-      ? `Lỗi kết nối ${providerLabel}${httpStatus ? ` (HTTP ${httpStatus})` : ''}: ${cleanRaw}`
-      : `Không thể kết nối tới máy chủ ${providerLabel}.`,
-  };
-};
-
-const emitApiKeyPoolUpdated = (pool: GeminiKeyItem[]): void => {
-  if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return;
-  try {
-    window.dispatchEvent(new CustomEvent(API_KEY_STATUS_UPDATED_EVENT, { detail: { pool } }));
-  } catch (_) {}
 };
 
 export const getStoredGeminiKey = (): string => {
@@ -428,7 +230,7 @@ export const getGeminiKeysPool = (): GeminiKeyItem[] => {
 };
 
 /**
- * Lưu danh sách Khóa API Gemini vào bộ nhớ an toàn của client và phát sự kiện cập nhật realtime
+ * Lưu danh sách Khóa API Gemini vào bộ nhớ an toàn của client
  */
 export const saveGeminiKeysPool = (pool: GeminiKeyItem[]): void => {
   try {
@@ -438,134 +240,15 @@ export const saveGeminiKeysPool = (pool: GeminiKeyItem[]): void => {
       localStorage.setItem(GEMINI_KEY_STORAGE, activePrimary.key.trim());
     } else if (pool.length > 0 && pool[0].key.trim() && !pool[0].key.includes('••••')) {
       localStorage.setItem(GEMINI_KEY_STORAGE, pool[0].key.trim());
-    } else if (pool.length === 0) {
-      localStorage.removeItem(GEMINI_KEY_STORAGE);
     }
   } catch (_) {}
-  emitApiKeyPoolUpdated(pool);
 };
 
 /**
- * Lấy các khóa đang kích hoạt sẵn sàng sử dụng (ưu tiên khóa khỏe/chưa kiểm tra trước khóa đang cooldown hoặc lỗi)
+ * Lấy các khóa đang kích hoạt sẵn sàng sử dụng
  */
 export const getActiveGeminiKeys = (): GeminiKeyItem[] => {
-  const enabled = getGeminiKeysPool().filter(
-    (k) => k.isActive && k.key.trim().length > 0 && !k.key.includes('••••')
-  );
-  const nowMs = Date.now();
-  const priorityScore = (item: GeminiKeyItem): number => {
-    if (item.status === 'active') return 0;
-    if (item.status === 'unchecked') return 1;
-    if (item.status === 'error') return 2;
-    if (item.status === 'quota_exceeded') return isKeyInCooldown(item, nowMs) ? 4 : 2;
-    return 5; // invalid
-  };
-  return enabled
-    .map((item, idx) => ({ item, idx, score: priorityScore(item) }))
-    .sort((a, b) => (a.score !== b.score ? a.score - b.score : a.idx - b.idx))
-    .map((entry) => entry.item);
-};
-
-/**
- * Ghi nhận kết quả thực tế (runtime hoặc verify) cho một API key, lưu localStorage và broadcast realtime
- */
-export const recordApiKeyRuntimeOutcome = (
-  keyId: string,
-  outcome: {
-    status: GeminiKeyStatus;
-    message?: string;
-    httpStatus?: number;
-    model?: string;
-    provider?: AIProvider;
-    endpointType?: ApiKeyEndpointType;
-    retryAfterSeconds?: number;
-    usedNow?: boolean;
-    checkedNow?: boolean;
-  }
-): GeminiKeyItem | null => {
-  const pool = getGeminiKeysPool();
-  const idx = pool.findIndex((item) => item.id === keyId);
-  if (idx === -1) return null;
-
-  const nowIso = new Date().toISOString();
-  const existing = pool[idx];
-  const nextCooldown =
-    outcome.status === 'quota_exceeded'
-      ? new Date(Date.now() + Math.max(5, outcome.retryAfterSeconds || 60) * 1000).toISOString()
-      : outcome.status === 'active'
-      ? undefined
-      : existing.cooldownUntil;
-
-  const updatedItem: GeminiKeyItem = {
-    ...existing,
-    status: outcome.status,
-    statusMessage: outcome.message ?? existing.statusMessage,
-    httpStatus: typeof outcome.httpStatus === 'number' ? outcome.httpStatus : existing.httpStatus,
-    model:
-      outcome.status === 'invalid'
-        ? undefined
-        : outcome.model ?? existing.model,
-    provider: outcome.provider ?? existing.provider ?? detectProvider(existing.key),
-    endpointType: outcome.endpointType ?? existing.endpointType,
-    cooldownUntil: nextCooldown,
-    lastCheckedAt: outcome.checkedNow === false ? existing.lastCheckedAt : nowIso,
-    lastUsedAt: outcome.usedNow ? nowIso : existing.lastUsedAt,
-  };
-
-  const nextPool = pool.map((item, i) => (i === idx ? updatedItem : item));
-  saveGeminiKeysPool(nextPool);
-  return updatedItem;
-};
-
-/**
- * Đồng bộ danh sách telemetry keyAttempts từ backend proxy về localStorage & UI realtime
- */
-export const applyBackendKeyAttempts = (
-  candidateKeys: GeminiKeyItem[],
-  keyAttempts?: ApiKeyAttemptTelemetry[],
-  usedNow: boolean = true
-): void => {
-  if (!Array.isArray(keyAttempts) || keyAttempts.length === 0 || candidateKeys.length === 0) return;
-
-  const pool = getGeminiKeysPool();
-  if (pool.length === 0) return;
-
-  const nowIso = new Date().toISOString();
-  const nowMs = Date.now();
-  let changed = false;
-  const nextPool = [...pool];
-
-  for (const attempt of keyAttempts) {
-    const targetKey = candidateKeys[attempt.keyIndex];
-    if (!targetKey) continue;
-    const poolIdx = nextPool.findIndex((item) => item.id === targetKey.id);
-    if (poolIdx === -1) continue;
-
-    const existing = nextPool[poolIdx];
-    const nextCooldown =
-      attempt.status === 'quota_exceeded'
-        ? new Date(nowMs + Math.max(5, attempt.retryAfterSeconds || 60) * 1000).toISOString()
-        : attempt.status === 'active'
-        ? undefined
-        : existing.cooldownUntil;
-
-    nextPool[poolIdx] = {
-      ...existing,
-      status: attempt.status,
-      statusMessage: attempt.message || existing.statusMessage,
-      httpStatus: typeof attempt.httpStatus === 'number' ? attempt.httpStatus : existing.httpStatus,
-      model: attempt.status === 'invalid' ? undefined : attempt.model || existing.model,
-      endpointType: attempt.endpointType || existing.endpointType,
-      cooldownUntil: nextCooldown,
-      lastCheckedAt: nowIso,
-      lastUsedAt: usedNow ? nowIso : existing.lastUsedAt,
-    };
-    changed = true;
-  }
-
-  if (changed) {
-    saveGeminiKeysPool(nextPool);
-  }
+  return getGeminiKeysPool().filter((k) => k.isActive && k.key.trim().length > 0 && !k.key.includes('••••'));
 };
 
 /**
@@ -577,13 +260,11 @@ export const addGeminiKey = (key: string, name?: string): GeminiKeyItem => {
   const id = 'key_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 6);
   const count = pool.length;
   const defaultName = count === 0 ? 'Khóa chính' : `Khóa dự phòng #${count}`;
-  const provider = detectProvider(cleanKey);
   const newItem: GeminiKeyItem = {
     id,
     name: name?.trim() || defaultName,
     key: cleanKey,
-    provider,
-    endpointType: provider === 'gemini' ? (isVertexExpressKey(cleanKey) ? 'vertex_express' : 'google_ai_studio') : undefined,
+    provider: 'gemini',
     isActive: true,
     status: 'unchecked',
   };
@@ -790,13 +471,7 @@ const callBackendWritingTool = async (
   action: WritingToolAction,
   apiKeys?: string[],
   signal?: AbortSignal
-): Promise<{
-  result: string;
-  model?: string;
-  usedKeyIndex?: number;
-  fallbackKeyUsed?: boolean;
-  keyAttempts?: ApiKeyAttemptTelemetry[];
-}> => {
+): Promise<{ result: string; usedKeyIndex?: number; fallbackKeyUsed?: boolean }> => {
   if (isBackendTemporarilyUnavailable()) {
     throw new Error('Backend AI temporarily unavailable');
   }
@@ -815,15 +490,11 @@ const callBackendWritingTool = async (
       backendUnavailableUntil = 0;
       return {
         result: res.data.result.trim(),
-        model: res.data.model,
         usedKeyIndex: res.data.usedKeyIndex,
         fallbackKeyUsed: res.data.fallbackKeyUsed,
-        keyAttempts: Array.isArray(res.data.keyAttempts) ? res.data.keyAttempts : undefined,
       };
     }
-    const err: any = new Error(res.data?.message || 'Không thể tạo nội dung từ máy chủ AI');
-    err.keyAttempts = Array.isArray(res.data?.keyAttempts) ? res.data.keyAttempts : undefined;
-    throw err;
+    throw new Error(res.data?.message || 'Không thể tạo nội dung từ máy chủ AI');
   } catch (err: any) {
     if (!signal?.aborted) {
       markBackendUnavailableIfAppropriate(err);
@@ -976,15 +647,6 @@ export const discoverBestFlashModels = async (apiKey: string): Promise<string[]>
     : [...FALLBACK_STABLE_FLASH_MODELS];
 };
 
-const buildDirectGeminiUrl = (model: string, apiKey: string, useVertexExpress: boolean): string => {
-  const encodedModel = encodeURIComponent(model);
-  const encodedKey = encodeURIComponent(apiKey.trim());
-  if (useVertexExpress) {
-    return `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodedModel}:generateContent?key=${encodedKey}`;
-  }
-  return `https://generativelanguage.googleapis.com/v1beta/models/${encodedModel}:generateContent?key=${encodedKey}`;
-};
-
 /**
  * Direct Gemini API call from client with dynamic stable Flash model fallback
  */
@@ -993,12 +655,10 @@ const callGeminiApi = async (
   apiKey: string,
   systemInstruction?: string,
   signal?: AbortSignal
-): Promise<{ text: string; model: string; endpointType: ApiKeyEndpointType }> => {
+): Promise<string> => {
   if (signal?.aborted) {
     throw new DOMException('Aborted', 'AbortError');
   }
-  const cleanKey = apiKey.trim();
-  const useVertex = isVertexExpressKey(cleanKey);
   let preferredModel: string | null = null;
   try {
     const rawPreferred = localStorage.getItem('gemini_preferred_model');
@@ -1007,18 +667,18 @@ const callGeminiApi = async (
     }
   } catch (_) {}
 
-  const discoveredModels = useVertex ? [...FALLBACK_STABLE_FLASH_MODELS] : await discoverBestFlashModels(cleanKey);
+  const discoveredModels = await discoverBestFlashModels(apiKey);
   const models = Array.from(new Set([preferredModel, ...discoveredModels]))
     .filter((m): m is string => typeof m === 'string' && isStableFlashGeminiModel(m))
     .slice(0, 3);
-  let lastError: any = null;
+  let lastError: Error | null = null;
 
   for (const model of models) {
     if (signal?.aborted) {
       throw new DOMException('Aborted', 'AbortError');
     }
     try {
-      const url = buildDirectGeminiUrl(model, cleanKey, useVertex);
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
       const response = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1041,12 +701,7 @@ const callGeminiApi = async (
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
-        const err: any = new Error(errorData.error?.message || `Lỗi Gemini API (${model}): HTTP ${response.status}`);
-        err.httpStatus = response.status;
-        err.retryAfterHeader = response.headers?.get?.('retry-after') || null;
-        lastError = err;
-        if (response.status === 401 || response.status === 403) break;
-        continue;
+        throw new Error(errorData.error?.message || `Lỗi Gemini API (${model}): ${response.status}`);
       }
 
       const data = await response.json();
@@ -1055,13 +710,8 @@ const callGeminiApi = async (
       try {
         localStorage.setItem('gemini_preferred_model', model);
       } catch (_) {}
-      return {
-        text: sanitizeAiWritingOutput(text),
-        model,
-        endpointType: useVertex ? 'vertex_express' : 'google_ai_studio',
-      };
+      return sanitizeAiWritingOutput(text);
     } catch (err: any) {
-      if (signal?.aborted) throw err;
       lastError = err;
     }
   }
@@ -1070,126 +720,124 @@ const callGeminiApi = async (
 };
 
 /**
- * Test Gemini / Vertex Express API key live using REAL generateContent inference.
- * Never trusts GET /models alone because ListModels returns 200 even on exhausted (429) or billing-blocked keys.
+ * Test Gemini API key live: Sử dụng ModelService.ListModels nhanh và không tiêu tốn hạn mức generateContent (15 RPM)
  */
 export const testGeminiApiKey = async (
   key: string
-): Promise<ApiKeyVerificationResult & { isQuota?: boolean }> => {
+): Promise<{ success: boolean; message: string; model?: string; isQuota?: boolean }> => {
   const cleanKey = key.trim();
   if (!cleanKey) {
+    return { success: false, message: 'Vui lòng nhập Gemini API Key.' };
+  }
+
+  // 1. Kiểm tra xác thực tức thì qua endpoint ListModels của Google (Zero RPM quota consumed)
+  try {
+    const listRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${cleanKey}`);
+    if (listRes.ok) {
+      const data = await listRes.json();
+      const models: any[] = data.models || [];
+      const supported = models
+        .filter((m) => m.supportedGenerationMethods?.includes('generateContent'))
+        .map((m) => m.name?.replace(/^models\//, ''))
+        .filter((m) => isStableFlashGeminiModel(m));
+
+      const sorted = supported.length > 0
+        ? sortGeminiModelsNewestFirst(supported)
+        : [...FALLBACK_STABLE_FLASH_MODELS];
+
+      const bestModel = sorted[0] || 'gemini-2.5-flash';
+      try {
+        localStorage.setItem('gemini_preferred_model', bestModel);
+      } catch (_) {}
+
+      return {
+        success: true,
+        isQuota: false,
+        message: `Khóa API hoạt động chính xác! (Mô hình: ${bestModel})`,
+        model: bestModel,
+      };
+    }
+
+    if (listRes.status === 429) {
+      return {
+        success: false,
+        isQuota: true,
+        message: 'Khóa API đang chạm hạn mức tần suất (429 Too Many Requests) — Hệ thống sẽ tự động dùng khóa dự phòng.',
+      };
+    }
+
+    const errData = await listRes.json().catch(() => ({}));
+    const errMsg = errData.error?.message || `HTTP ${listRes.status}`;
+    if (/API_KEY_INVALID|key not valid|PERMISSION_DENIED/i.test(errMsg)) {
+      return {
+        success: false,
+        isQuota: false,
+        message: 'Khóa API không hợp lệ hoặc đã bị vô hiệu hóa trên Google AI Studio.',
+      };
+    }
+  } catch (_) {
+    // Nếu gặp lỗi mạng / CORS thì chuyển sang bước 2 ping trực tiếp
+  }
+
+  // 2. Ping trực tiếp mô hình gemini-2.0-flash (chuẩn GA) nếu bước 1 không phản hồi
+  try {
+    const pingUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${cleanKey}`;
+    const res = await fetch(pingUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: 'OK' }] }],
+        generationConfig: { maxOutputTokens: 5 },
+      }),
+    });
+
+    if (res.ok) {
+      return {
+        success: true,
+        isQuota: false,
+        message: 'Khóa API hoạt động chính xác! (Mô hình: gemini-2.0-flash)',
+        model: 'gemini-2.0-flash',
+      };
+    }
+
+    if (res.status === 429) {
+      return {
+        success: false,
+        isQuota: true,
+        message: 'Khóa API đang chạm hạn mức (Quota 429) — Hệ thống sẽ tự động chuyển khóa dự phòng.',
+      };
+    }
+
+    const errData = await res.json().catch(() => ({}));
+    const errMsg = errData.error?.message || `Mã lỗi HTTP ${res.status}`;
+    if (/API_KEY_INVALID|key not valid/i.test(errMsg)) {
+      return {
+        success: false,
+        isQuota: false,
+        message: 'Khóa API không hợp lệ hoặc đã bị vô hiệu hóa trên Google AI Studio.',
+      };
+    }
+
     return {
       success: false,
-      status: 'invalid',
       isQuota: false,
-      message: 'Vui lòng nhập Gemini API Key.',
-      provider: 'gemini',
+      message: `Không thể xác thực API Key: ${errMsg}`,
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      isQuota: false,
+      message: `Lỗi kết nối tới máy chủ Google Gemini: ${err.message}`,
     };
   }
-
-  const useVertex = isVertexExpressKey(cleanKey);
-  const providerLabel = useVertex ? 'Vertex AI Express' : 'Google Gemini';
-  let candidateModels = [...FALLBACK_STABLE_FLASH_MODELS];
-
-  // Optional model discovery for standard AI Studio keys (strictly for ordering — never marks active)
-  if (!useVertex) {
-    try {
-      const discovered = await discoverBestFlashModels(cleanKey);
-      if (discovered.length > 0) {
-        candidateModels = discovered.slice(0, 2);
-      }
-    } catch (_) {}
-  }
-
-  type VerificationFailure = {
-    status: 'quota_exceeded' | 'invalid' | 'error';
-    httpStatus: number;
-    retryAfterSeconds?: number;
-    message: string;
-    model?: string;
-  };
-  let lastFailure: VerificationFailure | null = null;
-  let sawQuota: VerificationFailure | null = null;
-
-  for (const model of candidateModels.slice(0, 2)) {
-    try {
-      const pingUrl = buildDirectGeminiUrl(model, cleanKey, useVertex);
-      const res = await fetch(pingUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: '1' }] }],
-          generationConfig: buildGeminiGenerationConfig(model, {
-            temperature: 0,
-            maxOutputTokens: 4,
-          }),
-        }),
-      });
-
-      if (res.ok) {
-        try {
-          localStorage.setItem('gemini_preferred_model', model);
-        } catch (_) {}
-        return {
-          success: true,
-          status: 'active',
-          isQuota: false,
-          httpStatus: res.status,
-          provider: 'gemini',
-          endpointType: useVertex ? 'vertex_express' : 'google_ai_studio',
-          model,
-          checkedAt: new Date().toISOString(),
-          message: `Hoạt động thực tế (${model}${useVertex ? ' • Vertex Express' : ''}).`,
-        };
-      }
-
-      const errData = await res.json().catch(() => ({}));
-      const rawMsg = errData.error?.message || `HTTP ${res.status}`;
-      const classified = classifyApiKeyError(
-        res.status,
-        rawMsg,
-        null,
-        providerLabel,
-        res.headers?.get?.('retry-after') || null
-      );
-      lastFailure = { ...classified, model };
-      if (classified.status === 'quota_exceeded') {
-        sawQuota = lastFailure;
-        continue;
-      }
-      if (classified.status === 'invalid') {
-        break;
-      }
-    } catch (err: any) {
-      const classified = classifyApiKeyError(0, err?.message, err, providerLabel);
-      lastFailure = { ...classified, model };
-    }
-  }
-
-  const finalFailure = sawQuota || lastFailure || {
-    status: 'error' as const,
-    httpStatus: 0,
-    message: `Không thể xác thực khóa ${providerLabel}.`,
-  };
-
-  return {
-    success: false,
-    status: finalFailure.status,
-    isQuota: finalFailure.status === 'quota_exceeded',
-    httpStatus: finalFailure.httpStatus,
-    retryAfterSeconds: finalFailure.retryAfterSeconds,
-    provider: 'gemini',
-    endpointType: useVertex ? 'vertex_express' : 'google_ai_studio',
-    model: finalFailure.model,
-    checkedAt: new Date().toISOString(),
-    message: finalFailure.message,
-  };
 };
 
 /**
- * Kiểm tra khóa API của DeepSeek bằng yêu cầu chat/completions thực tế
+ * Kiểm tra khóa API của DeepSeek
  */
-export const testDeepSeekKey = async (key: string): Promise<ApiKeyVerificationResult> => {
+export const testDeepSeekKey = async (
+  key: string
+): Promise<{ success: boolean; status: GeminiKeyStatus; message: string; model?: string; provider: AIProvider }> => {
   const cleanKey = key.trim();
   try {
     const res = await fetch('https://api.deepseek.com/chat/completions', {
@@ -1200,7 +848,7 @@ export const testDeepSeekKey = async (key: string): Promise<ApiKeyVerificationRe
       },
       body: JSON.stringify({
         model: 'deepseek-chat',
-        messages: [{ role: 'user', content: '1' }],
+        messages: [{ role: 'user', content: 'Trả lời đúng 1 chữ: OK' }],
         max_tokens: 5,
       }),
     });
@@ -1209,122 +857,104 @@ export const testDeepSeekKey = async (key: string): Promise<ApiKeyVerificationRe
       return {
         success: true,
         status: 'active',
-        httpStatus: res.status,
-        message: 'Hoạt động thực tế với DeepSeek (deepseek-chat).',
+        message: 'Khóa API DeepSeek hoạt động chính xác! (Model: deepseek-chat)',
         model: 'deepseek-chat',
         provider: 'deepseek',
-        checkedAt: new Date().toISOString(),
+      };
+    }
+
+    if (res.status === 429) {
+      return {
+        success: false,
+        status: 'quota_exceeded',
+        message: 'Hết hạn mức DeepSeek (429) — Hệ thống sẽ tự động dùng khóa dự phòng.',
+        model: 'deepseek-chat',
+        provider: 'deepseek',
       };
     }
 
     const err = await res.json().catch(() => ({}));
-    const classified = classifyApiKeyError(
-      res.status,
-      err.error?.message || `HTTP ${res.status}`,
-      null,
-      'DeepSeek',
-      res.headers?.get?.('retry-after') || null
-    );
     return {
       success: false,
-      status: classified.status,
-      httpStatus: classified.httpStatus,
-      retryAfterSeconds: classified.retryAfterSeconds,
-      message: classified.message,
-      model: 'deepseek-chat',
+      status: 'invalid',
+      message: err.error?.message || `Xác thực DeepSeek thất bại (Mã lỗi ${res.status})`,
       provider: 'deepseek',
-      checkedAt: new Date().toISOString(),
     };
   } catch (err: any) {
-    const classified = classifyApiKeyError(0, err?.message, err, 'DeepSeek');
     return {
       success: false,
-      status: classified.status,
-      httpStatus: classified.httpStatus,
-      message: classified.message,
+      status: 'invalid',
+      message: err.message || 'Lỗi mạng khi kết nối tới máy chủ DeepSeek',
       provider: 'deepseek',
-      checkedAt: new Date().toISOString(),
     };
   }
 };
 
 /**
- * Kiểm tra khóa API của OpenAI bằng yêu cầu chat/completions thực tế (tránh false-positive từ GET /models)
+ * Kiểm tra khóa API của OpenAI
  */
-export const testOpenAiKey = async (key: string): Promise<ApiKeyVerificationResult> => {
+export const testOpenAiKey = async (
+  key: string
+): Promise<{ success: boolean; status: GeminiKeyStatus; message: string; model?: string; provider: AIProvider }> => {
   const cleanKey = key.trim();
   try {
-    const res = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
+    const res = await fetch('https://api.openai.com/v1/models', {
       headers: {
-        'Content-Type': 'application/json',
         Authorization: `Bearer ${cleanKey}`,
       },
-      body: JSON.stringify({
-        model: 'gpt-4o-mini',
-        messages: [{ role: 'user', content: '1' }],
-        max_tokens: 5,
-      }),
     });
 
     if (res.ok) {
       return {
         success: true,
         status: 'active',
-        httpStatus: res.status,
-        message: 'Hoạt động thực tế với OpenAI (gpt-4o-mini).',
+        message: 'Khóa API OpenAI hoạt động chính xác! (Model: gpt-4o-mini)',
         model: 'gpt-4o-mini',
         provider: 'openai',
-        checkedAt: new Date().toISOString(),
+      };
+    }
+
+    if (res.status === 429) {
+      return {
+        success: false,
+        status: 'quota_exceeded',
+        message: 'Hết hạn mức OpenAI (429) — Hệ thống sẽ tự động dùng khóa dự phòng.',
+        model: 'gpt-4o-mini',
+        provider: 'openai',
       };
     }
 
     const err = await res.json().catch(() => ({}));
-    const classified = classifyApiKeyError(
-      res.status,
-      err.error?.message || `HTTP ${res.status}`,
-      null,
-      'OpenAI',
-      res.headers?.get?.('retry-after') || null
-    );
     return {
       success: false,
-      status: classified.status,
-      httpStatus: classified.httpStatus,
-      retryAfterSeconds: classified.retryAfterSeconds,
-      message: classified.message,
-      model: 'gpt-4o-mini',
+      status: 'invalid',
+      message: err.error?.message || `Xác thực OpenAI thất bại (Mã lỗi ${res.status})`,
       provider: 'openai',
-      checkedAt: new Date().toISOString(),
     };
   } catch (err: any) {
-    const classified = classifyApiKeyError(0, err?.message, err, 'OpenAI');
     return {
       success: false,
-      status: classified.status,
-      httpStatus: classified.httpStatus,
-      message: classified.message,
+      status: 'invalid',
+      message: err.message || 'Lỗi kết nối tới OpenAI',
       provider: 'openai',
-      checkedAt: new Date().toISOString(),
     };
   }
 };
 
 /**
- * Kiểm tra trạng thái thực tế của một khóa API (ưu tiên backend /ai/verify-key để tránh CORS & hỗ trợ Vertex Express AQ.*,
- * dự phòng kiểm tra trực tiếp từ trình duyệt nếu backend không khả dụng).
+ * Kiểm tra trạng thái của một khóa duy nhất thuộc bất kỳ nhà cung cấp nào (Gemini, DeepSeek, OpenAI, Claude...)
+ * Kết hợp xác thực qua máy chủ backend (/api/ai/verify-key) để tránh tuyệt đối lỗi CORS trên trình duyệt
  */
-export const testSingleGeminiKey = async (key: string): Promise<ApiKeyVerificationResult> => {
+export const testSingleGeminiKey = async (
+  key: string
+): Promise<{ success: boolean; status: GeminiKeyStatus; message: string; model?: string; provider?: AIProvider }> => {
   const cleanKey = key.trim();
-  const provider = detectProvider(cleanKey);
-
   if (!cleanKey) {
     return {
       success: false,
       status: 'invalid',
       message: 'Khóa API đang để trống.',
-      provider,
-      checkedAt: new Date().toISOString(),
+      provider: 'gemini',
     };
   }
 
@@ -1333,89 +963,119 @@ export const testSingleGeminiKey = async (key: string): Promise<ApiKeyVerificati
       success: false,
       status: 'invalid',
       message: 'Khóa đang bị ẩn. Vui lòng nhập lại khóa đầy đủ.',
-      provider,
-      checkedAt: new Date().toISOString(),
+      provider: 'gemini',
     };
   }
 
-  // 1. Prefer backend proxy /ai/verify-key (zero CORS issues, handles Vertex Express AQ.*, Claude, OpenAI, DeepSeek, AI Studio)
-  if (!isBackendTemporarilyUnavailable()) {
+  // Provider routing based on key prefix
+  if (cleanKey.startsWith('sk-ant-')) {
     try {
       const res = await api.post(
         '/ai/verify-key',
-        { apiKey: cleanKey, provider },
-        { suppressErrorToast: true, timeout: 15000 }
+        { apiKey: cleanKey, provider: 'claude' },
+        { suppressErrorToast: true }
       );
-      if (res.data && typeof res.data.status === 'string') {
-        backendUnavailableUntil = 0;
-        return {
-          success: Boolean(res.data.success),
-          status: res.data.status as GeminiKeyStatus,
-          httpStatus: typeof res.data.httpStatus === 'number' ? res.data.httpStatus : undefined,
-          retryAfterSeconds: typeof res.data.retryAfterSeconds === 'number' ? res.data.retryAfterSeconds : undefined,
-          message: res.data.message || (res.data.success ? 'Hoạt động thực tế.' : 'Xác thực khóa thất bại.'),
-          model: res.data.model,
-          provider: (res.data.provider as AIProvider) || provider,
-          endpointType: res.data.endpointType as ApiKeyEndpointType | undefined,
-          checkedAt: res.data.checkedAt || new Date().toISOString(),
-        };
-      }
       if (res.data?.success) {
-        backendUnavailableUntil = 0;
         return {
           success: true,
           status: 'active',
-          httpStatus: 200,
-          message: res.data.message || `Hoạt động thực tế (${res.data.model || 'gemini-2.5-flash'}).`,
-          model: res.data.model,
-          provider: (res.data.provider as AIProvider) || provider,
-          endpointType: res.data.endpointType as ApiKeyEndpointType | undefined,
-          checkedAt: res.data.checkedAt || new Date().toISOString(),
+          message: res.data.message || `Khóa API Anthropic Claude hoạt động chính xác! (${res.data.model || 'claude-3-5-haiku-20241022'})`,
+          model: res.data.model || 'claude-3-5-haiku-20241022',
+          provider: 'claude',
         };
       }
-    } catch (serverErr: any) {
-      const respData = serverErr?.response?.data;
-      // If server responded with a structured verification status (e.g. 400/401/429), trust it instead of hiding it
-      if (respData && typeof respData.status === 'string') {
+      if (res.data?.status === 'quota_exceeded') {
         return {
           success: false,
-          status: respData.status as GeminiKeyStatus,
-          httpStatus: respData.httpStatus || serverErr?.response?.status,
-          retryAfterSeconds: respData.retryAfterSeconds,
-          message: respData.message || 'Xác thực khóa API thất bại.',
-          model: respData.model,
-          provider: (respData.provider as AIProvider) || provider,
-          endpointType: respData.endpointType as ApiKeyEndpointType | undefined,
-          checkedAt: respData.checkedAt || new Date().toISOString(),
+          status: 'quota_exceeded',
+          message: res.data.message || 'Hết hạn mức Anthropic Claude (429) — Hệ thống sẽ tự động dùng khóa dự phòng.',
+          model: res.data.model || 'claude-3-5-haiku-20241022',
+          provider: 'claude',
         };
       }
-      markBackendUnavailableIfAppropriate(serverErr);
+      return {
+        success: false,
+        status: 'invalid',
+        message: res.data?.message || 'Xác thực Anthropic Claude thất bại.',
+        provider: 'claude',
+      };
+    } catch (err: any) {
+      const status = err?.response?.status;
+      const errMsg = err?.response?.data?.message || err?.message;
+      if (status === 429) {
+        return {
+          success: false,
+          status: 'quota_exceeded',
+          message: errMsg || 'Hết hạn mức Anthropic Claude (429).',
+          provider: 'claude',
+        };
+      }
+      return {
+        success: false,
+        status: 'invalid',
+        message: errMsg || 'Không thể kết nối máy chủ để xác thực khóa Anthropic Claude.',
+        provider: 'claude',
+      };
     }
-  }
-
-  // 2. Direct browser fallback when backend proxy is unavailable
-  if (provider === 'claude') {
-    return {
-      success: false,
-      status: 'error',
-      httpStatus: 0,
-      message: 'Không thể kết nối máy chủ proxy để xác thực khóa Anthropic Claude.',
-      provider: 'claude',
-      checkedAt: new Date().toISOString(),
-    };
-  }
-  if (provider === 'openai') {
+  } else if (cleanKey.startsWith('sk-proj-')) {
     return testOpenAiKey(cleanKey);
-  }
-  if (provider === 'deepseek') {
+  } else if (cleanKey.startsWith('sk-')) {
     return testDeepSeekKey(cleanKey);
   }
 
-  return testGeminiApiKey(cleanKey);
+  // 1. Thử xác thực trực tiếp từ trình duyệt trước (phản hồi thời gian thực, trực tiếp từ kết nối của người dùng tới Google)
+  const browserRes = await testGeminiApiKey(cleanKey);
+  if (browserRes.success) {
+    return {
+      success: true,
+      status: 'active',
+      message: browserRes.message,
+      model: browserRes.model,
+      provider: 'gemini',
+    };
+  }
+
+  // 2. Dự phòng: Thử xác thực qua máy chủ backend / serverless (/api/ai/verify-key) nếu trình duyệt bị chặn CORS
+  try {
+    const res = await api.post(
+      '/ai/verify-key',
+      {
+        apiKey: cleanKey,
+        provider: 'gemini',
+      },
+      { suppressErrorToast: true }
+    );
+    if (res.data?.success) {
+      return {
+        success: true,
+        status: 'active',
+        message: res.data.message || `Khóa hoạt động chính xác! (${res.data.model || 'gemini-2.0-flash'})`,
+        model: res.data.model || 'gemini-2.0-flash',
+        provider: 'gemini',
+      };
+    }
+    if (res.data?.status === 'quota_exceeded' && browserRes.isQuota) {
+      return {
+        success: false,
+        status: 'quota_exceeded',
+        message: res.data.message || 'Hết hạn mức (429) trên tất cả các mô hình khả dụng',
+        provider: 'gemini',
+      };
+    }
+  } catch (_serverErr: any) {
+    // Không thể kết nối server proxy, tiếp tục dùng kết quả từ trình duyệt
+  }
+
+  return {
+    success: false,
+    status: browserRes.isQuota ? 'quota_exceeded' : 'invalid',
+    message: browserRes.message || 'Khóa API không hợp lệ hoặc đã bị vô hiệu hóa.',
+    provider: 'gemini',
+  };
 };
 
 /**
- * Kiểm tra đồng loạt toàn bộ các khóa API trong pool và lưu/phát sóng trạng thái thời gian thực từng khóa một
+ * Kiểm tra đồng loạt toàn bộ các khóa API trong pool và cập nhật trạng thái thời gian thực
  */
 export const testAllGeminiKeys = async (
   onProgress?: (index: number, total: number, item: GeminiKeyItem) => void
@@ -1426,55 +1086,37 @@ export const testAllGeminiKeys = async (
   for (let i = 0; i < pool.length; i++) {
     const item = pool[i];
     if (!item.key.trim()) {
-      const recorded =
-        recordApiKeyRuntimeOutcome(item.id, {
-          status: 'invalid',
-          message: 'Khóa đang để trống.',
-          httpStatus: 400,
-          checkedNow: true,
-        }) || {
-          ...item,
-          status: 'invalid' as const,
-          statusMessage: 'Khóa đang để trống.',
-          httpStatus: 400,
-          lastCheckedAt: new Date().toISOString(),
-        };
-      updatedList.push(recorded);
-      onProgress?.(i + 1, pool.length, recorded);
+      const updatedItem: GeminiKeyItem = {
+        ...item,
+        status: 'invalid',
+        statusMessage: 'Khóa đang để trống',
+        lastCheckedAt: new Date().toISOString(),
+      };
+      updatedList.push(updatedItem);
+      onProgress?.(i + 1, pool.length, updatedItem);
       continue;
     }
 
-    // Nghỉ nhẹ 350ms giữa các khóa để tránh chạm RPM burst rate limit
+    // Nghỉ nhẹ 350ms giữa các khóa để tránh Google RPM rate limit dồn dập
     if (i > 0) {
       await new Promise((resolve) => setTimeout(resolve, 350));
     }
 
     const testRes = await testSingleGeminiKey(item.key);
-    const recorded =
-      recordApiKeyRuntimeOutcome(item.id, {
-        status: testRes.status,
-        message: testRes.message,
-        httpStatus: testRes.httpStatus,
-        model: testRes.model,
-        provider: testRes.provider || item.provider || detectProvider(item.key),
-        endpointType: testRes.endpointType,
-        retryAfterSeconds: testRes.retryAfterSeconds,
-        checkedNow: true,
-      }) || {
-        ...item,
-        status: testRes.status,
-        statusMessage: testRes.message,
-        httpStatus: testRes.httpStatus,
-        model: testRes.status === 'invalid' ? undefined : testRes.model || item.model,
-        provider: testRes.provider || item.provider || detectProvider(item.key),
-        endpointType: testRes.endpointType || item.endpointType,
-        lastCheckedAt: testRes.checkedAt || new Date().toISOString(),
-      };
-    updatedList.push(recorded);
-    onProgress?.(i + 1, pool.length, recorded);
+    const updatedItem: GeminiKeyItem = {
+      ...item,
+      status: testRes.status,
+      statusMessage: testRes.message,
+      model: testRes.model || item.model,
+      provider: testRes.provider || item.provider || detectProvider(item.key),
+      lastCheckedAt: new Date().toISOString(),
+    };
+    updatedList.push(updatedItem);
+    onProgress?.(i + 1, pool.length, updatedItem);
   }
 
-  return getGeminiKeysPool();
+  saveGeminiKeysPool(updatedList);
+  return updatedList;
 };
 
 /**
@@ -1818,18 +1460,6 @@ export const runWritingTool = async (
       const sanitized = sanitizeAiWritingOutput(backendRes.result);
       const usedIndex = backendRes.usedKeyIndex ?? 0;
       const keyObj = activeKeys[usedIndex];
-      if (backendRes.keyAttempts && backendRes.keyAttempts.length > 0) {
-        applyBackendKeyAttempts(activeKeys, backendRes.keyAttempts, true);
-      } else if (keyObj) {
-        recordApiKeyRuntimeOutcome(keyObj.id, {
-          status: 'active',
-          httpStatus: 200,
-          model: backendRes.model || keyObj.model,
-          message: `Hoạt động thực tế${backendRes.model ? ` (${backendRes.model})` : ''}.`,
-          usedNow: true,
-          checkedNow: true,
-        });
-      }
       return {
         result: sanitized,
         usedGemini: true,
@@ -1839,10 +1469,6 @@ export const runWritingTool = async (
     }
   } catch (backendErr: any) {
     if (signal?.aborted) throw backendErr;
-    const attemptsFromErr = backendErr?.response?.data?.keyAttempts || backendErr?.keyAttempts;
-    if (Array.isArray(attemptsFromErr) && attemptsFromErr.length > 0) {
-      applyBackendKeyAttempts(activeKeys, attemptsFromErr, true);
-    }
     console.warn('Backend AI writing tool failed or not configured, trying direct API:', backendErr?.message);
   }
 
@@ -1882,18 +1508,12 @@ export const runWritingTool = async (
     }
 
     // Helper function to call appropriate API provider
-    const callProviderApi = async (
-      keyItem: GeminiKeyItem,
-      pr: string,
-      sig?: AbortSignal
-    ): Promise<{ text: string; model?: string; endpointType?: ApiKeyEndpointType }> => {
+    const callProviderApi = async (keyItem: GeminiKeyItem, pr: string, sig?: AbortSignal): Promise<string> => {
       const cleanKey = keyItem.key.trim();
       const prov = keyItem.provider || detectProvider(cleanKey);
 
       if (prov === 'claude' || cleanKey.startsWith('sk-ant-')) {
-        const err: any = new Error('Khóa Anthropic Claude cần kết nối qua máy chủ proxy (/api/ai/writing-tool).');
-        err.httpStatus = 0;
-        throw err;
+        throw new Error('Khóa Anthropic Claude cần kết nối qua máy chủ proxy (/api/ai/writing-tool).');
       }
 
       if (prov === 'deepseek' || (cleanKey.startsWith('sk-') && !cleanKey.startsWith('sk-ant-') && prov !== 'openai')) {
@@ -1919,16 +1539,13 @@ export const runWritingTool = async (
 
         if (!res.ok) {
           const errData = await res.json().catch(() => ({}));
-          const err: any = new Error(errData.error?.message || `Lỗi DeepSeek HTTP ${res.status}`);
-          err.httpStatus = res.status;
-          err.retryAfterHeader = res.headers?.get?.('retry-after') || null;
-          throw err;
+          throw new Error(errData.error?.message || `Lỗi DeepSeek HTTP ${res.status}`);
         }
 
         const data = await res.json();
         const text = data.choices?.[0]?.message?.content?.trim();
         if (!text) throw new Error('Không nhận được phản hồi từ DeepSeek');
-        return { text: sanitizeAiWritingOutput(text), model: 'deepseek-chat' };
+        return sanitizeAiWritingOutput(text);
       }
 
       if (prov === 'openai') {
@@ -1954,19 +1571,16 @@ export const runWritingTool = async (
 
         if (!res.ok) {
           const errData = await res.json().catch(() => ({}));
-          const err: any = new Error(errData.error?.message || `Lỗi OpenAI HTTP ${res.status}`);
-          err.httpStatus = res.status;
-          err.retryAfterHeader = res.headers?.get?.('retry-after') || null;
-          throw err;
+          throw new Error(errData.error?.message || `Lỗi OpenAI HTTP ${res.status}`);
         }
 
         const data = await res.json();
         const text = data.choices?.[0]?.message?.content?.trim();
         if (!text) throw new Error('Không nhận được phản hồi từ OpenAI');
-        return { text: sanitizeAiWritingOutput(text), model: 'gpt-4o-mini' };
+        return sanitizeAiWritingOutput(text);
       }
 
-      // Default: Google Gemini / Vertex Express
+      // Default: Google Gemini
       return callGeminiApi(pr, cleanKey, systemInstruction, sig);
     };
 
@@ -1974,16 +1588,13 @@ export const runWritingTool = async (
     for (let i = 0; i < activeKeys.length; i++) {
       const keyObj = activeKeys[i];
       try {
-        const callRes = await callProviderApi(keyObj, prompt, signal);
-        const cleanResult = sanitizeAiWritingOutput(callRes.text);
-        recordApiKeyRuntimeOutcome(keyObj.id, {
+        const result = await callProviderApi(keyObj, prompt, signal);
+        const cleanResult = sanitizeAiWritingOutput(result);
+        // Mark key active
+        updateGeminiKey(keyObj.id, {
           status: 'active',
-          httpStatus: 200,
-          model: callRes.model || keyObj.model,
-          endpointType: callRes.endpointType,
-          message: `Hoạt động thực tế${callRes.model ? ` (${callRes.model})` : ''}.`,
-          usedNow: true,
-          checkedNow: true,
+          statusMessage: 'Hoạt động tốt',
+          lastCheckedAt: new Date().toISOString(),
         });
         return {
           result: cleanResult,
@@ -1993,31 +1604,14 @@ export const runWritingTool = async (
         };
       } catch (err: any) {
         if (signal?.aborted) throw err;
-        const prov = keyObj.provider || detectProvider(keyObj.key);
-        const label =
-          prov === 'openai'
-            ? 'OpenAI'
-            : prov === 'deepseek'
-            ? 'DeepSeek'
-            : prov === 'claude'
-            ? 'Anthropic Claude'
-            : isVertexExpressKey(keyObj.key)
-            ? 'Vertex AI Express'
-            : 'Google Gemini';
-        const classified = classifyApiKeyError(
-          typeof err?.httpStatus === 'number' ? err.httpStatus : 0,
-          err?.message,
-          err,
-          label,
-          err?.retryAfterHeader || null
-        );
-        recordApiKeyRuntimeOutcome(keyObj.id, {
-          status: classified.status,
-          httpStatus: classified.httpStatus,
-          retryAfterSeconds: classified.retryAfterSeconds,
-          message: classified.message,
-          usedNow: true,
-          checkedNow: true,
+        const lower = (err?.message || '').toLowerCase();
+        const isQuota = /429|quota|rate.?limit|exhausted|resource/i.test(lower);
+        updateGeminiKey(keyObj.id, {
+          status: isQuota ? 'quota_exceeded' : 'invalid',
+          statusMessage: isQuota
+            ? 'Hết hạn mức (Quota Exceeded) — Đã tự động chuyển sang khóa dự phòng'
+            : err?.message || 'Lỗi kết nối',
+          lastCheckedAt: new Date().toISOString(),
         });
         console.warn(`Key #${i + 1} (${keyObj.name}) failed, attempting next key in pool...`, err?.message);
       }
@@ -2045,23 +1639,21 @@ export const extractTextFromImageDirect = async (
   imageDataUrl: string,
   apiKey: string,
   signal?: AbortSignal
-): Promise<{ text: string; model: string; endpointType: ApiKeyEndpointType }> => {
+): Promise<string> => {
   const dataUrlMatch = imageDataUrl.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/s);
   if (!dataUrlMatch) throw new Error('Định dạng ảnh không hợp lệ');
   const mimeType = dataUrlMatch[1];
   const base64Data = dataUrlMatch[2];
 
-  const cleanKey = apiKey.trim();
-  const useVertex = isVertexExpressKey(cleanKey);
-  const models = useVertex ? [...FALLBACK_STABLE_FLASH_MODELS] : await discoverBestFlashModels(cleanKey);
-  let lastErr: any = null;
+  const models = await discoverBestFlashModels(apiKey);
+  let lastErr = '';
 
   const ocrPrompt =
     'Bạn là chuyên gia OCR văn bản chuyên nghiệp. Hãy trích xuất TOÀN BỘ nội dung chữ/văn bản xuất hiện trong hình ảnh một cách đầy đủ và chính xác 100%:\n- Nhận diện chính xác từng từ tiếng Việt có dấu, số hiệu, mã chứng từ (PO, SKU), ngày tháng, giờ giấc, tên riêng, email, số điện thoại.\n- Giữ nguyên trật tự trên-dưới, cấu trúc từng dòng, đoạn văn và các danh sách có đánh số.\n- Không tự ý tóm tắt, không sửa từ, không bỏ qua các dòng chữ nhỏ, chữ ký hay ghi chú ở cuối.\n- Nếu trong ảnh hoàn toàn không có bất kỳ ký tự chữ hay số nào, hãy trả về chính xác: [KHÔNG CÓ VĂN BẢN]\n- Chỉ trả về duy nhất nội dung văn bản thuần túy được trích xuất, tuyệt đối không thêm lời mở đầu hay giải thích.';
 
   for (const model of models) {
     try {
-      const url = buildDirectGeminiUrl(model, cleanKey, useVertex);
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey.trim()}`;
       const res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -2089,28 +1681,20 @@ export const extractTextFromImageDirect = async (
 
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        const e: any = new Error(err.error?.message || `HTTP ${res.status}`);
-        e.httpStatus = res.status;
-        e.retryAfterHeader = res.headers?.get?.('retry-after') || null;
-        lastErr = e;
-        if (res.status === 401 || res.status === 403) break;
+        lastErr = err.error?.message || `HTTP ${res.status}`;
         continue;
       }
 
       const data = await res.json();
       const extracted = extractGeminiCandidateText(data);
-      return {
-        text: extracted,
-        model,
-        endpointType: useVertex ? 'vertex_express' : 'google_ai_studio',
-      };
+      return extracted;
     } catch (err: any) {
       if (signal?.aborted) throw err;
-      lastErr = err;
+      lastErr = err.message || 'Lỗi mạng khi kết nối Gemini Vision';
     }
   }
 
-  throw lastErr || new Error('Không thể trích xuất văn bản từ ảnh');
+  throw new Error(lastErr || 'Không thể trích xuất văn bản từ ảnh');
 };
 
 /**
@@ -2121,37 +1705,31 @@ export const extractTextFromImageWithFailover = async (
   signal?: AbortSignal
 ): Promise<{ success: boolean; text: string; model?: string; noText?: boolean; usedKeyName?: string; fallbackKeyUsed?: boolean }> => {
   const activeKeys = getActiveGeminiKeys();
+  const rawKeyStrings = activeKeys.map((k) => k.key.trim()).filter(Boolean);
 
   // Lọc các khóa hỗ trợ Vision (ưu tiên Gemini keys: AIzaSy, AQ. hoặc provider gemini)
-  const visionCandidates = activeKeys.filter(
-    (k) => k.provider === 'gemini' || k.key.trim().startsWith('AIzaSy') || k.key.trim().startsWith('AQ.') || !k.key.trim().startsWith('sk-')
-  );
+  const visionCandidates = activeKeys.filter((k) => k.provider === 'gemini' || k.key.trim().startsWith('AIzaSy') || k.key.trim().startsWith('AQ.') || !k.key.trim().startsWith('sk-'));
   const candidateKeys = visionCandidates.length > 0 ? visionCandidates : activeKeys;
-  const rawVisionKeyStrings = candidateKeys.map((k) => k.key.trim()).filter(Boolean);
 
   let lastErr = '';
 
   // Tier 1: Trực tiếp gọi Google Gemini Vision từ trình duyệt (hoạt động 100% không phụ thuộc máy chủ backend)
   for (let i = 0; i < candidateKeys.length; i++) {
     const keyObj = candidateKeys[i];
+    // Chỉ thử gọi Gemini Vision nếu khóa là Gemini
     if (keyObj.provider === 'gemini' || keyObj.key.trim().startsWith('AIzaSy') || keyObj.key.trim().startsWith('AQ.') || !keyObj.key.trim().startsWith('sk-')) {
       try {
-        const directRes = await extractTextFromImageDirect(imageDataUrl, keyObj.key, signal);
-        recordApiKeyRuntimeOutcome(keyObj.id, {
+        const text = await extractTextFromImageDirect(imageDataUrl, keyObj.key, signal);
+        updateGeminiKey(keyObj.id, {
           status: 'active',
-          httpStatus: 200,
-          model: directRes.model,
-          endpointType: directRes.endpointType,
-          message: `Hoạt động thực tế (${directRes.model}).`,
-          usedNow: true,
-          checkedNow: true,
+          statusMessage: 'Hoạt động tốt',
+          lastCheckedAt: new Date().toISOString(),
         });
 
-        if (!directRes.text || directRes.text === '[KHÔNG CÓ VĂN BẢN]') {
+        if (!text || text === '[KHÔNG CÓ VĂN BẢN]') {
           return {
             success: true,
             text: '',
-            model: directRes.model,
             noText: true,
             usedKeyName: keyObj.name,
             fallbackKeyUsed: i > 0,
@@ -2160,60 +1738,39 @@ export const extractTextFromImageWithFailover = async (
 
         return {
           success: true,
-          text: directRes.text,
-          model: directRes.model,
+          text,
           usedKeyName: keyObj.name,
           fallbackKeyUsed: i > 0,
         };
       } catch (err: any) {
         if (signal?.aborted) throw err;
-        const classified = classifyApiKeyError(
-          typeof err?.httpStatus === 'number' ? err.httpStatus : 0,
-          err?.message,
-          err,
-          isVertexExpressKey(keyObj.key) ? 'Vertex AI Express' : 'Google Gemini',
-          err?.retryAfterHeader || null
-        );
-        recordApiKeyRuntimeOutcome(keyObj.id, {
-          status: classified.status,
-          httpStatus: classified.httpStatus,
-          retryAfterSeconds: classified.retryAfterSeconds,
-          message: classified.message,
-          usedNow: true,
-          checkedNow: true,
+        const lower = (err?.message || '').toLowerCase();
+        const isQuota = /429|quota|rate.?limit|exhausted/i.test(lower);
+        updateGeminiKey(keyObj.id, {
+          status: isQuota ? 'quota_exceeded' : 'invalid',
+          statusMessage: isQuota ? 'Hết hạn mức (429)' : err?.message,
+          lastCheckedAt: new Date().toISOString(),
         });
         lastErr = err?.message || 'Lỗi xử lý ảnh';
       }
     }
   }
 
-  // Tier 2: Gọi thử qua endpoint backend proxy nếu có (hữu ích cho khóa AQ. Vertex Express gặp CORS trên trình duyệt)
+  // Tier 2: Gọi thử qua endpoint backend proxy nếu có
   try {
     const res = await api.post(
       '/ai/extract-image-text',
       {
         imageDataUrl,
-        apiKeys: rawVisionKeyStrings.length > 0 ? rawVisionKeyStrings : undefined,
-        apiKey: rawVisionKeyStrings[0] || undefined,
+        apiKeys: rawKeyStrings.length > 0 ? rawKeyStrings : undefined,
+        apiKey: rawKeyStrings[0] || undefined,
       },
       { signal, suppressErrorToast: true }
     );
 
     if (res.data?.success) {
       const usedIndex = res.data.usedKeyIndex ?? 0;
-      const keyObj = candidateKeys[usedIndex];
-      if (Array.isArray(res.data.keyAttempts) && res.data.keyAttempts.length > 0) {
-        applyBackendKeyAttempts(candidateKeys, res.data.keyAttempts, true);
-      } else if (keyObj) {
-        recordApiKeyRuntimeOutcome(keyObj.id, {
-          status: 'active',
-          httpStatus: 200,
-          model: res.data.model || keyObj.model,
-          message: `Hoạt động thực tế${res.data.model ? ` (${res.data.model})` : ''}.`,
-          usedNow: true,
-          checkedNow: true,
-        });
-      }
+      const keyObj = activeKeys[usedIndex];
       return {
         success: true,
         text: res.data.text || '',
@@ -2225,10 +1782,6 @@ export const extractTextFromImageWithFailover = async (
     }
   } catch (backendErr: any) {
     if (signal?.aborted) throw backendErr;
-    const attemptsFromErr = backendErr?.response?.data?.keyAttempts;
-    if (Array.isArray(attemptsFromErr) && attemptsFromErr.length > 0) {
-      applyBackendKeyAttempts(candidateKeys, attemptsFromErr, true);
-    }
     console.warn('Backend proxy OCR unavailable, falling back:', backendErr?.message);
   }
 
@@ -2303,27 +1856,10 @@ export const refineOcrLinesWithAi = async (
         res.data.lines.every((l: any) => typeof l === 'string')
       ) {
         backendUnavailableUntil = 0;
-        if (Array.isArray(res.data.keyAttempts) && res.data.keyAttempts.length > 0) {
-          applyBackendKeyAttempts(geminiKeyItems, res.data.keyAttempts, true);
-        } else if (geminiKeyItems[res.data.usedKeyIndex ?? 0]) {
-          const usedKey = geminiKeyItems[res.data.usedKeyIndex ?? 0];
-          recordApiKeyRuntimeOutcome(usedKey.id, {
-            status: 'active',
-            httpStatus: 200,
-            model: res.data.model || usedKey.model,
-            message: `Hoạt động thực tế${res.data.model ? ` (${res.data.model})` : ''}.`,
-            usedNow: true,
-            checkedNow: true,
-          });
-        }
         return res.data.lines;
       }
     } catch (err: any) {
       if (signal?.aborted) return null;
-      const attemptsFromErr = err?.response?.data?.keyAttempts;
-      if (Array.isArray(attemptsFromErr) && attemptsFromErr.length > 0) {
-        applyBackendKeyAttempts(geminiKeyItems, attemptsFromErr, true);
-      }
       markBackendUnavailableIfAppropriate(err);
     }
   }
@@ -2336,16 +1872,14 @@ export const refineOcrLinesWithAi = async (
     'Trả về DUY NHẤT một mảng JSON gồm ĐÚNG N chuỗi theo thứ tự 1-1 với đầu vào. Tuyệt đối không gộp dòng, không tách dòng, không thêm/bớt phần tử, không giải thích.';
   const prompt = `Hiệu đính chính tả và dấu tiếng Việt cho đúng ${lines.length} dòng OCR sau và trả về mảng JSON gồm đúng ${lines.length} phần tử:\n${JSON.stringify(lines)}`;
 
-  for (const keyItem of geminiKeyItems.slice(0, 2)) {
-    const apiKey = keyItem.key.trim();
-    const useVertex = isVertexExpressKey(apiKey);
+  for (const apiKey of rawGeminiKeys.slice(0, 2)) {
     if (signal?.aborted) return null;
     try {
-      const models = (useVertex ? [...FALLBACK_STABLE_FLASH_MODELS] : await discoverBestFlashModels(apiKey)).slice(0, 2);
+      const models = (await discoverBestFlashModels(apiKey)).slice(0, 2);
       for (const model of models) {
         if (signal?.aborted) return null;
         try {
-          const url = buildDirectGeminiUrl(model, apiKey, useVertex);
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
           const res = await fetch(url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -2360,51 +1894,15 @@ export const refineOcrLinesWithAi = async (
             }),
             signal,
           });
-          if (!res.ok) {
-            const errData = await res.json().catch(() => ({}));
-            const classified = classifyApiKeyError(
-              res.status,
-              errData.error?.message || `HTTP ${res.status}`,
-              null,
-              useVertex ? 'Vertex AI Express' : 'Google Gemini',
-              res.headers?.get?.('retry-after') || null
-            );
-            recordApiKeyRuntimeOutcome(keyItem.id, {
-              status: classified.status,
-              httpStatus: classified.httpStatus,
-              retryAfterSeconds: classified.retryAfterSeconds,
-              message: classified.message,
-              usedNow: true,
-              checkedNow: true,
-            });
-            if (classified.status === 'invalid') break;
-            continue;
-          }
+          if (!res.ok) continue;
           const data = await res.json();
           const rawText = extractGeminiCandidateText(data);
           const refined = parseRefinedOcrLinesResponse(rawText, lines.length);
           if (refined) {
-            recordApiKeyRuntimeOutcome(keyItem.id, {
-              status: 'active',
-              httpStatus: res.status,
-              model,
-              endpointType: useVertex ? 'vertex_express' : 'google_ai_studio',
-              message: `Hoạt động thực tế (${model}).`,
-              usedNow: true,
-              checkedNow: true,
-            });
             return refined;
           }
-        } catch (err: any) {
+        } catch (_) {
           if (signal?.aborted) return null;
-          const classified = classifyApiKeyError(0, err?.message, err, useVertex ? 'Vertex AI Express' : 'Google Gemini');
-          recordApiKeyRuntimeOutcome(keyItem.id, {
-            status: classified.status,
-            httpStatus: classified.httpStatus,
-            message: classified.message,
-            usedNow: true,
-            checkedNow: true,
-          });
         }
       }
     } catch (_) {

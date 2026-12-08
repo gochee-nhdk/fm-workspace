@@ -1643,7 +1643,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                   onClick={commitActiveInlineText}
                   aria-label="Hoàn tất nhập chữ"
                   title="Hoàn tất nhập chữ (Ctrl+Enter)"
-                  className="ml-0.5 px-3 py-1 rounded-full bg-[#007AFF] hover:bg-[#0066D6] text-white text-[12px] font-semibold shadow-xs active:scale-95 transition-[transform,opacity,background-color,border-color,color] cursor-pointer"
+                  className="ml-0.5 px-3 py-1 rounded-full bg-[#007AFF] hover:bg-[#0066D6] text-white text-[12px] font-semibold shadow-xs active:scale-95 transition-all cursor-pointer"
                 >
                   Xong
                 </button>
@@ -2168,7 +2168,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                             className="w-full h-full p-0 border-0 bg-transparent cursor-pointer [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:border-0"
                           />
                         </label>
-                        <div className="flex-1 flex items-center gap-1.5 h-10 px-3 rounded-xl bg-black/[0.05] dark:bg-white/[0.08] border border-black/10 dark:border-white/12 focus-within:border-[#007AFF] focus-within:ring-2 focus-within:ring-[#007AFF]/25 transition-[transform,opacity,background-color,border-color,color]">
+                        <div className="flex-1 flex items-center gap-1.5 h-10 px-3 rounded-xl bg-black/[0.05] dark:bg-white/[0.08] border border-black/10 dark:border-white/12 focus-within:border-[#007AFF] focus-within:ring-2 focus-within:ring-[#007AFF]/25 transition-all">
                           <span className="text-[12px] font-mono font-semibold text-[#86868b] dark:text-white/45 select-none">
                             #
                           </span>
@@ -2219,7 +2219,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                             }
                           }}
                           aria-label="Hút màu từ ảnh hoặc màn hình"
-                          className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.08] dark:hover:bg-white/[0.14] active:scale-[0.98] border border-black/10 dark:border-white/12 text-[12px] font-medium transition-[transform,opacity,background-color,border-color,color] cursor-pointer"
+                          className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.08] dark:hover:bg-white/[0.14] active:scale-[0.98] border border-black/10 dark:border-white/12 text-[12px] font-medium transition-all cursor-pointer"
                           title="Bút hút màu từ bất kỳ điểm nào trên màn hình"
                         >
                           <SFEyedropper size={14} className="text-[#007AFF]" />

@@ -153,117 +153,25 @@ function extractGeminiText(data) {
     .trim();
 }
 
-function isVertexExpressKey(apiKey) {
-  return typeof apiKey === 'string' && apiKey.trim().startsWith('AQ.');
-}
-
-function buildGeminiGenerateRequest(apiKey, model, useVertexExpress) {
-  const cleanKey = apiKey.trim();
-  const encodedModel = encodeURIComponent(model);
-  if (useVertexExpress) {
-    return {
-      url: `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodedModel}:generateContent?key=${encodeURIComponent(cleanKey)}`,
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      endpointType: 'vertex_express',
-    };
-  }
-  return {
-    url: `https://generativelanguage.googleapis.com/v1beta/models/${encodedModel}:generateContent`,
-    headers: {
-      'Content-Type': 'application/json',
-      'x-goog-api-key': cleanKey,
-    },
-    endpointType: 'google_ai_studio',
-  };
-}
-
-function parseRetryAfterSeconds(fetchRes, errMsg) {
-  const headerVal = fetchRes?.headers?.get?.('retry-after');
-  if (headerVal) {
-    const asNum = Number(headerVal);
-    if (Number.isFinite(asNum) && asNum > 0) {
-      return Math.min(3600, Math.max(5, Math.ceil(asNum)));
-    }
-    const asDate = Date.parse(headerVal);
-    if (Number.isFinite(asDate)) {
-      const delta = Math.ceil((asDate - Date.now()) / 1000);
-      if (delta > 0) return Math.min(3600, Math.max(5, delta));
-    }
-  }
-  const msg = String(errMsg || '');
-  const secMatch = msg.match(/retry\s+(?:in|after)\s+(\d+(?:\.\d+)?)\s*s/i);
-  if (secMatch) {
-    const parsed = Math.ceil(Number(secMatch[1]));
-    if (Number.isFinite(parsed) && parsed > 0) {
-      return Math.min(3600, Math.max(5, parsed));
-    }
-  }
-  return 60;
-}
-
 function classifyAiError(status, message, err) {
   const msg = String(message || err?.message || '');
   if (err?.name === 'TimeoutError' || err?.name === 'AbortError' || /timeout|timed out|aborted/i.test(msg)) {
     return 'TIMEOUT';
   }
-  if (status === 429 || /429|quota|rate.?limit|resource_exhausted|too many requests|exhausted/i.test(msg)) {
+  if (status === 429 || /429|quota|rate.?limit|resource_exhausted|exhausted/i.test(msg)) {
     return 'QUOTA';
   }
   if (
     status === 401 ||
     status === 403 ||
-    /API_KEY_INVALID|key not valid|PERMISSION_DENIED|invalid.?api.?key|unauthorized|authentication|invalid_api_key|api key expired|billing/i.test(msg)
+    /API_KEY_INVALID|key not valid|PERMISSION_DENIED|invalid.?api.?key|unauthorized/i.test(msg)
   ) {
     return 'INVALID_KEY';
   }
   return 'UPSTREAM_ERROR';
 }
 
-function classifyKeyHealthFailure(httpStatus, rawMsg, err, providerLabel = 'API') {
-  const errorCode = classifyAiError(httpStatus, rawMsg, err);
-  const cleanRaw = String(rawMsg || err?.message || '').trim();
-  if (errorCode === 'QUOTA') {
-    return {
-      status: 'quota_exceeded',
-      httpStatus: httpStatus || 429,
-      errorCode,
-      message: cleanRaw
-        ? `Hết hạn mức ${providerLabel} (HTTP ${httpStatus || 429}): ${cleanRaw}`
-        : `Hết hạn mức ${providerLabel} (HTTP 429) — Hệ thống sẽ tự động chuyển khóa dự phòng.`,
-    };
-  }
-  if (errorCode === 'INVALID_KEY') {
-    const isPermissionOrBilling = httpStatus === 403 || /PERMISSION_DENIED|billing|not enabled/i.test(cleanRaw);
-    return {
-      status: 'invalid',
-      httpStatus: httpStatus || 401,
-      errorCode,
-      message: isPermissionOrBilling
-        ? `Khóa ${providerLabel} bị từ chối quyền hoặc chưa bật thanh toán (HTTP ${httpStatus || 403})${cleanRaw ? `: ${cleanRaw}` : ''}`
-        : `Khóa ${providerLabel} không hợp lệ hoặc đã bị thu hồi (HTTP ${httpStatus || 401})${cleanRaw ? `: ${cleanRaw}` : ''}`,
-    };
-  }
-  if (errorCode === 'TIMEOUT') {
-    return {
-      status: 'error',
-      httpStatus: httpStatus || 504,
-      errorCode,
-      message: `Hết thời gian chờ kết nối tới máy chủ ${providerLabel} (Timeout).`,
-    };
-  }
-  return {
-    status: 'error',
-    httpStatus: httpStatus || 0,
-    errorCode,
-    message: cleanRaw
-      ? `Lỗi kết nối ${providerLabel}${httpStatus ? ` (HTTP ${httpStatus})` : ''}: ${cleanRaw}`
-      : `Không thể kết nối tới máy chủ ${providerLabel}.`,
-  };
-}
-
-function sendAiFailure(res, errorCode, message, extra = {}) {
+function sendAiFailure(res, errorCode, message) {
   const statusMap = {
     NO_KEY: 400,
     INVALID_KEY: 401,
@@ -277,7 +185,6 @@ function sendAiFailure(res, errorCode, message, extra = {}) {
     errorCode: errorCode || 'UPSTREAM_ERROR',
     ...(errorCode === 'NO_KEY' ? { needsApiKey: true } : {}),
     message: message || 'Lỗi xử lý AI',
-    ...extra,
   });
 }
 
@@ -288,13 +195,6 @@ async function discoverBestGeminiModels(apiKey) {
   const cleanKey = apiKey.trim();
   const cacheKey = hashToken(cleanKey);
   const workingModel = getCachedWorkingModel(cleanKey);
-
-  // Vertex AI Express keys (AQ.*) use standard stable Flash model names directly
-  if (isVertexExpressKey(cleanKey)) {
-    return workingModel
-      ? [workingModel, ...FALLBACK_STABLE_FLASH_MODELS.filter((m) => m !== workingModel)]
-      : [...FALLBACK_STABLE_FLASH_MODELS];
-  }
 
   const cached = serverModelCache.get(cacheKey);
   if (cached && Date.now() - cached.timestamp < MODEL_CACHE_TTL_MS && cached.models.length > 0) {
@@ -310,7 +210,7 @@ async function discoverBestGeminiModels(apiKey) {
         'Content-Type': 'application/json',
         'x-goog-api-key': cleanKey,
       },
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(6000),
     });
     if (res.ok) {
       const data = await res.json();
@@ -383,7 +283,7 @@ async function handleAiRoute(req, res, pathname) {
     return;
   }
 
-  // POST /ai/verify-key — Always verifies via REAL inference (generateContent / chat completion)
+  // POST /ai/verify-key
   if (pathname === '/ai/verify-key' && req.method === 'POST') {
     const parsed = verifyKeySchema.safeParse(req.body || {});
     if (!parsed.success) {
@@ -402,7 +302,6 @@ async function handleAiRoute(req, res, pathname) {
     }
 
     const cleanKey = key.trim();
-    const checkedAt = new Date().toISOString();
     const cleanProvider = (parsed.data.provider || '').toLowerCase().trim();
     const model =
       parsed.data.model && SAFE_MODEL_NAME_RE.test(parsed.data.model)
@@ -411,8 +310,8 @@ async function handleAiRoute(req, res, pathname) {
 
     // Anthropic Claude (check sk-ant- before generic sk-)
     if (cleanProvider === 'claude' || cleanProvider === 'anthropic' || (!cleanProvider && cleanKey.startsWith('sk-ant-'))) {
-      const claudeModel = model || 'claude-3-5-haiku-20241022';
       try {
+        const claudeModel = model || 'claude-3-5-haiku-20241022';
         const fetchRes = await fetch('https://api.anthropic.com/v1/messages', {
           method: 'POST',
           headers: {
@@ -423,7 +322,7 @@ async function handleAiRoute(req, res, pathname) {
           body: JSON.stringify({
             model: claudeModel,
             max_tokens: 5,
-            messages: [{ role: 'user', content: '1' }],
+            messages: [{ role: 'user', content: 'Ping' }],
           }),
           signal: AbortSignal.timeout(10000),
         });
@@ -431,47 +330,39 @@ async function handleAiRoute(req, res, pathname) {
         if (fetchRes.ok) {
           return res.status(200).json({
             success: true,
-            status: 'active',
-            httpStatus: fetchRes.status,
             provider: 'claude',
             model: claudeModel,
-            checkedAt,
-            message: `Hoạt động thực tế với Anthropic Claude (${claudeModel}).`,
+            message: `Khóa API Anthropic Claude hoạt động chính xác! (Model: ${claudeModel})`,
+          });
+        }
+        if (fetchRes.status === 429) {
+          return res.status(200).json({
+            success: false,
+            status: 'quota_exceeded',
+            provider: 'claude',
+            model: claudeModel,
+            message: 'Hết hạn mức Anthropic Claude (429) — Sẵn sàng chuyển dự phòng.',
           });
         }
         const errJson = await fetchRes.json().catch(() => ({}));
-        const rawMsg = errJson.error?.message || `HTTP ${fetchRes.status}`;
-        const classified = classifyKeyHealthFailure(fetchRes.status, rawMsg, null, 'Anthropic Claude');
-        return res.status(200).json({
+        return res.status(400).json({
           success: false,
-          status: classified.status,
-          httpStatus: classified.httpStatus,
-          ...(classified.status === 'quota_exceeded'
-            ? { retryAfterSeconds: parseRetryAfterSeconds(fetchRes, rawMsg) }
-            : {}),
           provider: 'claude',
-          model: claudeModel,
-          checkedAt,
-          message: classified.message,
+          message: errJson.error?.message || `Xác thực Claude thất bại (Mã lỗi ${fetchRes.status})`,
         });
-      } catch (err) {
-        const classified = classifyKeyHealthFailure(0, err?.message, err, 'Anthropic Claude');
-        return res.status(200).json({
+      } catch (_) {
+        return res.status(400).json({
           success: false,
-          status: classified.status,
-          httpStatus: classified.httpStatus,
           provider: 'claude',
-          model: claudeModel,
-          checkedAt,
-          message: classified.message,
+          message: 'Không thể kết nối tới máy chủ Anthropic.',
         });
       }
     }
 
     // OpenAI (check sk-proj- before generic sk-)
     if (cleanProvider === 'openai' || (!cleanProvider && cleanKey.startsWith('sk-proj-'))) {
-      const oaiModel = model || 'gpt-4o-mini';
       try {
+        const oaiModel = model || 'gpt-4o-mini';
         const fetchRes = await fetch('https://api.openai.com/v1/chat/completions', {
           method: 'POST',
           headers: {
@@ -480,7 +371,7 @@ async function handleAiRoute(req, res, pathname) {
           },
           body: JSON.stringify({
             model: oaiModel,
-            messages: [{ role: 'user', content: '1' }],
+            messages: [{ role: 'user', content: 'Ping' }],
             max_tokens: 5,
           }),
           signal: AbortSignal.timeout(10000),
@@ -489,39 +380,31 @@ async function handleAiRoute(req, res, pathname) {
         if (fetchRes.ok) {
           return res.status(200).json({
             success: true,
-            status: 'active',
-            httpStatus: fetchRes.status,
             provider: 'openai',
             model: oaiModel,
-            checkedAt,
-            message: `Hoạt động thực tế với OpenAI (${oaiModel}).`,
+            message: `Khóa API OpenAI hoạt động chính xác! (Model: ${oaiModel})`,
+          });
+        }
+        if (fetchRes.status === 429) {
+          return res.status(200).json({
+            success: false,
+            status: 'quota_exceeded',
+            provider: 'openai',
+            model: oaiModel,
+            message: 'Hết hạn mức OpenAI (429) — Sẵn sàng chuyển dự phòng.',
           });
         }
         const errJson = await fetchRes.json().catch(() => ({}));
-        const rawMsg = errJson.error?.message || `HTTP ${fetchRes.status}`;
-        const classified = classifyKeyHealthFailure(fetchRes.status, rawMsg, null, 'OpenAI');
-        return res.status(200).json({
+        return res.status(400).json({
           success: false,
-          status: classified.status,
-          httpStatus: classified.httpStatus,
-          ...(classified.status === 'quota_exceeded'
-            ? { retryAfterSeconds: parseRetryAfterSeconds(fetchRes, rawMsg) }
-            : {}),
           provider: 'openai',
-          model: oaiModel,
-          checkedAt,
-          message: classified.message,
+          message: errJson.error?.message || `Xác thực OpenAI thất bại (Mã lỗi ${fetchRes.status})`,
         });
-      } catch (err) {
-        const classified = classifyKeyHealthFailure(0, err?.message, err, 'OpenAI');
-        return res.status(200).json({
+      } catch (_) {
+        return res.status(400).json({
           success: false,
-          status: classified.status,
-          httpStatus: classified.httpStatus,
           provider: 'openai',
-          model: oaiModel,
-          checkedAt,
-          message: classified.message,
+          message: 'Không thể kết nối tới máy chủ OpenAI.',
         });
       }
     }
@@ -531,8 +414,8 @@ async function handleAiRoute(req, res, pathname) {
       cleanProvider === 'deepseek' ||
       (!cleanProvider && (cleanKey.startsWith('sk-') || /^[a-f0-9]{32}$/i.test(cleanKey)))
     ) {
-      const dsModel = model || 'deepseek-chat';
       try {
+        const dsModel = model || 'deepseek-chat';
         const fetchRes = await fetch('https://api.deepseek.com/chat/completions', {
           method: 'POST',
           headers: {
@@ -541,7 +424,7 @@ async function handleAiRoute(req, res, pathname) {
           },
           body: JSON.stringify({
             model: dsModel,
-            messages: [{ role: 'user', content: '1' }],
+            messages: [{ role: 'user', content: 'Ping' }],
             max_tokens: 5,
           }),
           signal: AbortSignal.timeout(10000),
@@ -550,161 +433,127 @@ async function handleAiRoute(req, res, pathname) {
         if (fetchRes.ok) {
           return res.status(200).json({
             success: true,
-            status: 'active',
-            httpStatus: fetchRes.status,
             provider: 'deepseek',
             model: dsModel,
-            checkedAt,
-            message: `Hoạt động thực tế với DeepSeek (${dsModel}).`,
+            message: `Khóa API DeepSeek hoạt động chính xác! (Model: ${dsModel})`,
+          });
+        }
+        if (fetchRes.status === 429) {
+          return res.status(200).json({
+            success: false,
+            status: 'quota_exceeded',
+            provider: 'deepseek',
+            model: dsModel,
+            message: 'Hết hạn mức DeepSeek (429) — Sẵn sàng chuyển dự phòng.',
           });
         }
         const errJson = await fetchRes.json().catch(() => ({}));
-        const rawMsg = errJson.error?.message || `HTTP ${fetchRes.status}`;
-        const classified = classifyKeyHealthFailure(fetchRes.status, rawMsg, null, 'DeepSeek');
-        return res.status(200).json({
+        return res.status(400).json({
           success: false,
-          status: classified.status,
-          httpStatus: classified.httpStatus,
-          ...(classified.status === 'quota_exceeded'
-            ? { retryAfterSeconds: parseRetryAfterSeconds(fetchRes, rawMsg) }
-            : {}),
           provider: 'deepseek',
-          model: dsModel,
-          checkedAt,
-          message: classified.message,
+          message: errJson.error?.message || `Xác thực DeepSeek thất bại (Mã lỗi ${fetchRes.status})`,
         });
-      } catch (err) {
-        const classified = classifyKeyHealthFailure(0, err?.message, err, 'DeepSeek');
-        return res.status(200).json({
+      } catch (_) {
+        return res.status(400).json({
           success: false,
-          status: classified.status,
-          httpStatus: classified.httpStatus,
           provider: 'deepseek',
-          model: dsModel,
-          checkedAt,
-          message: classified.message,
+          message: 'Không thể kết nối tới máy chủ DeepSeek.',
         });
       }
     }
 
-    // Google Gemini / Vertex AI Express (AQ.*) — ALWAYS verifies with actual generateContent
-    const vertexKey = isVertexExpressKey(cleanKey);
-    const providerLabel = vertexKey ? 'Vertex AI Express' : 'Google Gemini';
-    let candidateModels = model && isStableFlashGeminiModel(model)
-      ? [model, ...FALLBACK_STABLE_FLASH_MODELS.filter((m) => m !== model)]
-      : [...FALLBACK_STABLE_FLASH_MODELS];
-
-    // Optionally discover models for standard AI Studio keys to order newest stable Flash first
-    // NOTE: Never return active from ListModels alone — it does NOT verify generateContent quota!
-    if (!vertexKey && !model) {
+    // Google Gemini
+    try {
       try {
-        const discovered = await discoverBestGeminiModels(cleanKey);
-        if (discovered.length > 0) {
-          candidateModels = discovered.slice(0, 3);
+        const listRes = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
+          headers: { 'x-goog-api-key': cleanKey },
+          signal: AbortSignal.timeout(8000),
+        });
+        if (listRes.ok) {
+          const data = await listRes.json();
+          const models = (data.models || [])
+            .filter((m) => m.supportedGenerationMethods?.includes('generateContent'))
+            .map((m) => (m.name || '').replace(/^models\//, ''))
+            .filter(isStableFlashGeminiModel);
+          const sorted =
+            models.length > 0
+              ? sortGeminiModelsNewestFirst(models)
+              : [...FALLBACK_STABLE_FLASH_MODELS];
+          const bestModel = sorted[0] || 'gemini-2.5-flash';
+          setCachedWorkingModel(cleanKey, bestModel);
+          return res.status(200).json({
+            success: true,
+            provider: 'gemini',
+            model: bestModel,
+            message: `Khóa API hoạt động chính xác với Google Gemini! (Mô hình: ${bestModel})`,
+          });
+        }
+        if (listRes.status === 429) {
+          return res.status(200).json({
+            success: false,
+            status: 'quota_exceeded',
+            provider: 'gemini',
+            message: 'Hết hạn mức yêu cầu (Quota 429) — Hệ thống sẽ tự động chuyển khóa dự phòng.',
+          });
+        }
+        const errJson = await listRes.json().catch(() => ({}));
+        const errMsg = errJson.error?.message || `Mã lỗi ${listRes.status}`;
+        if (/API_KEY_INVALID|key not valid|PERMISSION_DENIED/i.test(errMsg)) {
+          return res.status(400).json({
+            success: false,
+            provider: 'gemini',
+            message: 'Khóa API không hợp lệ hoặc đã bị vô hiệu hóa trên Google AI Studio.',
+          });
         }
       } catch (_) {}
-    }
 
-    const endpointModes = vertexKey ? [true, false] : [false];
-    let lastFailure = null;
-    let sawQuota = null;
-
-    for (const useVertex of endpointModes) {
-      const modelsToTest = useVertex ? candidateModels.slice(0, 2) : candidateModels.slice(0, 2);
-      for (const testModel of modelsToTest) {
-        try {
-          const reqInfo = buildGeminiGenerateRequest(cleanKey, testModel, useVertex);
-          const fetchRes = await fetch(reqInfo.url, {
-            method: 'POST',
-            headers: reqInfo.headers,
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: '1' }] }],
-              generationConfig: buildGeminiGenerationConfig(testModel, {
-                temperature: 0,
-                maxOutputTokens: 4,
-              }),
-            }),
-            signal: AbortSignal.timeout(10000),
-          });
-
-          if (fetchRes.ok) {
-            const data = await fetchRes.json().catch(() => null);
-            const hasCandidates = Array.isArray(data?.candidates) && data.candidates.length > 0;
-            if (!hasCandidates && data?.error) {
-              const rawMsg = data.error.message || 'Phản hồi không hợp lệ từ Gemini';
-              lastFailure = {
-                ...classifyKeyHealthFailure(fetchRes.status, rawMsg, null, providerLabel),
-                model: testModel,
-                endpointType: reqInfo.endpointType,
-              };
-              continue;
-            }
-            setCachedWorkingModel(cleanKey, testModel);
-            return res.status(200).json({
-              success: true,
-              status: 'active',
-              httpStatus: fetchRes.status,
-              provider: 'gemini',
-              endpointType: reqInfo.endpointType,
-              model: testModel,
-              checkedAt,
-              message: `Hoạt động thực tế (${testModel}${useVertex ? ' • Vertex Express' : ''}).`,
-            });
-          }
-
-          const errJson = await fetchRes.json().catch(() => ({}));
-          const rawMsg = errJson.error?.message || `HTTP ${fetchRes.status}`;
-          const classified = classifyKeyHealthFailure(fetchRes.status, rawMsg, null, providerLabel);
-          const failureRecord = {
-            ...classified,
-            ...(classified.status === 'quota_exceeded'
-              ? { retryAfterSeconds: parseRetryAfterSeconds(fetchRes, rawMsg) }
-              : {}),
-            model: testModel,
-            endpointType: reqInfo.endpointType,
-          };
-
-          if (classified.status === 'quota_exceeded') {
-            sawQuota = failureRecord;
-            lastFailure = failureRecord;
-            // Try next fallback model in case only one model hit quota
-            continue;
-          }
-
-          lastFailure = failureRecord;
-          if (classified.status === 'invalid') {
-            // Stop testing more models on this endpoint; if AQ. key, will try fallback endpoint next
-            break;
-          }
-        } catch (err) {
-          lastFailure = {
-            ...classifyKeyHealthFailure(0, err?.message, err, providerLabel),
-            model: testModel,
-            endpointType: useVertex ? 'vertex_express' : 'google_ai_studio',
-          };
+      const pingModel = 'gemini-2.5-flash';
+      const fetchRes = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${pingModel}:generateContent`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': cleanKey,
+          },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: 'OK' }] }],
+            generationConfig: buildGeminiGenerationConfig(pingModel, { maxOutputTokens: 5 }),
+          }),
+          signal: AbortSignal.timeout(10000),
         }
+      );
+
+      if (fetchRes.ok) {
+        setCachedWorkingModel(cleanKey, pingModel);
+        return res.status(200).json({
+          success: true,
+          provider: 'gemini',
+          model: pingModel,
+          message: `Khóa API hoạt động chính xác với Google Gemini! (Model: ${pingModel})`,
+        });
       }
-      // If we hit quota on Vertex Express, no need to test AI Studio endpoint
-      if (sawQuota) break;
+      if (fetchRes.status === 429) {
+        return res.status(200).json({
+          success: false,
+          status: 'quota_exceeded',
+          provider: 'gemini',
+          message: 'Hết hạn mức yêu cầu (Quota 429) — Hệ thống sẽ tự động dùng khóa dự phòng.',
+        });
+      }
+      const errJson = await fetchRes.json().catch(() => ({}));
+      return res.status(400).json({
+        success: false,
+        provider: 'gemini',
+        message: `Xác thực API Key Gemini thất bại: ${errJson.error?.message || `Mã lỗi ${fetchRes.status}`}`,
+      });
+    } catch (_) {
+      return res.status(400).json({
+        success: false,
+        provider: 'gemini',
+        message: 'Không thể kết nối tới máy chủ Google Gemini.',
+      });
     }
-
-    const finalFailure = sawQuota || lastFailure || {
-      status: 'error',
-      httpStatus: 0,
-      message: `Không thể xác thực khóa ${providerLabel}.`,
-    };
-
-    return res.status(200).json({
-      success: false,
-      status: finalFailure.status,
-      httpStatus: finalFailure.httpStatus,
-      ...(finalFailure.retryAfterSeconds ? { retryAfterSeconds: finalFailure.retryAfterSeconds } : {}),
-      provider: 'gemini',
-      ...(finalFailure.endpointType ? { endpointType: finalFailure.endpointType } : {}),
-      ...(finalFailure.model ? { model: finalFailure.model } : {}),
-      checkedAt,
-      message: finalFailure.message,
-    });
   }
 
   // POST /ai/extract-image-text
@@ -739,11 +588,9 @@ async function handleAiRoute(req, res, pathname) {
     let attempts = 0;
     let lastErr = null;
     let lastErrorCode = 'UPSTREAM_ERROR';
-    const keyAttemptsMap = new Map();
 
     for (let kIdx = 0; kIdx < geminiKeys.length && attempts < MAX_AI_ATTEMPTS; kIdx++) {
       const k = geminiKeys[kIdx];
-      const useVertex = isVertexExpressKey(k);
       const models = await discoverBestGeminiModels(k);
       for (const model of models) {
         if (attempts >= MAX_AI_ATTEMPTS) break;
@@ -755,10 +602,13 @@ async function handleAiRoute(req, res, pathname) {
         }
         attempts++;
         try {
-          const reqInfo = buildGeminiGenerateRequest(k, model, useVertex);
-          const fetchRes = await fetch(reqInfo.url, {
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+          const fetchRes = await fetch(url, {
             method: 'POST',
-            headers: reqInfo.headers,
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': k,
+            },
             body: JSON.stringify({
               contents: [
                 {
@@ -777,19 +627,7 @@ async function handleAiRoute(req, res, pathname) {
             const err = await fetchRes.json().catch(() => ({}));
             const msg = err.error?.message || `HTTP ${fetchRes.status}`;
             lastErr = msg;
-            const classified = classifyKeyHealthFailure(fetchRes.status, msg, null, useVertex ? 'Vertex AI Express' : 'Google Gemini');
-            lastErrorCode = classified.errorCode;
-            keyAttemptsMap.set(kIdx, {
-              keyIndex: kIdx,
-              status: classified.status,
-              httpStatus: classified.httpStatus,
-              model,
-              endpointType: reqInfo.endpointType,
-              message: classified.message,
-              ...(classified.status === 'quota_exceeded'
-                ? { retryAfterSeconds: parseRetryAfterSeconds(fetchRes, msg) }
-                : {}),
-            });
+            lastErrorCode = classifyAiError(fetchRes.status, msg);
             if (lastErrorCode === 'INVALID_KEY') break;
             continue;
           }
@@ -797,14 +635,6 @@ async function handleAiRoute(req, res, pathname) {
           const data = await fetchRes.json();
           const extracted = extractGeminiText(data);
           setCachedWorkingModel(k, model);
-          keyAttemptsMap.set(kIdx, {
-            keyIndex: kIdx,
-            status: 'active',
-            httpStatus: fetchRes.status,
-            model,
-            endpointType: reqInfo.endpointType,
-            message: `Hoạt động thực tế (${model}${useVertex ? ' • Vertex Express' : ''}).`,
-          });
           return res.status(200).json({
             success: true,
             text: extracted === '[KHÔNG CÓ VĂN BẢN]' ? '' : extracted,
@@ -812,20 +642,10 @@ async function handleAiRoute(req, res, pathname) {
             model,
             usedKeyIndex: kIdx,
             fallbackKeyUsed: kIdx > 0,
-            keyAttempts: Array.from(keyAttemptsMap.values()),
           });
         } catch (err) {
           lastErr = err.message;
-          const classified = classifyKeyHealthFailure(0, err.message, err, useVertex ? 'Vertex AI Express' : 'Google Gemini');
-          lastErrorCode = classified.errorCode;
-          keyAttemptsMap.set(kIdx, {
-            keyIndex: kIdx,
-            status: classified.status,
-            httpStatus: classified.httpStatus,
-            model,
-            endpointType: useVertex ? 'vertex_express' : 'google_ai_studio',
-            message: classified.message,
-          });
+          lastErrorCode = classifyAiError(0, err.message, err);
         }
       }
       if (Date.now() >= deadline) break;
@@ -834,8 +654,7 @@ async function handleAiRoute(req, res, pathname) {
     return sendAiFailure(
       res,
       lastErrorCode,
-      `Không thể trích xuất nội dung: ${lastErr || 'Lỗi xử lý hình ảnh'}`,
-      { keyAttempts: Array.from(keyAttemptsMap.values()) }
+      `Không thể trích xuất nội dung: ${lastErr || 'Lỗi xử lý hình ảnh'}`
     );
   }
 
@@ -862,11 +681,9 @@ async function handleAiRoute(req, res, pathname) {
     let attempts = 0;
     let lastErr = null;
     let lastErrorCode = 'UPSTREAM_ERROR';
-    const keyAttemptsMap = new Map();
 
     for (let kIdx = 0; kIdx < geminiKeys.length && attempts < MAX_AI_ATTEMPTS; kIdx++) {
       const k = geminiKeys[kIdx];
-      const useVertex = isVertexExpressKey(k);
       const models = await discoverBestGeminiModels(k);
       for (const model of models) {
         if (attempts >= MAX_AI_ATTEMPTS) break;
@@ -878,10 +695,13 @@ async function handleAiRoute(req, res, pathname) {
         }
         attempts++;
         try {
-          const reqInfo = buildGeminiGenerateRequest(k, model, useVertex);
-          const fetchRes = await fetch(reqInfo.url, {
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+          const fetchRes = await fetch(url, {
             method: 'POST',
-            headers: reqInfo.headers,
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': k,
+            },
             body: JSON.stringify({
               systemInstruction: {
                 parts: [{ text: OCR_REFINE_SYSTEM_INSTRUCTION }],
@@ -900,19 +720,7 @@ async function handleAiRoute(req, res, pathname) {
             const err = await fetchRes.json().catch(() => ({}));
             const msg = err.error?.message || `HTTP ${fetchRes.status}`;
             lastErr = msg;
-            const classified = classifyKeyHealthFailure(fetchRes.status, msg, null, useVertex ? 'Vertex AI Express' : 'Google Gemini');
-            lastErrorCode = classified.errorCode;
-            keyAttemptsMap.set(kIdx, {
-              keyIndex: kIdx,
-              status: classified.status,
-              httpStatus: classified.httpStatus,
-              model,
-              endpointType: reqInfo.endpointType,
-              message: classified.message,
-              ...(classified.status === 'quota_exceeded'
-                ? { retryAfterSeconds: parseRetryAfterSeconds(fetchRes, msg) }
-                : {}),
-            });
+            lastErrorCode = classifyAiError(fetchRes.status, msg);
             if (lastErrorCode === 'INVALID_KEY') break;
             continue;
           }
@@ -927,34 +735,16 @@ async function handleAiRoute(req, res, pathname) {
           }
 
           setCachedWorkingModel(k, model);
-          keyAttemptsMap.set(kIdx, {
-            keyIndex: kIdx,
-            status: 'active',
-            httpStatus: fetchRes.status,
-            model,
-            endpointType: reqInfo.endpointType,
-            message: `Hoạt động thực tế (${model}${useVertex ? ' • Vertex Express' : ''}).`,
-          });
           return res.status(200).json({
             success: true,
             lines: refinedLines,
             model,
             usedKeyIndex: kIdx,
             fallbackKeyUsed: kIdx > 0,
-            keyAttempts: Array.from(keyAttemptsMap.values()),
           });
         } catch (err) {
           lastErr = err.message;
-          const classified = classifyKeyHealthFailure(0, err.message, err, useVertex ? 'Vertex AI Express' : 'Google Gemini');
-          lastErrorCode = classified.errorCode;
-          keyAttemptsMap.set(kIdx, {
-            keyIndex: kIdx,
-            status: classified.status,
-            httpStatus: classified.httpStatus,
-            model,
-            endpointType: useVertex ? 'vertex_express' : 'google_ai_studio',
-            message: classified.message,
-          });
+          lastErrorCode = classifyAiError(0, err.message, err);
         }
       }
       if (Date.now() >= deadline) break;
@@ -963,8 +753,7 @@ async function handleAiRoute(req, res, pathname) {
     return sendAiFailure(
       res,
       lastErrorCode,
-      lastErr || 'Không thể hiệu đính các dòng OCR',
-      { keyAttempts: Array.from(keyAttemptsMap.values()) }
+      lastErr || 'Không thể hiệu đính các dòng OCR'
     );
   }
 
@@ -990,7 +779,6 @@ async function handleAiRoute(req, res, pathname) {
     let attempts = 0;
     let lastErr = null;
     let lastErrorCode = 'UPSTREAM_ERROR';
-    const keyAttemptsMap = new Map();
 
     for (let kIdx = 0; kIdx < uniqueKeys.length && attempts < MAX_AI_ATTEMPTS; kIdx++) {
       const k = uniqueKeys[kIdx];
@@ -1029,49 +817,23 @@ async function handleAiRoute(req, res, pathname) {
               .join('\n')
               .trim();
             if (result) {
-              keyAttemptsMap.set(kIdx, {
-                keyIndex: kIdx,
-                status: 'active',
-                httpStatus: claudeRes.status,
-                model: claudeModel,
-                message: `Hoạt động thực tế với Anthropic Claude (${claudeModel}).`,
-              });
               return res.status(200).json({
                 success: true,
                 result,
                 model: claudeModel,
                 usedKeyIndex: kIdx,
                 fallbackKeyUsed: kIdx > 0,
-                keyAttempts: Array.from(keyAttemptsMap.values()),
               });
             }
           } else {
             const errJson = await claudeRes.json().catch(() => ({}));
             const msg = errJson.error?.message || `HTTP ${claudeRes.status}`;
             lastErr = msg;
-            const classified = classifyKeyHealthFailure(claudeRes.status, msg, null, 'Anthropic Claude');
-            lastErrorCode = classified.errorCode;
-            keyAttemptsMap.set(kIdx, {
-              keyIndex: kIdx,
-              status: classified.status,
-              httpStatus: classified.httpStatus,
-              model: claudeModel,
-              message: classified.message,
-              ...(classified.status === 'quota_exceeded'
-                ? { retryAfterSeconds: parseRetryAfterSeconds(claudeRes, msg) }
-                : {}),
-            });
+            lastErrorCode = classifyAiError(claudeRes.status, msg);
           }
         } catch (err) {
           lastErr = err.message;
-          const classified = classifyKeyHealthFailure(0, err.message, err, 'Anthropic Claude');
-          lastErrorCode = classified.errorCode;
-          keyAttemptsMap.set(kIdx, {
-            keyIndex: kIdx,
-            status: classified.status,
-            httpStatus: classified.httpStatus,
-            message: classified.message,
-          });
+          lastErrorCode = classifyAiError(0, err.message, err);
         }
         continue;
       }
@@ -1100,49 +862,23 @@ async function handleAiRoute(req, res, pathname) {
             const data = await oaiRes.json();
             const result = data.choices?.[0]?.message?.content?.trim();
             if (result) {
-              keyAttemptsMap.set(kIdx, {
-                keyIndex: kIdx,
-                status: 'active',
-                httpStatus: oaiRes.status,
-                model: 'gpt-4o-mini',
-                message: 'Hoạt động thực tế với OpenAI (gpt-4o-mini).',
-              });
               return res.status(200).json({
                 success: true,
                 result,
                 model: 'gpt-4o-mini',
                 usedKeyIndex: kIdx,
                 fallbackKeyUsed: kIdx > 0,
-                keyAttempts: Array.from(keyAttemptsMap.values()),
               });
             }
           } else {
             const errJson = await oaiRes.json().catch(() => ({}));
             const msg = errJson.error?.message || `HTTP ${oaiRes.status}`;
             lastErr = msg;
-            const classified = classifyKeyHealthFailure(oaiRes.status, msg, null, 'OpenAI');
-            lastErrorCode = classified.errorCode;
-            keyAttemptsMap.set(kIdx, {
-              keyIndex: kIdx,
-              status: classified.status,
-              httpStatus: classified.httpStatus,
-              model: 'gpt-4o-mini',
-              message: classified.message,
-              ...(classified.status === 'quota_exceeded'
-                ? { retryAfterSeconds: parseRetryAfterSeconds(oaiRes, msg) }
-                : {}),
-            });
+            lastErrorCode = classifyAiError(oaiRes.status, msg);
           }
         } catch (err) {
           lastErr = err.message;
-          const classified = classifyKeyHealthFailure(0, err.message, err, 'OpenAI');
-          lastErrorCode = classified.errorCode;
-          keyAttemptsMap.set(kIdx, {
-            keyIndex: kIdx,
-            status: classified.status,
-            httpStatus: classified.httpStatus,
-            message: classified.message,
-          });
+          lastErrorCode = classifyAiError(0, err.message, err);
         }
         continue;
       }
@@ -1171,54 +907,27 @@ async function handleAiRoute(req, res, pathname) {
             const data = await dsRes.json();
             const result = data.choices?.[0]?.message?.content?.trim();
             if (result) {
-              keyAttemptsMap.set(kIdx, {
-                keyIndex: kIdx,
-                status: 'active',
-                httpStatus: dsRes.status,
-                model: 'deepseek-chat',
-                message: 'Hoạt động thực tế với DeepSeek (deepseek-chat).',
-              });
               return res.status(200).json({
                 success: true,
                 result,
                 model: 'deepseek-chat',
                 usedKeyIndex: kIdx,
                 fallbackKeyUsed: kIdx > 0,
-                keyAttempts: Array.from(keyAttemptsMap.values()),
               });
             }
           } else {
             const errJson = await dsRes.json().catch(() => ({}));
             const msg = errJson.error?.message || `HTTP ${dsRes.status}`;
             lastErr = msg;
-            const classified = classifyKeyHealthFailure(dsRes.status, msg, null, 'DeepSeek');
-            lastErrorCode = classified.errorCode;
-            keyAttemptsMap.set(kIdx, {
-              keyIndex: kIdx,
-              status: classified.status,
-              httpStatus: classified.httpStatus,
-              model: 'deepseek-chat',
-              message: classified.message,
-              ...(classified.status === 'quota_exceeded'
-                ? { retryAfterSeconds: parseRetryAfterSeconds(dsRes, msg) }
-                : {}),
-            });
+            lastErrorCode = classifyAiError(dsRes.status, msg);
           }
         } catch (err) {
           lastErr = err.message;
-          const classified = classifyKeyHealthFailure(0, err.message, err, 'DeepSeek');
-          lastErrorCode = classified.errorCode;
-          keyAttemptsMap.set(kIdx, {
-            keyIndex: kIdx,
-            status: classified.status,
-            httpStatus: classified.httpStatus,
-            message: classified.message,
-          });
+          lastErrorCode = classifyAiError(0, err.message, err);
         }
         continue;
       }
 
-      const useVertex = isVertexExpressKey(k);
       const gModels = await discoverBestGeminiModels(k);
       for (const gm of gModels) {
         if (attempts >= MAX_AI_ATTEMPTS) break;
@@ -1230,42 +939,38 @@ async function handleAiRoute(req, res, pathname) {
         }
         attempts++;
         try {
-          const reqInfo = buildGeminiGenerateRequest(k, gm, useVertex);
-          const gRes = await fetch(reqInfo.url, {
-            method: 'POST',
-            headers: reqInfo.headers,
-            body: JSON.stringify({
-              systemInstruction: {
-                parts: [{ text: SYSTEM_INSTRUCTION }],
+          const gRes = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(gm)}:generateContent`,
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'x-goog-api-key': k,
               },
-              contents: [{ parts: [{ text: prompt }] }],
-              generationConfig: buildGeminiGenerationConfig(gm, {
-                temperature: 0.2,
-                maxOutputTokens: 2048,
+              body: JSON.stringify({
+                systemInstruction: {
+                  parts: [{ text: SYSTEM_INSTRUCTION }],
+                },
+                contents: [{ parts: [{ text: prompt }] }],
+                generationConfig: buildGeminiGenerationConfig(gm, {
+                  temperature: 0.2,
+                  maxOutputTokens: 2048,
+                }),
               }),
-            }),
-            signal: AbortSignal.timeout(Math.min(PER_ATTEMPT_TIMEOUT_MS, attemptRemaining)),
-          });
+              signal: AbortSignal.timeout(Math.min(PER_ATTEMPT_TIMEOUT_MS, attemptRemaining)),
+            }
+          );
           if (gRes.ok) {
             const data = await gRes.json();
             const result = extractGeminiText(data);
             if (result) {
               setCachedWorkingModel(k, gm);
-              keyAttemptsMap.set(kIdx, {
-                keyIndex: kIdx,
-                status: 'active',
-                httpStatus: gRes.status,
-                model: gm,
-                endpointType: reqInfo.endpointType,
-                message: `Hoạt động thực tế (${gm}${useVertex ? ' • Vertex Express' : ''}).`,
-              });
               return res.status(200).json({
                 success: true,
                 result,
                 model: gm,
                 usedKeyIndex: kIdx,
                 fallbackKeyUsed: kIdx > 0,
-                keyAttempts: Array.from(keyAttemptsMap.values()),
               });
             }
             lastErr = 'Không nhận được nội dung từ Gemini';
@@ -1274,41 +979,18 @@ async function handleAiRoute(req, res, pathname) {
             const errJson = await gRes.json().catch(() => ({}));
             const msg = errJson.error?.message || `HTTP ${gRes.status}`;
             lastErr = msg;
-            const classified = classifyKeyHealthFailure(gRes.status, msg, null, useVertex ? 'Vertex AI Express' : 'Google Gemini');
-            lastErrorCode = classified.errorCode;
-            keyAttemptsMap.set(kIdx, {
-              keyIndex: kIdx,
-              status: classified.status,
-              httpStatus: classified.httpStatus,
-              model: gm,
-              endpointType: reqInfo.endpointType,
-              message: classified.message,
-              ...(classified.status === 'quota_exceeded'
-                ? { retryAfterSeconds: parseRetryAfterSeconds(gRes, msg) }
-                : {}),
-            });
+            lastErrorCode = classifyAiError(gRes.status, msg);
             if (lastErrorCode === 'INVALID_KEY') break;
           }
         } catch (err) {
           lastErr = err.message;
-          const classified = classifyKeyHealthFailure(0, err.message, err, useVertex ? 'Vertex AI Express' : 'Google Gemini');
-          lastErrorCode = classified.errorCode;
-          keyAttemptsMap.set(kIdx, {
-            keyIndex: kIdx,
-            status: classified.status,
-            httpStatus: classified.httpStatus,
-            model: gm,
-            endpointType: useVertex ? 'vertex_express' : 'google_ai_studio',
-            message: classified.message,
-          });
+          lastErrorCode = classifyAiError(0, err.message, err);
         }
       }
       if (Date.now() >= deadline) break;
     }
 
-    return sendAiFailure(res, lastErrorCode, lastErr || 'Lỗi xử lý văn bản', {
-      keyAttempts: Array.from(keyAttemptsMap.values()),
-    });
+    return sendAiFailure(res, lastErrorCode, lastErr || 'Lỗi xử lý văn bản');
   }
 
   // POST /ai/chat
@@ -1339,7 +1021,6 @@ async function handleAiRoute(req, res, pathname) {
 
     for (let kIdx = 0; kIdx < geminiKeys.length && attempts < MAX_AI_ATTEMPTS; kIdx++) {
       const validKey = geminiKeys[kIdx];
-      const useVertex = isVertexExpressKey(validKey);
       const chatModels = await discoverBestGeminiModels(validKey);
       for (const chatModel of chatModels) {
         if (attempts >= MAX_AI_ATTEMPTS) break;
@@ -1351,10 +1032,13 @@ async function handleAiRoute(req, res, pathname) {
         }
         attempts++;
         try {
-          const reqInfo = buildGeminiGenerateRequest(validKey, chatModel, useVertex);
-          const chatRes = await fetch(reqInfo.url, {
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(chatModel)}:generateContent`;
+          const chatRes = await fetch(url, {
             method: 'POST',
-            headers: reqInfo.headers,
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': validKey,
+            },
             body: JSON.stringify({
               contents: [{ parts: [{ text: message }] }],
               systemInstruction: {
