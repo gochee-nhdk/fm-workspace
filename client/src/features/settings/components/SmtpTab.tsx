@@ -119,8 +119,10 @@ export const SmtpTab: React.FC = React.memo(() => {
     try {
       const res = await reminderService.sendAutomatedEmail({
         to: recipient,
-        noteTitle: 'Kiểm tra hệ thống gửi mail tự động',
-        content: 'Xin chào! Đây là email kiểm tra tính năng thông báo tự động từ Hệ Thống Trợ Lý Thu Mua Farmers Market.',
+        subject: '[Farmers Market] Kết nối gửi mail tự động đã sẵn sàng',
+        noteTitle: 'Kết nối Gmail SMTP đã sẵn sàng',
+        content:
+          'Chào anh/chị,\nHệ thống gửi mail tự động của Trợ Lý Thu Mua • Farmers Market đã kết nối thành công. Từ bây giờ, mọi lịch nhắc việc và đầu việc quan trọng sẽ được gửi trực tiếp về hộp thư này.',
       });
       if (res.success) {
         toast.success(`✉️ Đã gửi email thực tế tới ${recipient}! Hãy kiểm tra hộp thư đến (hoặc thư mục Spam).`, { duration: 6500 });
