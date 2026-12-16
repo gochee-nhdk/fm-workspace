@@ -1,0 +1,142 @@
+require('dotenv/config');
+const http = require('http');
+const { URL } = require('url');
+const { handleApiRequest, MAX_RAW_BODY_BYTES } = require('./app');
+
+function enhanceResponse(res) {
+  res.status = function status(code) {
+    res.statusCode = code;
+    return res;
+  };
+  res.json = function json(payload) {
+    if (!res.headersSent) {
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    }
+    res.end(JSON.stringify(payload));
+    return res;
+  };
+  res.send = function send(payload) {
+    if (payload === undefined || payload === null) {
+      res.end();
+      return res;
+    }
+    if (typeof payload === 'object' && !Buffer.isBuffer(payload)) {
+      return res.json(payload);
+    }
+    res.end(payload);
+    return res;
+  };
+  return res;
+}
+
+function parseQuery(rawUrl) {
+  const query = {};
+  try {
+    const parsed = new URL(rawUrl || '/', 'http://localhost');
+    for (const [key, value] of parsed.searchParams.entries()) {
+      if (Object.prototype.hasOwnProperty.call(query, key)) {
+        if (Array.isArray(query[key])) {
+          query[key].push(value);
+        } else {
+          query[key] = [query[key], value];
+        }
+      } else {
+        query[key] = value;
+      }
+    }
+  } catch (_) {}
+  return query;
+}
+
+function readRawBody(req, maxBytes) {
+  return new Promise((resolve, reject) => {
+    const method = (req.method || 'GET').toUpperCase();
+    if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
+      return resolve('');
+    }
+    const chunks = [];
+    let totalBytes = 0;
+    let aborted = false;
+
+    req.on('data', (chunk) => {
+      if (aborted) return;
+      totalBytes += chunk.length;
+      if (totalBytes > maxBytes) {
+        aborted = true;
+        const err = new Error('Payload too large');
+        err.code = 'PAYLOAD_TOO_LARGE';
+        reject(err);
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+
+    req.on('end', () => {
+      if (aborted) return;
+      resolve(Buffer.concat(chunks).toString('utf8'));
+    });
+
+    req.on('error', (err) => {
+      if (aborted) return;
+      reject(err);
+    });
+  });
+}
+
+function createServer() {
+  return http.createServer(async (req, res) => {
+    enhanceResponse(res);
+    req.query = parseQuery(req.url);
+
+    try {
+      const rawBody = await readRawBody(req, MAX_RAW_BODY_BYTES);
+      if (rawBody) {
+        req.body = rawBody;
+      } else {
+        req.body = undefined;
+      }
+    } catch (err) {
+      if (err && err.code === 'PAYLOAD_TOO_LARGE') {
+        res.status(413).json({
+          success: false,
+          error: 'PayloadTooLarge',
+          message: 'Dung lượng yêu cầu vượt quá giới hạn cho phép',
+        });
+        return;
+      }
+      res.status(400).json({
+        success: false,
+        error: 'BadRequest',
+        message: 'Không thể đọc nội dung yêu cầu',
+      });
+      return;
+    }
+
+    await handleApiRequest(req, res);
+  });
+}
+
+if (require.main === module) {
+  const server = createServer();
+  const port = Number(process.env.PORT) || 3000;
+  const isProdOrRender = Boolean(process.env.RENDER) || process.env.NODE_ENV === 'production';
+  const host = process.env.HOST || (isProdOrRender ? '0.0.0.0' : '127.0.0.1');
+
+  server.listen(port, host, () => {
+    console.log(`[FM Workspace Backend] Listening on http://${host}:${port}`);
+  });
+
+  const shutdown = (signal) => {
+    console.log(`[FM Workspace Backend] Received ${signal}, shutting down gracefully...`);
+    server.close(() => {
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(1), 5000).unref();
+  };
+
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+}
+
+module.exports = { createServer };

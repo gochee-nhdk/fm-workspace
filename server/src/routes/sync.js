@@ -1,8 +1,8 @@
 const crypto = require('crypto');
 const zlib = require('zlib');
 const { z } = require('zod');
-const { getDb } = require('../_lib/db');
-const { sendError, parseZodError, checkRateLimit, verifyAuth } = require('../_lib/http');
+const { getDb } = require('../lib/db');
+const { sendError, parseZodError, checkRateLimit, verifyAuth } = require('../lib/http');
 
 // Vercel Hobby serverless request body limit is 4.5 MB
 const MAX_VERCEL_BODY_BYTES = 4.5 * 1024 * 1024;

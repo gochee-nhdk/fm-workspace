@@ -16,7 +16,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
+      - name: Setup Node.js 20
         uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -25,13 +25,14 @@ jobs:
       - name: Install dependencies
         run: npm run install:all
 
-      - name: Build production client
-        run: npm run build
+      - name: Build production backend & frontend
+        run: npm run build:all
 
-      - name: Package Vercel Full-Stack Release
+      - name: Package Full-Stack Release (Render Backend + Vercel Frontend)
         run: |
           mkdir -p release-pkg
-          cp -r api client/dist shared package.json vercel.json .env.example release-pkg/
+          cp -r server client/dist package.json render.yaml vercel.json .env.example release-pkg/
+          rm -rf release-pkg/server/node_modules
           cd release-pkg && zip -r ../FM-Workspace-Release.zip . && cd ..
           sha256sum FM-Workspace-Release.zip > checksums.sha256
 

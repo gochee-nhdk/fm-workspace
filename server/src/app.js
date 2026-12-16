@@ -1,32 +1,23 @@
-const { checkDbHealth, isHostedEnvironment } = require('./_lib/db');
+const { checkDbHealth, isHostedEnvironment } = require('./lib/db');
 const {
   sanitizeObject,
   applyCorsAndSecurityHeaders,
   sendError,
-} = require('./_lib/http');
-const { handleAuthRoute } = require('./_routes/auth');
-const { handleSettingsRoute } = require('./_routes/settings');
-const { handleAiRoute } = require('./_routes/ai');
-const { handleNotificationsRoute } = require('./_routes/notifications');
-const { handleSyncRoute } = require('./_routes/sync');
+} = require('./lib/http');
+const { handleAuthRoute } = require('./routes/auth');
+const { handleSettingsRoute } = require('./routes/settings');
+const { handleAiRoute } = require('./routes/ai');
+const { handleNotificationsRoute } = require('./routes/notifications');
+const { handleSyncRoute } = require('./routes/sync');
 
-const MAX_RAW_BODY_BYTES = 5 * 1024 * 1024;
+const MAX_RAW_BODY_BYTES = 20 * 1024 * 1024; // 20MB for backup payloads & OCR images
 
 function resolvePathname(req, forcedPath) {
   let pathname = forcedPath || '';
   if (!pathname) {
     const rawUrl = req.url || '';
-    const cleanUrl = rawUrl.split('?')[0].replace(/^\/api/, '');
-    if (cleanUrl && cleanUrl !== '/' && !cleanUrl.startsWith('/[...slug]')) {
-      pathname = cleanUrl;
-    } else if (req.query && req.query.slug) {
-      const slugPath = Array.isArray(req.query.slug)
-        ? req.query.slug.join('/')
-        : req.query.slug;
-      pathname = `/${slugPath}`;
-    } else {
-      pathname = cleanUrl || '/';
-    }
+    const cleanUrl = rawUrl.split('?')[0].replace(/^\/api(?=\/|$)/, '');
+    pathname = cleanUrl || '/';
   }
   if (!pathname.startsWith('/')) {
     pathname = '/' + pathname;
@@ -37,7 +28,7 @@ function resolvePathname(req, forcedPath) {
   return pathname;
 }
 
-module.exports = async function handler(req, res, forcedPath) {
+async function handleApiRequest(req, res, forcedPath) {
   const { isAllowedOrigin } = applyCorsAndSecurityHeaders(req, res);
 
   if (req.method === 'OPTIONS') {
@@ -73,20 +64,20 @@ module.exports = async function handler(req, res, forcedPath) {
   const pathname = resolvePathname(req, forcedPath);
 
   try {
-    // 1. Health Check (verifies Turso connectivity without leaking secrets)
+    // 1. Health Check (Render healthCheckPath: /health & /api/health)
     if (pathname === '/health' || pathname === '' || pathname === '/') {
       try {
         const dbHealth = await checkDbHealth();
         return res.status(200).json({
           status: 'ok',
-          service: 'FM Workspace Vercel Cloud Serverless API',
+          service: 'FM Workspace Backend API (Render)',
           db: dbHealth,
           timestamp: new Date().toISOString(),
         });
       } catch (dbErr) {
         return res.status(503).json({
           status: 'error',
-          service: 'FM Workspace Vercel Cloud Serverless API',
+          service: 'FM Workspace Backend API (Render)',
           db: { connected: false },
           message: 'Không thể kết nối cơ sở dữ liệu',
           timestamp: new Date().toISOString(),
@@ -123,10 +114,10 @@ module.exports = async function handler(req, res, forcedPath) {
       res,
       404,
       'NotFound',
-      `Endpoint ${pathname} không tồn tại trên Cloud API`
+      `Endpoint ${pathname} không tồn tại trên Backend API`
     );
   } catch (error) {
-    console.error('API Serverless Error:', error?.message || error);
+    console.error('Backend API Error:', error?.message || error);
     const hideDetails = isHostedEnvironment();
     return sendError(
       res,
@@ -135,4 +126,9 @@ module.exports = async function handler(req, res, forcedPath) {
       hideDetails ? 'Lỗi xử lý yêu cầu phía máy chủ' : error?.message || 'Lỗi xử lý yêu cầu phía máy chủ'
     );
   }
+}
+
+module.exports = {
+  handleApiRequest,
+  MAX_RAW_BODY_BYTES,
 };

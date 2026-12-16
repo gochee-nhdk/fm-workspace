@@ -7,6 +7,7 @@ let schemaReadyPromise = null;
 
 function isHostedEnvironment() {
   return (
+    Boolean(process.env.RENDER) ||
     process.env.VERCEL === '1' ||
     Boolean(process.env.VERCEL_ENV) ||
     process.env.HOSTED === 'true' ||
@@ -31,7 +32,7 @@ function getDbClient() {
 
   if (hosted && !tursoUrl) {
     throw new Error(
-      '[Database] TURSO_DATABASE_URL must be configured in hosted Vercel environment.'
+      '[Database] TURSO_DATABASE_URL must be configured in hosted production environment.'
     );
   }
 
@@ -44,9 +45,9 @@ function getDbClient() {
   }
 
   // Graceful local-dev-only SQLite file fallback
-  const localPath = path.join(os.tmpdir(), 'fm-workspace-local-dev.db');
+  const localPath = process.env.DATABASE_PATH?.trim() || path.join(os.tmpdir(), 'fm-workspace-local-dev.db');
   dbClient = createClient({
-    url: `file:${localPath}`,
+    url: localPath.startsWith('file:') ? localPath : `file:${localPath}`,
   });
   return dbClient;
 }

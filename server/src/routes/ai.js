@@ -1,12 +1,12 @@
 const { z } = require('zod');
-const { hashToken } = require('../_lib/crypto');
-const { sendError, parseZodError, checkRateLimit, verifyAuth } = require('../_lib/http');
+const { hashToken } = require('../lib/crypto');
+const { sendError, parseZodError, checkRateLimit, verifyAuth } = require('../lib/http');
 const {
   SYSTEM_INSTRUCTION,
   buildWritingPrompt,
   OCR_REFINE_SYSTEM_INSTRUCTION,
   buildOcrRefinePrompt,
-} = require('../_lib/writingPrompts');
+} = require('../lib/writingPrompts');
 const { getUserGeminiKeysList } = require('./settings');
 
 const serverModelCache = new Map();

@@ -2,8 +2,8 @@ const dns = require('dns').promises;
 const net = require('net');
 const nodemailer = require('nodemailer');
 const { z } = require('zod');
-const { getDb } = require('../_lib/db');
-const { encryptSecret, decryptSecret, maskSecret } = require('../_lib/crypto');
+const { getDb } = require('../lib/db');
+const { encryptSecret, decryptSecret, maskSecret } = require('../lib/crypto');
 const {
   sendError,
   parseZodError,
@@ -11,7 +11,7 @@ const {
   sanitizeHeaderValue,
   checkRateLimit,
   verifyAuth,
-} = require('../_lib/http');
+} = require('../lib/http');
 
 const ALLOWED_SMTP_PORTS = new Set([25, 465, 587, 2525]);
 

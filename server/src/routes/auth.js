@@ -1,6 +1,6 @@
 const crypto = require('crypto');
 const { z } = require('zod');
-const { getDb, isHostedEnvironment, getDbMode } = require('../_lib/db');
+const { getDb, isHostedEnvironment, getDbMode } = require('../lib/db');
 const {
   hashPassword,
   verifyPassword,
@@ -8,7 +8,7 @@ const {
   signJwt,
   verifyJwt,
   hashToken,
-} = require('../_lib/crypto');
+} = require('../lib/crypto');
 const {
   sendError,
   parseZodError,
@@ -16,7 +16,7 @@ const {
   isLoopbackIp,
   checkRateLimit,
   verifyAuth,
-} = require('../_lib/http');
+} = require('../lib/http');
 
 const registerSchema = z.object({
   email: z.string().trim().email('Định dạng email không hợp lệ').max(254),

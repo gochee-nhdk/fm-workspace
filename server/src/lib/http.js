@@ -38,6 +38,7 @@ function applyCorsAndSecurityHeaders(req, res) {
 
   const candidateEnvUrls = [
     process.env.CLIENT_URL,
+    process.env.RENDER_EXTERNAL_URL,
     process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '',
     process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : '',
     process.env.VERCEL_BRANCH_URL ? `https://${process.env.VERCEL_BRANCH_URL}` : '',
@@ -45,6 +46,9 @@ function applyCorsAndSecurityHeaders(req, res) {
   for (const candidate of candidateEnvUrls) {
     const normalized = normalizeOrigin(candidate);
     if (normalized) envOrigins.add(normalized);
+  }
+  if (envOrigins.size === 0) {
+    envOrigins.add('https://fm-workspace.vercel.app');
   }
 
   let isAllowedOrigin = false;
@@ -72,7 +76,7 @@ function applyCorsAndSecurityHeaders(req, res) {
   res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,PATCH,DELETE,POST,PUT');
   res.setHeader(
     'Access-Control-Allow-Headers',
-    'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization'
+    'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization, X-Suppress-Error-Toast'
   );
 
   // Hardened Security Headers

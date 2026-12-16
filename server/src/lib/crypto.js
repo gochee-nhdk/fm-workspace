@@ -4,7 +4,7 @@ const DEV_FALLBACK_SECRET = 'dev_secret_farmers_market_local_development_only_20
 
 function isProductionWithoutLocalDev() {
   return (
-    (process.env.VERCEL === '1' || Boolean(process.env.VERCEL_ENV) || process.env.NODE_ENV === 'production') &&
+    (Boolean(process.env.RENDER) || process.env.VERCEL === '1' || Boolean(process.env.VERCEL_ENV) || process.env.NODE_ENV === 'production') &&
     !process.env.LOCAL_DEV
   );
 }

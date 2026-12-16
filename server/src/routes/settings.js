@@ -1,8 +1,8 @@
 const crypto = require('crypto');
 const { z } = require('zod');
-const { getDb } = require('../_lib/db');
-const { encryptSecret, decryptSecret, maskSecret } = require('../_lib/crypto');
-const { sendError, parseZodError, verifyAuth } = require('../_lib/http');
+const { getDb } = require('../lib/db');
+const { encryptSecret, decryptSecret, maskSecret } = require('../lib/crypto');
+const { sendError, parseZodError, verifyAuth } = require('../lib/http');
 
 const GEMINI_POOL_KEY = 'gemini_api_keys_pool';
 const GEMINI_SINGLE_KEY = 'gemini_api_key';
