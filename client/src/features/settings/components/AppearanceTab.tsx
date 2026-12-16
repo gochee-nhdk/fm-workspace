@@ -146,7 +146,7 @@ export const AppearanceTab: React.FC = React.memo(() => {
               Chế độ máy yếu
             </h3>
             <p className="text-[13px] text-[#86868b] dark:text-[#a1a1a6] mt-0.5">
-              Tắt hiệu ứng làm mờ kính (backdrop-blur) và lớp nền ánh sáng để giảm tải GPU, tiết kiệm pin và mượt hơn trên thiết bị cấu hình thấp.
+              Khi bật: tắt toàn bộ hiệu ứng chuyển động (animation/motion), làm mờ kính và lớp ánh sáng để máy yếu chạy nhanh và mượt nhất. Khi tắt: bật đầy đủ 100% hiệu ứng chuyển động mượt mà chuẩn Apple.
             </p>
           </div>
           <AppleSwitch

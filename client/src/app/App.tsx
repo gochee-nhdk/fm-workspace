@@ -101,11 +101,7 @@ function LowPowerSync() {
 
   useEffect(() => {
     const root = document.documentElement;
-    if (lowPowerMode) {
-      root.setAttribute('data-low-power', 'true');
-    } else {
-      root.removeAttribute('data-low-power');
-    }
+    root.setAttribute('data-low-power', lowPowerMode ? 'true' : 'false');
   }, [lowPowerMode]);
 
   useEffect(() => {

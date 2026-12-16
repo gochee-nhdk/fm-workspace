@@ -12,8 +12,9 @@ import { motionTokens } from '../lib/motion';
 
 export function shouldReduceMotion(): boolean {
   if (typeof window === 'undefined') return false;
-  if (typeof document !== 'undefined' && document.documentElement.dataset.lowPower === 'true') {
-    return true;
+  if (typeof document !== 'undefined') {
+    if (document.documentElement.dataset.lowPower === 'true') return true;
+    if (document.documentElement.dataset.lowPower === 'false') return false;
   }
   if (typeof window.matchMedia === 'function') {
     return window.matchMedia('(prefers-reduced-motion: reduce)').matches;

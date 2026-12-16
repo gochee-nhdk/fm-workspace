@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { useUiStore } from '../stores/ui-store';
 
 /**
  * Apple macOS / iOS Liquid Glass Motion System Tokens — 120 FPS Edition
@@ -68,12 +69,12 @@ export const motionTokens = {
 } as const;
 
 /**
- * FM Workspace luôn luôn duy trì 100% hiệu ứng chuyển động, lò xo vật lý Apple
- * và animation 120 FPS mượt mà — ngay cả khi cài đặt của Windows tắt animation.
- * Luôn trả về `false` để đảm bảo app không bao giờ bị cắt giảm animation.
+ * Đồng bộ trực tiếp với công tắc "Chế độ máy yếu" (lowPowerMode):
+ * - Tắt chế độ máy yếu (false): luôn chạy 100% hiệu ứng chuyển động & lò xo Apple 120fps.
+ * - Bật chế độ máy yếu (true): tắt toàn bộ vòng lặp spring rAF để tối ưu hiệu năng tối đa.
  */
 export function useReducedMotion(): boolean {
-  return false;
+  return useUiStore((s) => s.lowPowerMode);
 }
 
 /**

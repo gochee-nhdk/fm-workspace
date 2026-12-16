@@ -1645,7 +1645,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
       aria-modal="true"
       aria-label="Chỉnh sửa hình ảnh Apple Markup"
       className={cn(
-        "fixed inset-0 h-[100dvh] max-h-[100dvh] pb-[env(safe-area-inset-bottom,0px)] z-[10020] flex flex-col bg-black/85 backdrop-blur-3xl select-none overflow-hidden will-change-[transform,opacity] [transform:translateZ(0)]",
+        "fixed inset-0 h-[100dvh] max-h-[100dvh] pb-[env(safe-area-inset-bottom,0px)] z-[10040] flex flex-col bg-black/85 backdrop-blur-3xl select-none overflow-hidden will-change-[transform,opacity] [transform:translateZ(0)]",
         isExiting ? "liquid-backdrop-exit pointer-events-none" : "liquid-backdrop-enter pointer-events-auto"
       )}
     >
@@ -1679,7 +1679,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
             setSelectedAnnotationId(null);
           }
         }}
-        className="flex-1 w-full relative flex items-center justify-center overflow-hidden p-4 sm:p-7 touch-none"
+        className="flex-1 w-full relative z-20 isolate flex items-center justify-center overflow-hidden p-4 sm:p-7 touch-none"
         style={{
           cursor:
             activeTool === 'select'
@@ -2117,7 +2117,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
       </main>
 
       {/* ────────────────── BOTTOM FLOATING MARKUP TOOLBAR (Apple Liquid Glass Capsule) ────────────────── */}
-      <footer className="min-h-[72px] sm:min-h-[84px] flex flex-col items-center justify-center px-3 sm:px-4 pb-[calc(env(safe-area-inset-bottom,0px)+0.75rem)] pt-1 shrink-0 z-30">
+      <footer className="min-h-[72px] sm:min-h-[84px] flex flex-col items-center justify-center px-3 sm:px-4 pb-[calc(env(safe-area-inset-bottom,0px)+0.75rem)] pt-1 shrink-0 relative z-40">
         <div className="flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-full bg-[#16161a]/75 dark:bg-white/[0.08] backdrop-blur-3xl border border-white/15 shadow-[0_20px_60px_rgba(0,0,0,0.65),inset_0_1px_0.5px_rgba(255,255,255,0.28)] text-white flex-nowrap overflow-x-auto scrollbar-none max-w-[calc(100vw-24px)] justify-start sm:flex-wrap sm:overflow-visible sm:justify-center touch-pan-x">
           {/* Primary Markup Tools — Uniform h-8 w-8 Circular Controls */}
           <div className="flex items-center gap-0.5">
@@ -2188,6 +2188,10 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                 onClick={() => {
                   if (activeInlineText) commitActiveInlineText();
                   setSelectedAnnotationId(null);
+                  setIsColorPickerOpen(false);
+                  setIsFontDropdownOpen(false);
+                  setIsTextEffectsOpen(false);
+                  setIsInlineColorOpen(false);
                   if (activeTool === 'rect') {
                     setIsShapeMenuOpen(!isShapeMenuOpen);
                   } else {
@@ -2228,12 +2232,12 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                 )}
               </button>
 
-              {/* Pop-up ô nhỏ ngay phía trên nút khung hình - Apple Liquid Glass */}
+              {/* Pop-up ô nhỏ ngay phía trên nút khung hình - Apple Dark Studio Glass */}
               {shapeMenuPresence.shouldRender && (
                 <div className="absolute bottom-full mb-3 left-1/2 -translate-x-1/2 z-50">
                   <div
                     className={cn(
-                      "rounded-2xl bg-white/90 dark:bg-[#1c1c22]/90 backdrop-blur-2xl border border-black/10 dark:border-white/12 shadow-[0_20px_50px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,255,255,0.45)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.12)] p-1.5 flex items-center gap-1 select-none",
+                      "rounded-2xl bg-[#16161b]/95 backdrop-blur-3xl border border-white/15 shadow-[0_24px_60px_rgba(0,0,0,0.7),inset_0_1px_0_rgba(255,255,255,0.16)] p-1.5 flex items-center gap-1 select-none text-white",
                       shapeMenuPresence.isExiting ? "apple-picker-close-up" : "apple-picker-open-up"
                     )}
                   >
@@ -2300,8 +2304,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                             "w-8 h-8 rounded-full flex items-center justify-center",
                             SPRING_ICON_BTN,
                             isActive
-                              ? "bg-[#007AFF] text-white shadow-xs"
-                              : "text-[#1d1d1f]/75 dark:text-white/75 hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/12"
+                              ? "bg-[#007AFF] text-white shadow-[0_2px_10px_rgba(0,122,255,0.45)]"
+                              : "text-white/75 hover:text-white hover:bg-white/12"
                           )}
                           title={s.label}
                         >
@@ -2482,7 +2486,14 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
               <div className="relative" ref={colorPickerRef}>
                 <button
                   type="button"
-                  onClick={() => setIsColorPickerOpen(!isColorPickerOpen)}
+                  onClick={() => {
+                    const next = !isColorPickerOpen;
+                    setIsShapeMenuOpen(false);
+                    setIsFontDropdownOpen(false);
+                    setIsTextEffectsOpen(false);
+                    setIsInlineColorOpen(false);
+                    setIsColorPickerOpen(next);
+                  }}
                   aria-label="Mở bảng chọn màu"
                   aria-expanded={isColorPickerOpen}
                   className={cn(
@@ -2508,30 +2519,37 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                   </div>
                 </button>
 
-                {/* Apple Liquid Glass Advanced Color Popover */}
+                {/* Apple Dark Pro Studio Color Popover */}
                 {colorPickerPresence.shouldRender && (
                   <div className="absolute bottom-full mb-3 left-1/2 -translate-x-1/2 z-50">
                     <div
                       className={cn(
-                        "w-72 rounded-[20px] bg-white/90 dark:bg-[#1c1c22]/90 backdrop-blur-2xl border border-black/10 dark:border-white/10 shadow-[0_24px_60px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.5)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.12)] p-4 text-[#1d1d1f] dark:text-white select-none",
+                        "w-[288px] rounded-[22px] bg-[#16161b]/95 backdrop-blur-3xl border border-white/15 shadow-[0_28px_72px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.18)] p-4 text-white select-none",
                         colorPickerPresence.isExiting ? "apple-picker-close-up" : "apple-picker-open-up"
                       )}
                     >
-                      <div className="flex items-center justify-between pb-2.5 mb-3 border-b border-black/10 dark:border-white/10">
-                        <span className="flex items-center gap-2 text-[13px] font-semibold tracking-tight">
+                      <div className="flex items-center justify-between pb-3 mb-3.5 border-b border-white/10">
+                        <div className="flex items-center gap-2.5 min-w-0">
                           <span
-                            className="w-3.5 h-3.5 rounded-full border border-black/15 dark:border-white/25 shadow-2xs shrink-0"
+                            className="w-4 h-4 rounded-full border border-white/30 shadow-[0_0_12px_rgba(255,255,255,0.22)] shrink-0"
                             style={{ backgroundColor: selectedColor }}
                           />
-                          <span>Bảng màu nâng cao</span>
-                        </span>
+                          <div className="flex flex-col leading-tight min-w-0">
+                            <span className="text-[13px] font-semibold tracking-tight text-white">
+                              Bảng màu
+                            </span>
+                            <span className="text-[10.5px] font-mono text-white/45 uppercase tracking-wider">
+                              {selectedColor.toUpperCase()}
+                            </span>
+                          </div>
+                        </div>
                         <button
                           type="button"
                           onClick={() => setIsColorPickerOpen(false)}
                           aria-label="Đóng bảng màu"
                           title="Đóng"
                           className={cn(
-                            "w-6 h-6 rounded-full flex items-center justify-center text-[#86868b] hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/10",
+                            "w-7 h-7 rounded-full flex items-center justify-center bg-white/[0.06] text-white/60 hover:text-white hover:bg-white/[0.14]",
                             SPRING_ICON_BTN
                           )}
                         >
@@ -2540,11 +2558,11 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                       </div>
 
                       {/* Quick Swatches Grid (9 standard colors) */}
-                      <div className="space-y-2 mb-3.5">
-                        <span className="text-[11px] text-[#6e6e73] dark:text-white/60 font-medium block">
+                      <div className="space-y-2.5 mb-3.5">
+                        <span className="text-[10.5px] uppercase tracking-[0.06em] text-white/50 font-semibold block">
                           Màu sắc tiêu chuẩn
                         </span>
-                        <div className="grid grid-cols-9 gap-1.5">
+                        <div className="grid grid-cols-9 gap-1.5 py-0.5">
                           {PRESET_COLORS.map((col) => {
                             const isSelected = selectedColor.toLowerCase() === col.hex.toLowerCase();
                             return (
@@ -2558,8 +2576,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                                   "w-6 h-6 rounded-full relative flex items-center justify-center border",
                                   SPRING_SWATCH_BTN,
                                   isSelected
-                                    ? "scale-115 border-transparent ring-2 ring-[#007AFF] ring-offset-2 ring-offset-white dark:ring-offset-[#1c1c22] shadow-xs"
-                                    : "border-black/15 dark:border-white/20 hover:scale-115 hover:shadow-xs"
+                                    ? "scale-110 border-white/90 ring-2 ring-[#0A84FF] ring-offset-2 ring-offset-[#16161b] shadow-[0_0_12px_rgba(10,132,255,0.5)]"
+                                    : "border-white/20 hover:scale-110 hover:border-white/55"
                                 )}
                                 style={{ backgroundColor: col.hex }}
                                 title={col.name}
@@ -2570,13 +2588,13 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                       </div>
 
                       {/* Native Full Spectrum Gradient Picker & Unified Single-Border HEX Input */}
-                      <div className="flex flex-col gap-2.5 pt-3 border-t border-black/10 dark:border-white/10">
-                        <span className="text-[11px] text-[#6e6e73] dark:text-white/60 font-medium block">
-                          Tùy biến dải màu quang phổ
+                      <div className="flex flex-col gap-2.5 pt-3 border-t border-white/10">
+                        <span className="text-[10.5px] uppercase tracking-[0.06em] text-white/50 font-semibold block">
+                          Tùy biến quang phổ & HEX
                         </span>
                         <div className="flex items-center gap-2">
                           <label
-                            className="w-10 h-10 rounded-xl overflow-hidden border border-black/15 dark:border-white/15 shrink-0 cursor-pointer shadow-2xs block touch-manipulation transition-transform duration-200 ease-spring hover:scale-[1.04] active:scale-[0.94]"
+                            className="w-10 h-10 rounded-xl overflow-hidden border border-white/20 shrink-0 cursor-pointer shadow-[inset_0_1px_1px_rgba(255,255,255,0.25)] block touch-manipulation transition-transform duration-200 ease-spring hover:scale-[1.04] active:scale-[0.94]"
                             title="Nhấp để mở bảng màu gradient tự do"
                           >
                             <input
@@ -2587,8 +2605,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                               className="w-full h-full p-0 border-0 bg-transparent cursor-pointer [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:border-0"
                             />
                           </label>
-                          <div className="flex-1 flex items-center gap-1.5 h-10 px-3 rounded-xl bg-black/[0.05] dark:bg-white/[0.08] border border-black/10 dark:border-white/12 focus-within:border-[#007AFF] focus-within:ring-2 focus-within:ring-[#007AFF]/25 transition-all">
-                            <span className="text-[12px] font-mono font-semibold text-[#86868b] dark:text-white/45 select-none">
+                          <div className="flex-1 flex items-center gap-1.5 h-10 px-3 rounded-xl bg-white/[0.07] border border-white/12 focus-within:border-[#0A84FF] focus-within:bg-white/[0.1] focus-within:ring-2 focus-within:ring-[#0A84FF]/30 transition-all">
+                            <span className="text-[12px] font-mono font-semibold text-white/45 select-none">
                               #
                             </span>
                             <input
@@ -2615,7 +2633,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                                 }
                               }}
                               onBlur={() => setCustomHexInput(selectedColor.toUpperCase())}
-                              className="w-full p-0 border-0 ring-0 focus:ring-0 focus:border-0 focus:outline-none shadow-none bg-transparent text-[13px] font-mono uppercase tracking-wider text-[#1d1d1f] dark:text-white placeholder:text-black/30 dark:placeholder:text-white/30"
+                              className="w-full p-0 border-0 ring-0 focus:ring-0 focus:border-0 focus:outline-none shadow-none bg-transparent text-[13px] font-mono uppercase tracking-wider text-white placeholder:text-white/30"
                               placeholder="EF4444"
                             />
                           </div>
@@ -2639,11 +2657,11 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                             }}
                             aria-label="Hút màu từ ảnh hoặc màn hình"
                             className={cn(
-                              "w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.08] dark:hover:bg-white/[0.14] border border-black/10 dark:border-white/12 text-[12px] font-medium touch-manipulation transition-[transform,background-color,border-color,box-shadow] duration-200 ease-spring hover:scale-[1.01] active:scale-[0.97] cursor-pointer"
+                              "w-full h-9 flex items-center justify-center gap-2 px-3 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] border border-white/12 text-[12px] font-medium text-white/95 touch-manipulation transition-[transform,background-color,border-color,box-shadow] duration-200 ease-spring hover:scale-[1.01] active:scale-[0.97] cursor-pointer"
                             )}
                             title="Bút hút màu từ bất kỳ điểm nào trên màn hình"
                           >
-                            <SFEyedropper size={14} className="text-[#007AFF]" />
+                            <SFEyedropper size={14} className="text-[#38BDF8]" />
                             <span>Hút màu từ ảnh / màn hình</span>
                           </button>
                         )}
@@ -2703,7 +2721,14 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                   <div className="relative" ref={fontDropdownRef}>
                     <button
                       type="button"
-                      onClick={() => setIsFontDropdownOpen(!isFontDropdownOpen)}
+                      onClick={() => {
+                        const next = !isFontDropdownOpen;
+                        setIsShapeMenuOpen(false);
+                        setIsColorPickerOpen(false);
+                        setIsTextEffectsOpen(false);
+                        setIsInlineColorOpen(false);
+                        setIsFontDropdownOpen(next);
+                      }}
                       aria-label="Chọn phông chữ"
                       aria-expanded={isFontDropdownOpen}
                       className={cn(
@@ -2721,7 +2746,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                     {fontDropdownPresence.shouldRender && (
                       <div
                         className={cn(
-                          "absolute bottom-full mb-2.5 left-0 w-56 rounded-2xl bg-white/90 dark:bg-[#1c1c22]/90 backdrop-blur-2xl border border-black/10 dark:border-white/12 shadow-[0_16px_40px_rgba(0,0,0,0.3)] dark:shadow-[0_16px_40px_rgba(0,0,0,0.6)] py-1.5 z-50",
+                          "absolute bottom-full mb-2.5 left-0 w-56 rounded-2xl bg-[#16161b]/95 backdrop-blur-3xl border border-white/15 shadow-[0_24px_60px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.16)] py-1.5 z-50 text-white",
                           fontDropdownPresence.isExiting ? "apple-popover-close-bl" : "apple-popover-bl"
                         )}
                       >
@@ -2739,7 +2764,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                                 "w-full text-left px-3 py-2 text-[12px] flex items-center justify-between touch-manipulation transition-[background-color,color,transform] duration-150 ease-spring active:scale-[0.98] cursor-pointer",
                                 isSelected
                                   ? "bg-[#007AFF] text-white font-medium"
-                                  : "text-[#1d1d1f]/85 dark:text-white/85 hover:bg-black/[0.06] dark:hover:bg-white/10"
+                                  : "text-white/85 hover:bg-white/10"
                               )}
                               style={{ fontFamily: f.value }}
                             >
@@ -2834,7 +2859,14 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                   <div className="relative" ref={textEffectsRef}>
                     <button
                       type="button"
-                      onClick={() => setIsTextEffectsOpen(!isTextEffectsOpen)}
+                      onClick={() => {
+                        const next = !isTextEffectsOpen;
+                        setIsShapeMenuOpen(false);
+                        setIsColorPickerOpen(false);
+                        setIsFontDropdownOpen(false);
+                        setIsInlineColorOpen(false);
+                        setIsTextEffectsOpen(next);
+                      }}
                       aria-label="Hiệu ứng chữ"
                       aria-expanded={isTextEffectsOpen}
                       className={cn(
@@ -2849,23 +2881,26 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                       <SFSparkles size={14} />
                     </button>
 
-                    {/* Text Effects Menu */}
+                    {/* Text Effects Menu — Apple Dark Studio Glass */}
                     {textEffectsPresence.shouldRender && (
                       <div
                         className={cn(
-                          "absolute bottom-full mb-2.5 right-0 w-72 rounded-[20px] bg-white/90 dark:bg-[#1c1c22]/90 backdrop-blur-2xl border border-black/10 dark:border-white/12 shadow-[0_24px_60px_rgba(0,0,0,0.3)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.65)] p-4 z-50 text-[#1d1d1f] dark:text-white",
+                          "absolute bottom-full mb-2.5 right-0 w-[288px] rounded-[22px] bg-[#16161b]/95 backdrop-blur-3xl border border-white/15 shadow-[0_28px_72px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.18)] p-4 z-50 text-white",
                           textEffectsPresence.isExiting ? "apple-popover-close-br" : "apple-popover-br"
                         )}
                       >
-                        <div className="flex items-center justify-between pb-2.5 mb-2.5 border-b border-black/10 dark:border-white/10 text-[13px] font-semibold">
-                          <span>Hiệu ứng chữ văn bản</span>
+                        <div className="flex items-center justify-between pb-3 mb-3 border-b border-white/10 text-[13px] font-semibold">
+                          <span className="flex items-center gap-2">
+                            <SFSparkles size={13} className="text-[#38BDF8]" />
+                            <span>Hiệu ứng chữ văn bản</span>
+                          </span>
                           <button
                             type="button"
                             onClick={() => setIsTextEffectsOpen(false)}
                             aria-label="Đóng hiệu ứng chữ"
                             title="Đóng"
                             className={cn(
-                              "w-6 h-6 rounded-full flex items-center justify-center text-[#86868b] hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/10",
+                              "w-7 h-7 rounded-full flex items-center justify-center bg-white/[0.06] text-white/60 hover:text-white hover:bg-white/[0.14]",
                               SPRING_ICON_BTN
                             )}
                           >
@@ -2873,10 +2908,10 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                           </button>
                         </div>
 
-                        <div className="flex flex-col gap-3 text-[11.5px]">
+                        <div className="flex flex-col gap-2.5 text-[11.5px]">
                           {/* 1. Drop Shadow Controls */}
-                          <div className="flex flex-col gap-1.5 p-2.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/10">
-                            <div className="flex items-center justify-between font-medium">
+                          <div className="flex flex-col gap-1.5 p-2.5 rounded-xl bg-white/[0.05] border border-white/10">
+                            <div className="flex items-center justify-between font-medium text-white/95">
                               <span>Đổ bóng chữ</span>
                               <AppleSwitch
                                 checked={textEffects.shadowEnabled || false}
@@ -2888,9 +2923,9 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                               />
                             </div>
                             {textEffects.shadowEnabled && (
-                              <div className="flex flex-col gap-2 pt-1.5 border-t border-black/10 dark:border-white/10">
+                              <div className="flex flex-col gap-2 pt-2 border-t border-white/10">
                                 <div className="flex items-center justify-between">
-                                  <span className="text-[#6e6e73] dark:text-white/60">Độ nhòe:</span>
+                                  <span className="text-white/60">Độ nhòe:</span>
                                   <input
                                     type="range"
                                     aria-label="Độ nhòe bóng chữ"
@@ -2900,12 +2935,12 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                                     onChange={(e) =>
                                       updateTextEffects((prev) => ({ ...prev, shadowBlur: Number(e.target.value) }))
                                     }
-                                    className="w-32 accent-[#007AFF] h-1"
+                                    className="w-32 accent-[#0A84FF] h-1"
                                   />
-                                  <span className="font-mono text-[#1d1d1f]/80 dark:text-white/80 w-6 text-right tabular-nums">{textEffects.shadowBlur || 4}</span>
+                                  <span className="font-mono text-white/80 w-6 text-right tabular-nums">{textEffects.shadowBlur || 4}</span>
                                 </div>
                                 <div className="flex items-center justify-between">
-                                  <span className="text-[#6e6e73] dark:text-white/60">Khoảng cách:</span>
+                                  <span className="text-white/60">Khoảng cách:</span>
                                   <input
                                     type="range"
                                     aria-label="Khoảng cách bóng chữ"
@@ -2915,12 +2950,12 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                                     onChange={(e) =>
                                       updateTextEffects((prev) => ({ ...prev, shadowOffset: Number(e.target.value) }))
                                     }
-                                    className="w-32 accent-[#007AFF] h-1"
+                                    className="w-32 accent-[#0A84FF] h-1"
                                   />
-                                  <span className="font-mono text-[#1d1d1f]/80 dark:text-white/80 w-6 text-right tabular-nums">{textEffects.shadowOffset || 2}</span>
+                                  <span className="font-mono text-white/80 w-6 text-right tabular-nums">{textEffects.shadowOffset || 2}</span>
                                 </div>
                                 <div className="flex items-center justify-between">
-                                  <span className="text-[#6e6e73] dark:text-white/60">Góc đổ (°):</span>
+                                  <span className="text-white/60">Góc đổ (°):</span>
                                   <input
                                     type="range"
                                     aria-label="Góc đổ bóng chữ"
@@ -2930,17 +2965,17 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                                     onChange={(e) =>
                                       updateTextEffects((prev) => ({ ...prev, shadowAngle: Number(e.target.value) }))
                                     }
-                                    className="w-32 accent-[#007AFF] h-1"
+                                    className="w-32 accent-[#0A84FF] h-1"
                                   />
-                                  <span className="font-mono text-[#1d1d1f]/80 dark:text-white/80 w-7 text-right tabular-nums">{textEffects.shadowAngle || 45}°</span>
+                                  <span className="font-mono text-white/80 w-7 text-right tabular-nums">{textEffects.shadowAngle || 45}°</span>
                                 </div>
                               </div>
                             )}
                           </div>
 
                           {/* 2. Text Outline / Stroke Controls */}
-                          <div className="flex flex-col gap-1.5 p-2.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/10">
-                            <div className="flex items-center justify-between font-medium">
+                          <div className="flex flex-col gap-1.5 p-2.5 rounded-xl bg-white/[0.05] border border-white/10">
+                            <div className="flex items-center justify-between font-medium text-white/95">
                               <span>Viền chữ (Stroke)</span>
                               <AppleSwitch
                                 checked={textEffects.strokeEnabled || false}
@@ -2952,9 +2987,9 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                               />
                             </div>
                             {textEffects.strokeEnabled && (
-                              <div className="flex flex-col gap-2 pt-1.5 border-t border-black/10 dark:border-white/10">
+                              <div className="flex flex-col gap-2 pt-2 border-t border-white/10">
                                 <div className="flex items-center justify-between">
-                                  <span className="text-[#6e6e73] dark:text-white/60">Độ dày:</span>
+                                  <span className="text-white/60">Độ dày:</span>
                                   <input
                                     type="range"
                                     aria-label="Độ dày viền chữ"
@@ -2964,12 +2999,12 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                                     onChange={(e) =>
                                       updateTextEffects((prev) => ({ ...prev, strokeWidth: Number(e.target.value) }))
                                     }
-                                    className="w-32 accent-[#007AFF] h-1"
+                                    className="w-32 accent-[#0A84FF] h-1"
                                   />
-                                  <span className="font-mono text-[#1d1d1f]/80 dark:text-white/80 w-6 text-right tabular-nums">{textEffects.strokeWidth || 2}px</span>
+                                  <span className="font-mono text-white/80 w-6 text-right tabular-nums">{textEffects.strokeWidth || 2}px</span>
                                 </div>
                                 <div className="flex items-center justify-between">
-                                  <span className="text-[#6e6e73] dark:text-white/60">Màu viền:</span>
+                                  <span className="text-white/60">Màu viền:</span>
                                   <input
                                     type="color"
                                     aria-label="Màu viền chữ"
@@ -2977,7 +3012,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                                     onChange={(e) =>
                                       updateTextEffects((prev) => ({ ...prev, strokeColor: e.target.value }))
                                     }
-                                    className="w-6 h-6 rounded-md border border-black/15 dark:border-white/20 bg-transparent cursor-pointer p-0 [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:border-0"
+                                    className="w-6 h-6 rounded-md border border-white/25 bg-transparent cursor-pointer p-0 [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:border-0"
                                   />
                                 </div>
                               </div>
@@ -2985,8 +3020,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                           </div>
 
                           {/* 3. Text Blur Controls */}
-                          <div className="flex flex-col gap-1.5 p-2.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/10">
-                            <div className="flex items-center justify-between font-medium">
+                          <div className="flex flex-col gap-1.5 p-2.5 rounded-xl bg-white/[0.05] border border-white/10">
+                            <div className="flex items-center justify-between font-medium text-white/95">
                               <span>Làm mờ chữ (Blur)</span>
                               <AppleSwitch
                                 checked={textEffects.blurEnabled || false}
@@ -2998,8 +3033,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                               />
                             </div>
                             {textEffects.blurEnabled && (
-                              <div className="flex items-center justify-between pt-1.5 border-t border-black/10 dark:border-white/10">
-                                <span className="text-[#6e6e73] dark:text-white/60">Mức mờ:</span>
+                              <div className="flex items-center justify-between pt-2 border-t border-white/10">
+                                <span className="text-white/60">Mức mờ:</span>
                                 <input
                                   type="range"
                                   aria-label="Mức làm mờ chữ"
@@ -3009,9 +3044,9 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                                   onChange={(e) =>
                                     updateTextEffects((prev) => ({ ...prev, blurRadius: Number(e.target.value) }))
                                   }
-                                  className="w-32 accent-[#007AFF] h-1"
+                                  className="w-32 accent-[#0A84FF] h-1"
                                 />
-                                <span className="font-mono text-[#1d1d1f]/80 dark:text-white/80 w-6 text-right tabular-nums">{textEffects.blurRadius || 2}px</span>
+                                <span className="font-mono text-white/80 w-6 text-right tabular-nums">{textEffects.blurRadius || 2}px</span>
                               </div>
                             )}
                           </div>

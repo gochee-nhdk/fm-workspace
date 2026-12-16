@@ -15,7 +15,6 @@ import { Button } from '@/components/ui/button';
 import { persistentStorage, StorageStatus } from '@/services/storage/persistentStorage';
 import { AppleLiquidDialog } from '@/components/ui/AppleLiquidDialog';
 import { AppleListbox } from '@/components/ui/AppleListbox';
-import { AppleSwitch } from '@/components/ui/AppleCheckbox';
 import { useSecurityStore } from '@/stores/security-store';
 import toast from 'react-hot-toast';
 
@@ -185,17 +184,6 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
                 {isLockEnabled ? <SFCheckmarkCircleFill size={12} /> : <SFLock size={12} />}
                 <span>{isLockEnabled ? 'Đã bật mã PIN bảo vệ' : 'Chưa cài đặt mã PIN'}</span>
               </div>
-              <AppleSwitch
-                checked={isLockEnabled}
-                onChange={(enable) => {
-                  if (enable) {
-                    openPinSetupModal();
-                  } else {
-                    openPinRemoveModal();
-                  }
-                }}
-                title={isLockEnabled ? 'Tắt khóa bảo vệ bằng mã PIN' : 'Bật khóa bảo vệ bằng mã PIN'}
-              />
             </div>
           </div>
 

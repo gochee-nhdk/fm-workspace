@@ -464,7 +464,7 @@ export const AppShell: React.FC = () => {
       {/* ─────────────────── visionOS Mobile Drawer Menu (100% Desktop Parity & Spring Physics) ─────────────────── */}
       {shouldRenderMobileMenu &&
         createPortal(
-          <div role="dialog" aria-modal="true" aria-label="Menu điều hướng" className="fixed inset-0 z-[9995] md:hidden">
+          <div role="dialog" aria-modal="true" aria-label="Menu điều hướng" className="fixed inset-0 z-[9980] md:hidden">
             <div
               className={cn(
                 "fixed inset-0 bg-black/50 backdrop-blur-md will-change-[opacity] [transform:translateZ(0)]",

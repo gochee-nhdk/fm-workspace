@@ -2812,12 +2812,12 @@ button:not(:disabled):not([data-no-motion]):active,
 }
 
 /* ==========================================================================
-   WCAG 2.2 SC 2.3.3 — Respect OS prefers-reduced-motion: reduce
+   WCAG 2.2 SC 2.3.3 — Respect OS prefers-reduced-motion: reduce (unless user explicitly turns OFF Low-Power Mode)
    ========================================================================== */
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
+  html:not([data-low-power="false"]) *,
+  html:not([data-low-power="false"]) *::before,
+  html:not([data-low-power="false"]) *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
@@ -2826,11 +2826,15 @@ button:not(:disabled):not([data-no-motion]):active,
 }
 
 /* ==========================================================================
-   Low-Power Mode ("Chế độ máy yếu") — Disable GPU-heavy backdrop-filter & ambient orbs
+   Low-Power Mode ("Chế độ máy yếu") — Disable ALL animations/motion, backdrop-filter & ambient orbs for maximum speed
    ========================================================================== */
 html[data-low-power="true"] *,
 html[data-low-power="true"] *::before,
 html[data-low-power="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }

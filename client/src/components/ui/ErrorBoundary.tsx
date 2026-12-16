@@ -42,7 +42,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
       return (
         <div
           role="alert"
-          className="fixed bottom-5 right-5 z-[10050] max-w-sm p-4 rounded-2xl bg-white dark:bg-[#1c1c24] border border-rose-500/25 shadow-xl space-y-2.5"
+          className="fixed bottom-5 right-5 z-[10070] max-w-sm p-4 rounded-2xl bg-white dark:bg-[#1c1c24] border border-rose-500/25 shadow-xl space-y-2.5"
         >
           <div className="flex items-center gap-2 text-rose-600 dark:text-rose-400 font-semibold text-[13px]">
             <SFExclamationmarkTriangleFill size={16} />
