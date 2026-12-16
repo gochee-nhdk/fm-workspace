@@ -1339,14 +1339,75 @@ export const QuickNoteWindow: React.FC = () => {
     }
   };
 
+  // Web Crypto PBKDF2-SHA256 salted note password hashing (format: v2:<saltHex>:<hashHex>)
+  const hashNotePasswordV2 = async (plainPin: string, existingSaltHex?: string): Promise<string> => {
+    const saltHex =
+      existingSaltHex ||
+      Array.from(crypto.getRandomValues(new Uint8Array(16)))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    const enc = new TextEncoder();
+    const keyMaterial = await crypto.subtle.importKey(
+      'raw',
+      enc.encode(plainPin),
+      { name: 'PBKDF2' },
+      false,
+      ['deriveBits']
+    );
+    const derivedBits = await crypto.subtle.deriveBits(
+      {
+        name: 'PBKDF2',
+        salt: enc.encode(`FM_NOTE_LOCK_V2::${saltHex}`),
+        iterations: 100_000,
+        hash: 'SHA-256',
+      },
+      keyMaterial,
+      256
+    );
+    const hashHex = Array.from(new Uint8Array(derivedBits))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+    return `v2:${saltHex}:${hashHex}`;
+  };
+
+  const verifyNotePassword = async (
+    candidatePin: string,
+    storedPassword?: string
+  ): Promise<{ valid: boolean; needsUpgrade: boolean }> => {
+    if (!storedPassword) return { valid: false, needsUpgrade: false };
+    const timingSafeEqual = (a: string, b: string): boolean => {
+      if (a.length !== b.length) return false;
+      let diff = 0;
+      for (let i = 0; i < a.length; i++) {
+        diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+      }
+      return diff === 0;
+    };
+    if (storedPassword.startsWith('v2:')) {
+      const parts = storedPassword.split(':');
+      if (parts.length !== 3 || !parts[1] || !parts[2]) {
+        return { valid: false, needsUpgrade: false };
+      }
+      const computed = await hashNotePasswordV2(candidatePin, parts[1]);
+      return { valid: timingSafeEqual(computed, storedPassword), needsUpgrade: false };
+    }
+    const valid = timingSafeEqual(candidatePin, storedPassword);
+    return { valid, needsUpgrade: valid };
+  };
+
   // Unlock active note with 6-digit PIN auto-verification
-  const handleUnlockPasscodeChange = (val: string) => {
+  const handleUnlockPasscodeChange = async (val: string) => {
     const clean = val.replace(/\D/g, '').slice(0, 6);
     setUnlockPasscode(clean);
     if (unlockError) setUnlockError('');
 
     if (clean.length === 6 && activeNote) {
-      if (clean === activeNote.password) {
+      const { valid, needsUpgrade } = await verifyNotePassword(clean, activeNote.password);
+      if (valid) {
+        if (needsUpgrade) {
+          const upgradedHash = await hashNotePasswordV2(clean);
+          updateActiveNote({ password: upgradedHash });
+        }
         // Pre-hydrate content synchronously before unlocking to prevent any blank renders
         const noteContent = activeNote.content || '';
         const html = ensureHtml(noteContent, activeNote.images);
@@ -1372,10 +1433,15 @@ export const QuickNoteWindow: React.FC = () => {
     }
   };
 
-  const handleUnlockActiveNote = (e?: React.FormEvent) => {
+  const handleUnlockActiveNote = async (e?: React.FormEvent) => {
     e?.preventDefault();
     if (!activeNote || !activeNote.password) return;
-    if (unlockPasscode === activeNote.password) {
+    const { valid, needsUpgrade } = await verifyNotePassword(unlockPasscode, activeNote.password);
+    if (valid) {
+      if (needsUpgrade) {
+        const upgradedHash = await hashNotePasswordV2(unlockPasscode);
+        updateActiveNote({ password: upgradedHash });
+      }
       const noteContent = activeNote.content || '';
       const html = ensureHtml(noteContent, activeNote.images);
       setLocalContent(html);
@@ -1417,7 +1483,7 @@ export const QuickNoteWindow: React.FC = () => {
   };
 
   // Save new 6-digit lock passcode
-  const handleSaveLockPassword = (customPass?: string, customConfirm?: string) => {
+  const handleSaveLockPassword = async (customPass?: string, customConfirm?: string) => {
     if (!activeNote) return;
     // Security check: cannot change password if note is currently locked without PIN
     if (activeNote.isLocked && !unlockedNoteIds.includes(activeNote.id)) {
@@ -1441,7 +1507,8 @@ export const QuickNoteWindow: React.FC = () => {
       }, 500);
       return;
     }
-    updateActiveNote({ isLocked: true, password: cleanPass });
+    const hashedPassword = await hashNotePasswordV2(cleanPass);
+    updateActiveNote({ isLocked: true, password: hashedPassword });
     setUnlockedNoteIds((prev) => [...prev, activeNote.id]);
     setShowLockConfigModal(false);
     setLockNewPassword('');
@@ -6271,7 +6338,7 @@ export const QuickNoteWindow: React.FC = () => {
                   }
                 }
               }}
-              onChange={(e) => {
+              onChange={async (e) => {
                 const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
                 setLockConfigMismatch(false);
 
@@ -6279,7 +6346,12 @@ export const QuickNoteWindow: React.FC = () => {
                 if (activeNote?.isLocked && lockCurrentPassword.length < 6) {
                   setLockCurrentPassword(digits);
                   if (digits.length === 6) {
-                    if (digits === activeNote.password) {
+                    const { valid, needsUpgrade } = await verifyNotePassword(digits, activeNote.password);
+                    if (valid) {
+                      if (needsUpgrade) {
+                        const upgradedHash = await hashNotePasswordV2(digits);
+                        updateActiveNote({ password: upgradedHash });
+                      }
                       playAppleChime();
                       setLockConfigMismatch(false);
                     } else {
@@ -6446,7 +6518,7 @@ export const QuickNoteWindow: React.FC = () => {
               maxLength={6}
               autoFocus
               value={lockRemoveInput}
-              onKeyDown={(e) => {
+              onKeyDown={async (e) => {
                 if (['Backspace', 'Tab', 'Escape'].includes(e.key)) {
                   if (e.key === 'Escape') {
                     setShowLockRemoveModal(false);
@@ -6470,7 +6542,8 @@ export const QuickNoteWindow: React.FC = () => {
                   const nextVal = lockRemoveInput + digit;
                   setLockRemoveInput(nextVal);
                   if (nextVal.length === 6) {
-                    if (nextVal === activeNote?.password) {
+                    const { valid } = await verifyNotePassword(nextVal, activeNote?.password);
+                    if (valid && activeNote) {
                       updateActiveNote({ isLocked: false, password: '' });
                       setUnlockedNoteIds((prev) => prev.filter((id) => id !== activeNote.id));
                       setShowLockRemoveModal(false);

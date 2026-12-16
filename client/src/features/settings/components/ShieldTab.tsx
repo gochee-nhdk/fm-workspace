@@ -36,8 +36,16 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
     const [isRequestingPersistence, setIsRequestingPersistence] = useState(false);
     const [showPersistenceGuideModal, setShowPersistenceGuideModal] = useState(false);
 
-    const { isLockEnabled, setPin, disableLock, autoLockMinutes, setAutoLockMinutes } =
-      useSecurityStore();
+    const {
+      isLockEnabled,
+      setPin,
+      disableLock,
+      verifyPin,
+      recoveryKeyHash,
+      generateRecoveryKey,
+      autoLockMinutes,
+      setAutoLockMinutes,
+    } = useSecurityStore();
     const [pinInput, setPinInput] = useState('');
     const [pinConfirmInput, setPinConfirmInput] = useState('');
     const [pinMismatch, setPinMismatch] = useState(false);
@@ -45,6 +53,10 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
     const [showPinRemoveModal, setShowPinRemoveModal] = useState(false);
     const [pinRemoveInput, setPinRemoveInput] = useState('');
     const [pinRemoveMismatch, setPinRemoveMismatch] = useState(false);
+    const [verifyOldPinIntent, setVerifyOldPinIntent] = useState<'change-pin' | 'generate-recovery' | null>(null);
+    const [oldPinInput, setOldPinInput] = useState('');
+    const [oldPinMismatch, setOldPinMismatch] = useState(false);
+    const [generatedRecoveryKey, setGeneratedRecoveryKey] = useState<string | null>(null);
     const pinTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     useEffect(() => {
@@ -209,9 +221,9 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
                     variant="glass"
                     size="sm"
                     onClick={() => {
-                      setPinInput('');
-                      setPinConfirmInput('');
-                      setShowPinSetupModal(true);
+                      setOldPinInput('');
+                      setOldPinMismatch(false);
+                      setVerifyOldPinIntent('change-pin');
                     }}
                     icon={<SFKey size={14} className="text-[#0071e3] dark:text-[#2997ff]" />}
                   >
@@ -246,6 +258,40 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
               )}
             </div>
           </div>
+
+          {isLockEnabled && (
+            <div className="pt-3 border-t border-black/[0.06] dark:border-white/10 flex items-center justify-between flex-wrap gap-3">
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-2">
+                  <span className="text-[12.5px] font-medium text-[#1d1d1f] dark:text-white">
+                    Mã Khôi Phục (Recovery Key)
+                  </span>
+                  <span
+                    className={`apple-badge-base text-[11px] ${
+                      recoveryKeyHash ? 'apple-badge-success' : 'apple-badge-warning'
+                    }`}
+                  >
+                    {recoveryKeyHash ? 'Đã thiết lập' : 'Chưa tạo'}
+                  </span>
+                </div>
+                <p className="text-[11.5px] text-[#86868b] dark:text-[#a1a1a6]">
+                  Dùng để mở khóa an toàn khi quên mã PIN mà không phải xóa dữ liệu cục bộ.
+                </p>
+              </div>
+              <Button
+                variant="glass"
+                size="sm"
+                onClick={() => {
+                  setOldPinInput('');
+                  setOldPinMismatch(false);
+                  setVerifyOldPinIntent('generate-recovery');
+                }}
+                icon={<SFShieldFill size={14} className="text-emerald-600 dark:text-emerald-400" />}
+              >
+                {recoveryKeyHash ? 'Tạo lại mã khôi phục' : 'Tạo mã khôi phục'}
+              </Button>
+            </div>
+          )}
         </div>
 
         {/* Persistence Guidance Modal */}
@@ -571,6 +617,182 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
                 Hủy
               </button>
             </div>
+          </div>
+        </AppleLiquidDialog>
+
+        {/* Verify Current PIN Modal (required before Change PIN or Generate Recovery Key) */}
+        <AppleLiquidDialog
+          isOpen={verifyOldPinIntent !== null}
+          onClose={() => {
+            setVerifyOldPinIntent(null);
+            setOldPinInput('');
+            setOldPinMismatch(false);
+          }}
+          zIndex={10025}
+          title="Xác thực mã PIN hiện tại"
+          overlayClassName="p-4"
+          contentClassName={`w-full max-w-[340px] bg-white/96 dark:bg-[#1c1c24]/96 rounded-[24px] border border-white/60 dark:border-white/12 shadow-[0_24px_60px_rgba(0,0,0,0.16),0_2px_8px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.8)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.7),0_2px_8px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,255,255,0.1)] p-6 text-center space-y-5 relative cursor-default ${
+            oldPinMismatch ? 'apple-shake' : ''
+          }`}
+        >
+          <div
+            onClick={(e) => {
+              e.stopPropagation();
+              const input = document.getElementById('settings-apple-pin-verify-old-input') as HTMLInputElement | null;
+              input?.focus();
+            }}
+            className="space-y-4"
+          >
+            <div className="space-y-1.5 pointer-events-none">
+              <div className="w-12 h-12 rounded-2xl bg-gradient-to-b from-[#0071e3]/15 to-[#0071e3]/5 text-[#0071e3] dark:text-[#2997ff] flex items-center justify-center border border-[#0071e3]/20 shadow-xs mx-auto mb-2">
+                <SFKey size={22} />
+              </div>
+              <h3 className="font-semibold text-[16px] text-[#1d1d1f] dark:text-white leading-tight">
+                Xác thực mã PIN hiện tại
+              </h3>
+              <p className="text-[12px] text-[#86868b] dark:text-[#a1a1a6] min-h-[18px]">
+                {oldPinMismatch
+                  ? 'Mã PIN hiện tại không đúng! Vui lòng thử lại'
+                  : verifyOldPinIntent === 'generate-recovery'
+                  ? 'Nhập mã PIN 6 số hiện tại để tạo Mã Khôi Phục'
+                  : 'Nhập mã PIN 6 số hiện tại trước khi đổi mã PIN mới'}
+              </p>
+            </div>
+
+            <div className="flex items-center justify-center gap-3.5 my-3 cursor-pointer relative py-2">
+              {Array.from({ length: 6 }).map((_, i) => {
+                const isFilled = i < oldPinInput.length;
+                return (
+                  <div
+                    key={i}
+                    className={`w-4 h-4 rounded-full transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ${
+                      oldPinMismatch
+                        ? 'bg-rose-500 shadow-xs scale-110'
+                        : isFilled
+                        ? 'bg-[#0071e3] shadow-xs scale-110'
+                        : 'border-2 border-black/20 dark:border-white/25 bg-transparent'
+                    }`}
+                  />
+                );
+              })}
+
+              <input
+                id="settings-apple-pin-verify-old-input"
+                type="password"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                maxLength={6}
+                autoFocus
+                value={oldPinInput}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setVerifyOldPinIntent(null);
+                    setOldPinInput('');
+                    setOldPinMismatch(false);
+                  }
+                }}
+                onChange={async (e) => {
+                  const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
+                  setOldPinInput(digits);
+                  setOldPinMismatch(false);
+                  if (digits.length === 6) {
+                    const ok = await verifyPin(digits);
+                    if (ok) {
+                      const intent = verifyOldPinIntent;
+                      setVerifyOldPinIntent(null);
+                      setOldPinInput('');
+                      setOldPinMismatch(false);
+                      if (intent === 'change-pin') {
+                        setPinInput('');
+                        setPinConfirmInput('');
+                        setPinMismatch(false);
+                        setShowPinSetupModal(true);
+                      } else if (intent === 'generate-recovery') {
+                        const newKey = await generateRecoveryKey();
+                        setGeneratedRecoveryKey(newKey);
+                        toast.success('🛡️ Đã tạo Mã Khôi Phục mới. Hãy lưu lại ở nơi an toàn!');
+                      }
+                    } else {
+                      setOldPinMismatch(true);
+                      toast.error('Mã PIN hiện tại không chính xác!', { id: 'pin-verify-old-fail' });
+                      if (pinTimerRef.current) clearTimeout(pinTimerRef.current);
+                      pinTimerRef.current = setTimeout(() => {
+                        pinTimerRef.current = null;
+                        setOldPinInput('');
+                        setOldPinMismatch(false);
+                        const input = document.getElementById('settings-apple-pin-verify-old-input') as HTMLInputElement | null;
+                        input?.focus();
+                      }, 600);
+                    }
+                  }
+                }}
+                className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
+              />
+            </div>
+
+            <div className="flex items-center justify-end pt-2 border-t border-black/[0.06] dark:border-white/10">
+              <button
+                type="button"
+                onClick={() => {
+                  setVerifyOldPinIntent(null);
+                  setOldPinInput('');
+                  setOldPinMismatch(false);
+                }}
+                className="px-3.5 py-1.5 rounded-full text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] bg-black/[0.04] dark:bg-white/[0.08] hover:bg-black/[0.08] dark:hover:bg-white/[0.14] border border-black/5 dark:border-white/10 transition-colors cursor-pointer active:scale-95"
+              >
+                Hủy
+              </button>
+            </div>
+          </div>
+        </AppleLiquidDialog>
+
+        {/* One-time Recovery Key Display Modal */}
+        <AppleLiquidDialog
+          isOpen={Boolean(generatedRecoveryKey)}
+          onClose={() => setGeneratedRecoveryKey(null)}
+          zIndex={10030}
+          title="Mã Khôi Phục Khẩn Cấp (Recovery Key)"
+          overlayClassName="p-4"
+          contentClassName="w-full max-w-md p-6 rounded-[24px] bg-white/96 dark:bg-[#1e1e24]/96 border border-black/10 dark:border-white/12 shadow-2xl space-y-4"
+        >
+          <div className="space-y-1.5">
+            <h3 className="font-semibold text-[16px] text-[#1d1d1f] dark:text-white">
+              Lưu Mã Khôi Phục Của Bạn
+            </h3>
+            <p className="text-[12.5px] text-[#86868b] dark:text-[#a1a1a6] leading-relaxed">
+              Mã này chỉ hiển thị <strong>duy nhất một lần</strong> và chỉ được lưu dưới dạng hàm băm PBKDF2-SHA256. Nếu quên mã PIN, bạn có thể dùng mã này để mở khóa mà không mất dữ liệu.
+            </p>
+          </div>
+
+          <div className="p-3.5 rounded-2xl bg-black/[0.04] dark:bg-white/[0.06] border border-black/10 dark:border-white/12 text-center">
+            <code className="text-[15px] font-mono font-semibold tracking-wider text-[#1d1d1f] dark:text-white select-all">
+              {generatedRecoveryKey}
+            </code>
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-2">
+            <Button
+              variant="glass"
+              size="sm"
+              onClick={async () => {
+                if (!generatedRecoveryKey) return;
+                try {
+                  await navigator.clipboard.writeText(generatedRecoveryKey);
+                  toast.success('Đã sao chép Mã Khôi Phục vào clipboard!');
+                } catch {
+                  toast.error('Không thể tự động sao chép. Vui lòng bôi đen và copy thủ công.');
+                }
+              }}
+            >
+              Sao chép mã
+            </Button>
+            <Button
+              variant="glassProminent"
+              size="sm"
+              onClick={() => setGeneratedRecoveryKey(null)}
+            >
+              Tôi đã lưu an toàn
+            </Button>
           </div>
         </AppleLiquidDialog>
       </div>
