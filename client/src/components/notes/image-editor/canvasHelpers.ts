@@ -206,8 +206,8 @@ export function measureInlineTextAutoWidth(
   }
   ctx.restore();
 
-  // Minimal 2px caret room so left & right padding stay visually symmetric
-  return Math.min(safeMax, Math.max(MIN_TEXT_BOX_WIDTH, Math.ceil(maxW) + 2));
+  // Generous 14px caret/kerning room so single-line DOM textarea never clips or wraps prematurely
+  return Math.min(safeMax, Math.max(MIN_TEXT_BOX_WIDTH, Math.ceil(maxW) + 14));
 }
 
 export function isHitResizeHandle(
@@ -218,8 +218,8 @@ export function isHitResizeHandle(
   const ctx = canvas?.getContext('2d');
   if (!ctx) return false;
   const invScale = getCanvasInvScale(canvas);
-  const padX = 8 * invScale;
-  const padY = 5 * invScale;
+  const padX = 10 * invScale;
+  const padY = 6 * invScale;
   const { textW, textH } = measureTextBox(ctx, t);
   const handleX = t.x + textW + padX;
   const handleY = t.y + textH + padY;
@@ -498,16 +498,16 @@ export function renderEditorCanvas(params: {
         ctx.strokeStyle = eff.strokeColor || '#000000';
         ctx.lineWidth = (eff.strokeWidth || 2) * 2;
         ctx.lineJoin = 'round';
-        ctx.textBaseline = 'top';
+        ctx.textBaseline = 'middle';
         lines.forEach((line, index) => {
-          ctx.strokeText(line, lineX, textItem.y + index * lineHeight);
+          ctx.strokeText(line, lineX, textItem.y + index * lineHeight + lineHeight / 2);
         });
       }
 
       ctx.fillStyle = textItem.color;
-      ctx.textBaseline = 'top';
+      ctx.textBaseline = 'middle';
       lines.forEach((line, index) => {
-        ctx.fillText(line, lineX, textItem.y + index * lineHeight);
+        ctx.fillText(line, lineX, textItem.y + index * lineHeight + lineHeight / 2);
       });
       ctx.restore();
     }
@@ -533,31 +533,55 @@ export function renderEditorCanvas(params: {
       } else if (item.type === 'text') {
         const t = item as TextAnnotation;
         const { textW, textH } = measureTextBox(ctx, t);
-        const padX = 8 * invScale;
-        const padY = 5 * invScale;
+        const padX = 10 * invScale;
+        const padY = 6 * invScale;
         const boxX = t.x - padX;
         const boxY = t.y - padY;
         const boxW = textW + padX * 2;
         const boxH = textH + padY * 2;
+        const radius = 8 * invScale;
 
-        // Clean symmetrical Apple Keynote / Preview selection frame (1:1 identical to inline editing)
-        ctx.fillStyle = 'rgba(10, 132, 255, 0.05)';
+        // Crisp elevated double-contrast Apple Keynote / Figma frame (identical to inline editing)
+        ctx.save();
+        ctx.shadowColor = 'rgba(0, 122, 255, 0.22)';
+        ctx.shadowBlur = 12 * invScale;
+        ctx.shadowOffsetY = 2 * invScale;
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
         ctx.beginPath();
-        ctx.roundRect(boxX, boxY, boxW, boxH, 7 * invScale);
+        ctx.roundRect(boxX, boxY, boxW, boxH, radius);
         ctx.fill();
+        ctx.restore();
 
-        ctx.strokeStyle = '#0A84FF';
-        ctx.lineWidth = 1.5 * invScale;
+        // Crisp white outer contrast halo (keeps frame bright on both dark & light images)
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+        ctx.lineWidth = 3.5 * invScale;
+        ctx.beginPath();
+        ctx.roundRect(boxX, boxY, boxW, boxH, radius);
         ctx.stroke();
 
-        // Single clean bottom-right circular resize handle (10px diameter, balanced & symmetrical)
-        const handleRadius = 5 * invScale;
+        // Vibrant Apple Blue primary border
+        ctx.strokeStyle = '#007AFF';
+        ctx.lineWidth = 1.8 * invScale;
+        ctx.beginPath();
+        ctx.roundRect(boxX, boxY, boxW, boxH, radius);
+        ctx.stroke();
+
+        // Single crisp bottom-right circular resize handle (12px diameter, elevated)
+        const handleRadius = 6 * invScale;
+        ctx.save();
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.28)';
+        ctx.shadowBlur = 5 * invScale;
+        ctx.shadowOffsetY = 1.5 * invScale;
         ctx.fillStyle = '#FFFFFF';
         ctx.beginPath();
         ctx.arc(boxX + boxW, boxY + boxH, handleRadius, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = '#0A84FF';
-        ctx.lineWidth = 1.8 * invScale;
+        ctx.restore();
+
+        ctx.strokeStyle = '#007AFF';
+        ctx.lineWidth = 2 * invScale;
+        ctx.beginPath();
+        ctx.arc(boxX + boxW, boxY + boxH, handleRadius, 0, Math.PI * 2);
         ctx.stroke();
       }
       ctx.restore();

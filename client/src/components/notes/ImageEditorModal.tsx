@@ -43,10 +43,8 @@ import {
 } from './image-editor/types';
 import {
   MIN_TEXT_BOX_WIDTH,
-  buildTextFont,
   measureTextBox,
   measureInlineTextAutoWidth,
-  wrapTextLines,
   isHitResizeHandle as checkHitResizeHandle,
   isHitTextCloseBtn as checkHitTextCloseBtn,
   findAnnotationAt as locateAnnotationAt,
@@ -403,6 +401,14 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     img.src = image.url;
   }, [isOpen, image.url]);
 
+  // Auto-grow inline textarea height to exact DOM scrollHeight so long/wrapped text is NEVER clipped
+  const syncInlineTextareaHeight = useCallback(() => {
+    const el = inlineTextareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+  }, []);
+
   // Focus inline textarea when newly opened & initialize uncontrolled IME value ref
   const activeInlineTextIdKey = activeInlineText ? `${activeInlineText.id || 'new'}` : null;
   useEffect(() => {
@@ -410,8 +416,26 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
       inlineTextValueRef.current = activeInlineText?.text ?? '';
       isInlineComposingRef.current = false;
       inlineTextareaRef.current.focus();
+      syncInlineTextareaHeight();
     }
-  }, [activeInlineTextIdKey]);
+  }, [activeInlineTextIdKey, syncInlineTextareaHeight]);
+
+  // Keep textarea height in sync whenever width, font size, style, stage size, or text changes
+  useEffect(() => {
+    if (activeInlineText) {
+      syncInlineTextareaHeight();
+    }
+  }, [
+    activeInlineText?.text,
+    activeInlineText?.width,
+    selectedFontSize,
+    selectedFontFamily,
+    isBold,
+    isItalic,
+    stageSize.w,
+    stageSize.h,
+    syncInlineTextareaHeight,
+  ]);
 
   // Global pointer tracking for zero-lag 120fps GPU inline text box drag-to-move & circular resize handles
   useEffect(() => {
@@ -1823,20 +1847,6 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
               MIN_TEXT_BOX_WIDTH * canvasScale,
               effectiveCanvasW * canvasScale
             );
-            const wrappedRowCount = (() => {
-              const ctx = canvasRef.current?.getContext('2d');
-              if (!ctx || !activeInlineText.text) return 1;
-              ctx.save();
-              ctx.font = buildTextFont({
-                fontSize: selectedFontSize,
-                fontFamily: selectedFontFamily,
-                isBold,
-                isItalic,
-              });
-              const lines = wrapTextLines(ctx, activeInlineText.text, effectiveCanvasW);
-              ctx.restore();
-              return Math.max(1, lines.length);
-            })();
             const shadowStyle = textEffects.shadowEnabled
               ? (() => {
                   const rad = ((textEffects.shadowAngle || 45) * Math.PI) / 180;
@@ -2086,16 +2096,16 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                 ref={inlineBoxContainerRef}
                 className="fixed z-50 select-none will-change-transform"
                 style={{
-                  left: inlineScreenPos.x - 8,
-                  top: inlineScreenPos.y - 5,
+                  left: inlineScreenPos.x - 10,
+                  top: inlineScreenPos.y - 6,
                 }}
                 onClick={(e) => e.stopPropagation()}
               >
                 {toolbarEl}
 
-                {/* Symmetrical Apple Keynote / Preview Selection Frame — 1:1 identical to Canvas Selected Mode */}
+                {/* Crisp Elevated Double-Contrast Apple Keynote / Figma Frame — 1:1 identical to Canvas Selected Mode */}
                 <div
-                  style={{ width: boxScreenWidth + 16 }}
+                  style={{ width: boxScreenWidth + 20 }}
                   onMouseDown={(e) => {
                     // Allow grabbing the frame border/padding directly to move smoothly
                     if (e.target === e.currentTarget) {
@@ -2107,19 +2117,17 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                       startInlineDrag(e, 'move');
                     }
                   }}
-                  className="relative z-10 rounded-[7px] border-[1.5px] border-[#0A84FF] bg-[#0A84FF]/[0.05] px-2 py-[5px] cursor-grab active:cursor-grabbing"
+                  className="relative z-10 rounded-[8px] border-[1.8px] border-[#007AFF] bg-white/15 shadow-[0_0_0_1.5px_rgba(255,255,255,0.9),0_4px_16px_rgba(0,122,255,0.22)] px-2.5 py-1.5 cursor-grab active:cursor-grabbing"
                 >
-                  {/* Full-Width Invisible Top-Edge Grab Strip + Subtle Apple Handle Bar */}
+                  {/* Full-Width Invisible Top-Edge Grab Zone (no clunky bar sticking out!) */}
                   <div
                     onMouseDown={(e) => startInlineDrag(e, 'move')}
                     onTouchStart={(e) => startInlineDrag(e, 'move')}
-                    title="Kéo để di chuyển hộp văn bản"
-                    className="absolute -top-2 inset-x-2 h-3.5 flex items-center justify-center cursor-grab active:cursor-grabbing z-10 touch-none group"
-                  >
-                    <span className="w-6 h-[3px] rounded-full bg-[#0A84FF] group-hover:w-8 group-hover:bg-[#38BDF8] shadow-[0_1px_4px_rgba(0,0,0,0.28)] transition-all duration-150" />
-                  </div>
+                    title="Kéo viền trên để di chuyển hộp văn bản"
+                    className="absolute -top-2 inset-x-1 h-3.5 cursor-grab active:cursor-grabbing z-10 touch-none"
+                  />
 
-                  {/* Uncontrolled WYSIWYG Textarea — 100% native Vietnamese Telex / VNI / IME composition */}
+                  {/* Uncontrolled Auto-Growing WYSIWYG Textarea — 100% native Vietnamese Telex/VNI & zero clipping */}
                   <textarea
                     key={activeInlineTextIdKey || 'new'}
                     ref={inlineTextareaRef}
@@ -2132,16 +2140,18 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                       const val = e.currentTarget.value;
                       inlineTextValueRef.current = val;
                       setActiveInlineText((prev) => (prev ? { ...prev, text: val } : null));
+                      syncInlineTextareaHeight();
                     }}
                     onChange={(e) => {
                       const val = e.target.value;
                       inlineTextValueRef.current = val;
+                      syncInlineTextareaHeight();
                       if (!isInlineComposingRef.current) {
                         setActiveInlineText((prev) => (prev ? { ...prev, text: val } : null));
                       }
                     }}
                     placeholder="Nhập văn bản..."
-                    rows={wrappedRowCount}
+                    rows={1}
                     spellCheck={false}
                     style={{
                       color: selectedColor,
@@ -2164,7 +2174,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                           ? `blur(${(textEffects.blurRadius || 0) * canvasScale}px)`
                           : undefined,
                     }}
-                    className="block w-full p-0 m-0 border-0 ring-0 focus:ring-0 focus:outline-none shadow-none bg-transparent resize-none placeholder:text-[#0A84FF]/55 placeholder:font-medium overflow-hidden cursor-text"
+                    className="block w-full p-0 m-0 border-0 ring-0 focus:ring-0 focus:outline-none shadow-none bg-transparent resize-none placeholder:text-[#007AFF]/70 placeholder:font-medium overflow-hidden cursor-text"
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !isInlineComposingRef.current) {
                         e.preventDefault();
@@ -2180,12 +2190,12 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                     }}
                   />
 
-                  {/* Single Clean Bottom-Right Corner Resize Handle (10px — 1:1 match with Canvas) */}
+                  {/* Single Crisp Elevated Bottom-Right Corner Resize Handle (12px — 1:1 identical to Canvas) */}
                   <div
                     onMouseDown={(e) => startInlineDrag(e, 'resize-xy')}
                     onTouchStart={(e) => startInlineDrag(e, 'resize-xy')}
                     title="Kéo góc để thay đổi chiều rộng và cỡ chữ"
-                    className="absolute -right-[5px] -bottom-[5px] w-2.5 h-2.5 rounded-full bg-white border-[1.8px] border-[#0A84FF] shadow-[0_1px_4px_rgba(0,0,0,0.3)] cursor-nwse-resize z-10 touch-none transition-transform duration-150 ease-spring hover:scale-125 active:scale-95"
+                    className="absolute -right-[6px] -bottom-[6px] w-3 h-3 rounded-full bg-white border-[2px] border-[#007AFF] shadow-[0_2px_6px_rgba(0,0,0,0.28)] cursor-nwse-resize z-10 touch-none transition-transform duration-150 ease-spring hover:scale-125 active:scale-95"
                   />
                 </div>
               </div>
