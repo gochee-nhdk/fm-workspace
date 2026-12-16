@@ -1305,7 +1305,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     handleRequestClose,
   ]);
 
-  // Export full-res dataURL from canvas (clean, without any selection frames/handles)
+  // Export full-res dataURL from canvas asynchronously via canvas.toBlob (keeps main thread responsive)
   const exportEditedImage = async (
     extraAnnotation?: Annotation | null
   ): Promise<{ dataUrl: string; size: number } | null> => {
@@ -1324,15 +1324,33 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
       extraAnnotation: extraAnnotation ?? null,
     });
 
-    const dataUrl = canvas.toDataURL('image/png', 0.95);
-    const head = 'data:image/png;base64,';
-    const base64Len = dataUrl.length - head.length;
-    const size = Math.round((base64Len * 3) / 4);
+    const blob = await new Promise<Blob | null>((resolve) => {
+      if (typeof canvas.toBlob === 'function') {
+        canvas.toBlob((result) => resolve(result), 'image/png', 0.95);
+      } else {
+        resolve(null);
+      }
+    });
 
-    // Restore interactive canvas view
+    // Restore interactive canvas view immediately after canvas snapshot completes
     renderCanvas(extraAnnotation ?? null);
 
-    return { dataUrl, size };
+    if (!blob) return null;
+
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === 'string') {
+          resolve(reader.result);
+        } else {
+          reject(new Error('Không thể chuyển đổi dữ liệu hình ảnh'));
+        }
+      };
+      reader.onerror = () => reject(reader.error || new Error('Lỗi đọc dữ liệu hình ảnh'));
+      reader.readAsDataURL(blob);
+    });
+
+    return { dataUrl, size: blob.size };
   };
 
   // Action: Save to note

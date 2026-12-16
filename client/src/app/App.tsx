@@ -93,10 +93,36 @@ function WorkspaceDataBootstrap() {
   return null;
 }
 
+function LowPowerSync() {
+  const lowPowerMode = useUiStore((state) => state.lowPowerMode);
+  const lowPowerModeUserSet = useUiStore((state) => state.lowPowerModeUserSet);
+  const syncAutoLowPowerMode = useUiStore((state) => state.syncAutoLowPowerMode);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (lowPowerMode) {
+      root.setAttribute('data-low-power', 'true');
+    } else {
+      root.removeAttribute('data-low-power');
+    }
+  }, [lowPowerMode]);
+
+  useEffect(() => {
+    if (lowPowerModeUserSet || typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const handleChange = () => syncAutoLowPowerMode();
+    mq.addEventListener('change', handleChange);
+    return () => mq.removeEventListener('change', handleChange);
+  }, [lowPowerModeUserSet, syncAutoLowPowerMode]);
+
+  return null;
+}
+
 export default function App() {
   return (
     <BrowserRouter>
       <ThemeSync />
+      <LowPowerSync />
       <WorkspaceDataBootstrap />
       <Suspense fallback={null}>
         <RoutesConfig />

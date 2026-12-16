@@ -8,6 +8,11 @@ interface UiState {
   setTheme: (theme: Theme) => void;
   toggleTheme: () => void;
   getResolvedTheme: () => 'light' | 'dark';
+  lowPowerMode: boolean;
+  lowPowerModeUserSet: boolean;
+  setLowPowerMode: (enabled: boolean) => void;
+  toggleLowPowerMode: () => void;
+  syncAutoLowPowerMode: () => void;
 }
 
 /** Detect OS-level dark mode preference */
@@ -16,6 +21,23 @@ const getSystemPreference = (): 'light' | 'dark' => {
     return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   }
   return 'light';
+};
+
+/**
+ * Default low-power mode detection:
+ * Enabled automatically when OS prefers-reduced-motion: reduce OR device has <= 4 logical CPU cores.
+ */
+export const detectDefaultLowPowerMode = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  const prefersReducedMotion =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const lowCpuCores =
+    typeof navigator !== 'undefined' &&
+    typeof navigator.hardwareConcurrency === 'number' &&
+    navigator.hardwareConcurrency > 0 &&
+    navigator.hardwareConcurrency <= 4;
+  return prefersReducedMotion || lowCpuCores;
 };
 
 /**
@@ -55,10 +77,37 @@ export const useUiStore = create<UiState>()(
         }),
 
       getResolvedTheme: () => resolveTheme(get().theme),
+
+      lowPowerMode: detectDefaultLowPowerMode(),
+      lowPowerModeUserSet: false,
+
+      setLowPowerMode: (enabled) =>
+        set({ lowPowerMode: enabled, lowPowerModeUserSet: true }),
+
+      toggleLowPowerMode: () =>
+        set((state) => ({
+          lowPowerMode: !state.lowPowerMode,
+          lowPowerModeUserSet: true,
+        })),
+
+      syncAutoLowPowerMode: () => {
+        if (!get().lowPowerModeUserSet) {
+          set({ lowPowerMode: detectDefaultLowPowerMode() });
+        }
+      },
     }),
     {
       name: 'fm-ui-preferences',
-      partialize: (state) => ({ theme: state.theme }),
+      partialize: (state) => ({
+        theme: state.theme,
+        lowPowerMode: state.lowPowerMode,
+        lowPowerModeUserSet: state.lowPowerModeUserSet,
+      }),
+      onRehydrateStorage: () => (state) => {
+        if (state && !state.lowPowerModeUserSet) {
+          state.syncAutoLowPowerMode();
+        }
+      },
     }
   )
 );
