@@ -48,6 +48,7 @@ import {
   measureInlineTextAutoWidth,
   isHitResizeHandle as checkHitResizeHandle,
   isHitTextCloseBtn as checkHitTextCloseBtn,
+  isHitTextMoveHandle as checkHitTextMoveHandle,
   findAnnotationAt as locateAnnotationAt,
   renderEditorCanvas,
 } from './image-editor/canvasHelpers';
@@ -1046,6 +1047,9 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
   const isHitTextCloseBtn = (pt: Point, t: TextAnnotation): boolean =>
     checkHitTextCloseBtn(canvasRef.current, pt, t);
 
+  const isHitTextMoveHandle = (pt: Point, t: TextAnnotation): boolean =>
+    checkHitTextMoveHandle(canvasRef.current, pt, t);
+
   const findAnnotationAt = (pt: Point): Annotation | null =>
     locateAnnotationAt(canvasRef.current, annotations, pt);
 
@@ -1083,6 +1087,14 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
           pushState(remaining);
           setSelectedAnnotationId(null);
           toast.success('Đã xóa hộp chữ');
+          return;
+        }
+
+        if (selected && selected.type === 'text' && isHitTextMoveHandle(pt, selected as TextAnnotation)) {
+          setIsDraggingSelected(true);
+          hasDraggedRef.current = false;
+          dragStartPointRef.current = pt;
+          dragOriginalAnnotationRef.current = JSON.parse(JSON.stringify(selected));
           return;
         }
 
@@ -1836,7 +1848,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                 ? 'nwse-resize'
                 : isDraggingSelected
                 ? 'grabbing'
-                : 'text'
+                : 'default'
               : 'crosshair',
         }}
       >
@@ -2160,32 +2172,51 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
               >
                 {toolbarEl}
 
-                {/* Crisp Elevated Double-Contrast Apple Keynote / Figma Frame — 1:1 identical to Canvas Selected Mode */}
+                {/* 100% Pure Transparent Interior + Crisp Apple Blue Border — 1:1 identical to Canvas Selected Mode */}
                 <div
                   ref={inlineFrameRef}
                   style={{ width: boxScreenWidth + 20 }}
-                  onMouseDown={(e) => {
-                    // Allow grabbing the frame border/padding directly to move smoothly
-                    if (e.target === e.currentTarget) {
-                      startInlineDrag(e, 'move');
-                    }
-                  }}
-                  onTouchStart={(e) => {
-                    if (e.target === e.currentTarget) {
-                      startInlineDrag(e, 'move');
-                    }
-                  }}
-                  className="relative z-10 rounded-[8px] border-[1.8px] border-[#007AFF] bg-white/15 shadow-[0_0_0_1.5px_rgba(255,255,255,0.9),0_4px_16px_rgba(0,122,255,0.22)] px-2.5 py-1.5 cursor-grab active:cursor-grabbing"
+                  className="relative z-10 rounded-[8px] border-[1.8px] border-[#007AFF] bg-transparent px-2.5 py-1.5"
                 >
-                  {/* Full-Width Invisible Top-Edge Grab Zone (no clunky bar sticking out!) */}
+                  {/* Dedicated LEFT-Side Apple Vertical Move Handle (14×26px with 6-dot grip) */}
                   <div
                     onMouseDown={(e) => startInlineDrag(e, 'move')}
                     onTouchStart={(e) => startInlineDrag(e, 'move')}
-                    title="Kéo viền trên để di chuyển hộp văn bản"
-                    className="absolute -top-2 inset-x-1 h-3.5 cursor-grab active:cursor-grabbing z-10 touch-none"
-                  />
+                    title="Kéo để di chuyển hộp văn bản"
+                    className="absolute -left-[16px] top-1/2 -translate-y-1/2 w-[14px] h-[26px] rounded-[7px] bg-[#16161b]/92 hover:bg-[#007AFF] border border-white/28 flex items-center justify-center cursor-grab active:cursor-grabbing z-10 touch-none transition-[transform,background-color] duration-150 ease-spring hover:scale-105 active:scale-95"
+                  >
+                    <div className="grid grid-cols-2 gap-[2.5px]">
+                      <span className="w-[2.2px] h-[2.2px] rounded-full bg-white/90" />
+                      <span className="w-[2.2px] h-[2.2px] rounded-full bg-white/90" />
+                      <span className="w-[2.2px] h-[2.2px] rounded-full bg-white/90" />
+                      <span className="w-[2.2px] h-[2.2px] rounded-full bg-white/90" />
+                      <span className="w-[2.2px] h-[2.2px] rounded-full bg-white/90" />
+                      <span className="w-[2.2px] h-[2.2px] rounded-full bg-white/90" />
+                    </div>
+                  </div>
 
-                  {/* Uncontrolled Auto-Growing WYSIWYG Textarea — 100% native Vietnamese Telex/VNI & zero clipping */}
+                  {/* Top-Right Quick-Delete × Button (18px — 1:1 identical to Canvas) */}
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onClick={() => {
+                      if (activeInlineText.id) {
+                        const remaining = annotations.filter((a) => a.id !== activeInlineText.id);
+                        pushState(remaining);
+                      }
+                      setSelectedAnnotationId(null);
+                      setActiveInlineText(null);
+                      setIsInlineColorOpen(false);
+                      toast.success('Đã xóa hộp chữ');
+                    }}
+                    aria-label="Xóa hộp chữ"
+                    title="Xóa hộp chữ"
+                    className="absolute -right-[9px] -top-[9px] w-[18px] h-[18px] rounded-full bg-[#16161b]/92 hover:bg-[#FF453A] border border-white/32 text-white flex items-center justify-center z-10 cursor-pointer transition-[transform,background-color] duration-150 ease-spring hover:scale-110 active:scale-90"
+                  >
+                    <SFXmark size={8.5} />
+                  </button>
+
+                  {/* Uncontrolled Auto-Growing WYSIWYG Textarea — 100% native Vietnamese Telex/VNI & dark-safe cursor */}
                   <textarea
                     key={activeInlineTextIdKey || 'new'}
                     ref={inlineTextareaRef}
@@ -2213,6 +2244,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                     spellCheck={false}
                     style={{
                       color: selectedColor,
+                      caretColor: '#007AFF',
+                      colorScheme: 'light',
                       fontSize: `${computedFontSizePx}px`,
                       fontFamily: selectedFontFamily,
                       textAlign: selectedTextAlign,
@@ -2232,7 +2265,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                           ? `blur(${(textEffects.blurRadius || 0) * canvasScale}px)`
                           : undefined,
                     }}
-                    className="block w-full p-0 m-0 border-0 ring-0 focus:ring-0 focus:outline-none shadow-none bg-transparent resize-none placeholder:text-[#007AFF]/70 placeholder:font-medium overflow-hidden cursor-text"
+                    className="block w-full p-0 m-0 border-0 ring-0 focus:ring-0 focus:outline-none shadow-none bg-transparent resize-none placeholder:text-[#007AFF]/70 placeholder:font-medium overflow-hidden cursor-default"
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !isInlineComposingRef.current) {
                         e.preventDefault();
@@ -2248,12 +2281,12 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                     }}
                   />
 
-                  {/* Single Crisp Elevated Bottom-Right Corner Resize Handle (12px — 1:1 identical to Canvas) */}
+                  {/* Bottom-Right Corner Resize Handle (12px — 1:1 identical to Canvas) */}
                   <div
                     onMouseDown={(e) => startInlineDrag(e, 'resize-xy')}
                     onTouchStart={(e) => startInlineDrag(e, 'resize-xy')}
                     title="Kéo góc để thay đổi chiều rộng và cỡ chữ"
-                    className="absolute -right-[6px] -bottom-[6px] w-3 h-3 rounded-full bg-white border-[2px] border-[#007AFF] shadow-[0_2px_6px_rgba(0,0,0,0.28)] cursor-nwse-resize z-10 touch-none transition-transform duration-150 ease-spring hover:scale-125 active:scale-95"
+                    className="absolute -right-[6px] -bottom-[6px] w-3 h-3 rounded-full bg-white border-[2px] border-[#007AFF] cursor-nwse-resize z-10 touch-none transition-transform duration-150 ease-spring hover:scale-125 active:scale-95"
                   />
                 </div>
               </div>

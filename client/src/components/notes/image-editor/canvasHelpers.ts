@@ -239,11 +239,41 @@ export function isHitResizeHandle(
 }
 
 export function isHitTextCloseBtn(
-  _canvas: HTMLCanvasElement | null,
-  _pt: Point,
-  _t: TextAnnotation
+  canvas: HTMLCanvasElement | null,
+  pt: Point,
+  t: TextAnnotation
 ): boolean {
-  return false;
+  const ctx = canvas?.getContext('2d');
+  if (!ctx) return false;
+  const invScale = getCanvasInvScale(canvas);
+  const padX = 10 * invScale;
+  const padY = 6 * invScale;
+  const { textW } = measureTextBox(ctx, t);
+  const closeX = t.x + textW + padX;
+  const closeY = t.y - padY;
+  return Math.hypot(pt.x - closeX, pt.y - closeY) <= 14 * invScale;
+}
+
+export function isHitTextMoveHandle(
+  canvas: HTMLCanvasElement | null,
+  pt: Point,
+  t: TextAnnotation
+): boolean {
+  const ctx = canvas?.getContext('2d');
+  if (!ctx) return false;
+  const invScale = getCanvasInvScale(canvas);
+  const padX = 10 * invScale;
+  const padY = 6 * invScale;
+  const { textH } = measureTextBox(ctx, t);
+  const boxX = t.x - padX;
+  const boxY = t.y - padY;
+  const boxH = textH + padY * 2;
+  const handleCx = boxX - 9 * invScale;
+  const handleCy = boxY + boxH / 2;
+  return (
+    Math.abs(pt.x - handleCx) <= 12 * invScale &&
+    Math.abs(pt.y - handleCy) <= 18 * invScale
+  );
 }
 
 export function getShapeVisualBounds(shape: ShapeAnnotation): {
@@ -571,43 +601,67 @@ export function renderEditorCanvas(params: {
         const boxH = textH + padY * 2;
         const radius = 8 * invScale;
 
-        // Crisp elevated double-contrast Apple Keynote / Figma frame (identical to inline editing)
-        ctx.save();
-        ctx.shadowColor = 'rgba(0, 122, 255, 0.22)';
-        ctx.shadowBlur = 12 * invScale;
-        ctx.shadowOffsetY = 2 * invScale;
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
-        ctx.beginPath();
-        ctx.roundRect(boxX, boxY, boxW, boxH, radius);
-        ctx.fill();
-        ctx.restore();
-
-        // Crisp white outer contrast halo (keeps frame bright on both dark & light images)
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
-        ctx.lineWidth = 3.5 * invScale;
-        ctx.beginPath();
-        ctx.roundRect(boxX, boxY, boxW, boxH, radius);
-        ctx.stroke();
-
-        // Vibrant Apple Blue primary border
+        // 100% transparent interior — ONLY crisp Apple Blue border outline (zero fill, zero blur)
         ctx.strokeStyle = '#007AFF';
         ctx.lineWidth = 1.8 * invScale;
         ctx.beginPath();
         ctx.roundRect(boxX, boxY, boxW, boxH, radius);
         ctx.stroke();
 
-        // Single crisp bottom-right circular resize handle (12px diameter, elevated)
+        // Dedicated LEFT-side Apple vertical move handle pill (14×26px with 6-dot grip)
+        const gripW = 14 * invScale;
+        const gripH = 26 * invScale;
+        const gripX = boxX - gripW - 2 * invScale;
+        const gripY = boxY + boxH / 2 - gripH / 2;
+        ctx.fillStyle = 'rgba(22, 22, 27, 0.92)';
+        ctx.beginPath();
+        ctx.roundRect(gripX, gripY, gripW, gripH, 7 * invScale);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+        ctx.lineWidth = 1.1 * invScale;
+        ctx.stroke();
+
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+        const dotR = 1.15 * invScale;
+        const colOffsets = [-2.2 * invScale, 2.2 * invScale];
+        const rowOffsets = [-5 * invScale, 0, 5 * invScale];
+        for (const ox of colOffsets) {
+          for (const oy of rowOffsets) {
+            ctx.beginPath();
+            ctx.arc(gripX + gripW / 2 + ox, gripY + gripH / 2 + oy, dotR, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        // Top-right quick-delete × button (18px dark Apple glass circle)
+        const closeX = boxX + boxW;
+        const closeY = boxY;
+        const closeRadius = 9 * invScale;
+        ctx.fillStyle = 'rgba(22, 22, 27, 0.92)';
+        ctx.beginPath();
+        ctx.arc(closeX, closeY, closeRadius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.32)';
+        ctx.lineWidth = 1.2 * invScale;
+        ctx.stroke();
+
+        const crossHalf = 3 * invScale;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+        ctx.lineWidth = 1.6 * invScale;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(closeX - crossHalf, closeY - crossHalf);
+        ctx.lineTo(closeX + crossHalf, closeY + crossHalf);
+        ctx.moveTo(closeX + crossHalf, closeY - crossHalf);
+        ctx.lineTo(closeX - crossHalf, closeY + crossHalf);
+        ctx.stroke();
+
+        // Bottom-right circular resize handle (12px crisp white circle with #007AFF border)
         const handleRadius = 6 * invScale;
-        ctx.save();
-        ctx.shadowColor = 'rgba(0, 0, 0, 0.28)';
-        ctx.shadowBlur = 5 * invScale;
-        ctx.shadowOffsetY = 1.5 * invScale;
         ctx.fillStyle = '#FFFFFF';
         ctx.beginPath();
         ctx.arc(boxX + boxW, boxY + boxH, handleRadius, 0, Math.PI * 2);
         ctx.fill();
-        ctx.restore();
-
         ctx.strokeStyle = '#007AFF';
         ctx.lineWidth = 2 * invScale;
         ctx.beginPath();
