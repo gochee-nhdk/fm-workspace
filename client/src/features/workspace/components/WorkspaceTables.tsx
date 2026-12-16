@@ -198,9 +198,10 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
 
     const handleTbodyPointerDown = useCallback(
       (e: React.PointerEvent<HTMLTableSectionElement>) => {
-        if (!onPointerDownRow || e.pointerType === 'mouse') return;
+        if (!onPointerDownRow) return;
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
         const target = e.target as HTMLElement | null;
-        const handle = target?.closest('[title*="Kéo thả"]');
+        const handle = target?.closest('[data-drag-handle="true"], [title*="Kéo thả"]');
         if (!handle) return;
         const rowId = handle.closest('tr')?.getAttribute('data-row-id');
         if (rowId) onPointerDownRow(rowId, e);
@@ -212,7 +213,7 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
       (e: React.TouchEvent<HTMLTableSectionElement>) => {
         if (!onTouchStartRow) return;
         const target = e.target as HTMLElement | null;
-        const handle = target?.closest('[title*="Kéo thả"]');
+        const handle = target?.closest('[data-drag-handle="true"], [title*="Kéo thả"]');
         if (!handle) return;
         const rowId = handle.closest('tr')?.getAttribute('data-row-id');
         if (rowId) onTouchStartRow(rowId, e);
@@ -263,8 +264,8 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
               </div>
             ) : (
               <>
-                {/* Mobile Card Layout (< 768px) — zero horizontal table scroll */}
-                <div className="md:hidden divide-y divide-black/[0.06] dark:divide-white/[0.08]">
+                {/* Mobile/Tablet Card Layout (< 1024px) — zero horizontal table scroll */}
+                <div className="lg:hidden divide-y divide-black/[0.06] dark:divide-white/[0.08]">
                   {loading ? (
                     <div className="p-4 space-y-3">
                       {[1, 2, 3].map((k) => (
@@ -369,8 +370,8 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
                   )}
                 </div>
 
-                {/* Desktop Table Layout (>= 768px) */}
-                <div className="hidden md:block overflow-x-auto scrollbar-thin smooth-scroll-120 overscroll-y-auto">
+                {/* Desktop Table Layout (>= 1024px) */}
+                <div className="hidden lg:block overflow-x-auto scrollbar-thin smooth-scroll-120 overscroll-y-auto">
                   <table
                     role="grid"
                     aria-label="Bảng Quick Links"
@@ -466,8 +467,8 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
               </div>
             ) : (
               <>
-                {/* Mobile Card Layout (< 768px) */}
-                <div className="md:hidden divide-y divide-black/[0.06] dark:divide-white/[0.08]">
+                {/* Mobile/Tablet Card Layout (< 1024px) */}
+                <div className="lg:hidden divide-y divide-black/[0.06] dark:divide-white/[0.08]">
                   {loading ? (
                     <div className="p-4 space-y-3">
                       {[1, 2, 3].map((k) => (
@@ -576,8 +577,8 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
                   )}
                 </div>
 
-                {/* Desktop Table Layout (>= 768px) */}
-                <div className="hidden md:block overflow-x-auto scrollbar-thin smooth-scroll-120 overscroll-y-auto">
+                {/* Desktop Table Layout (>= 1024px) */}
+                <div className="hidden lg:block overflow-x-auto scrollbar-thin smooth-scroll-120 overscroll-y-auto">
                   <table
                     role="grid"
                     aria-label="Bảng Tài khoản & Phần mềm"
@@ -674,8 +675,8 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
               </div>
             ) : (
               <>
-                {/* Mobile Card Layout (< 768px) */}
-                <div className="md:hidden divide-y divide-black/[0.06] dark:divide-white/[0.08]">
+                {/* Mobile/Tablet Card Layout (< 1024px) */}
+                <div className="lg:hidden divide-y divide-black/[0.06] dark:divide-white/[0.08]">
                   {loading ? (
                     <div className="p-4 space-y-3">
                       {[1, 2, 3].map((k) => (
@@ -764,8 +765,8 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
                   )}
                 </div>
 
-                {/* Desktop Table Layout (>= 768px) */}
-                <div className="hidden md:block overflow-x-auto scrollbar-thin smooth-scroll-120 overscroll-y-auto">
+                {/* Desktop Table Layout (>= 1024px) */}
+                <div className="hidden lg:block overflow-x-auto scrollbar-thin smooth-scroll-120 overscroll-y-auto">
                   <table
                     role="grid"
                     aria-label="Bảng Danh mục Cửa hàng"

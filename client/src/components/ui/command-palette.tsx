@@ -641,7 +641,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         <div
           role="tablist"
           aria-label="Lọc danh mục tìm kiếm"
-          className="flex items-center gap-1.5 px-4 py-2 border-b border-black/[0.04] dark:border-white/[0.06] bg-black/[0.01] dark:bg-white/[0.02] overflow-x-auto scrollbar-none text-[12px]"
+          className="flex items-center gap-1.5 pl-4 pr-6 sm:px-4 py-2 border-b border-black/[0.04] dark:border-white/[0.06] bg-black/[0.01] dark:bg-white/[0.02] overflow-x-auto scrollbar-none text-[12px] touch-pan-x"
         >
           {[
             { id: 'all' as FilterCategory, label: 'Tất cả', count: counts.all },

@@ -181,8 +181,9 @@ export function useTableDragAndDrop(
   }, [resetDragState]);
 
   const handlePointerDown = useCallback((id: string, e: React.PointerEvent) => {
-    // Only engage custom pointer drag for touch/pen so desktop HTML5 drag stays native
-    if (e.pointerType === 'mouse') return;
+    // Engage unified pointer drag for primary mouse button, touch, and pen
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.preventDefault();
     pointerActiveRef.current = true;
     pointerIdRef.current = e.pointerId;
     draggedIdRef.current = id;

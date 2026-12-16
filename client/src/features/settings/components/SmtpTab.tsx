@@ -173,7 +173,7 @@ export const SmtpTab: React.FC = React.memo(() => {
         </div>
 
         <p className="text-[13px] text-[#86868b] dark:text-[#a1a1a6] leading-relaxed">
-          Hệ thống sử dụng máy chủ SMTP của Google để gửi thông báo nhắc việc và email trực tiếp đến hòm thư của bạn. Bạn có thể thay đổi hoặc gỡ bỏ tài khoản gửi email bất kỳ lúc nào bên dưới.
+          Hệ thống sử dụng máy chủ SMTP của Google để gửi thông báo nhắc việc và email trực tiếp đến hòm thư của bạn. Thông tin cấu hình chỉ lưu cục bộ trên trình duyệt này — hãy bấm <strong>Gỡ tài khoản</strong> nếu sử dụng trên máy tính dùng chung.
         </p>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -209,7 +209,7 @@ export const SmtpTab: React.FC = React.memo(() => {
                 type={showSmtpPassword ? 'text' : 'password'}
                 placeholder={
                   smtpStatus.configured
-                    ? 'Đã lưu (để trống để giữ nguyên, hoặc nhập 16 ký tự mới)'
+                    ? 'Đã lưu (để trống để giữ nguyên)'
                     : '16 ký tự (vd: abcd efgh ijkl mnop)'
                 }
                 value={smtpPassword}

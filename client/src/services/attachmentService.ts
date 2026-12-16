@@ -132,18 +132,21 @@ export const attachmentService = {
   },
 
   /**
-   * Retrieves an attachment by ID from IndexedDB with fresh reliable Blob URL generation.
+   * Retrieves an attachment by ID from IndexedDB, reusing cached Blob URLs to prevent memory leaks.
    */
   async getAttachment(id: string): Promise<{ blob: Blob; url: string; name: string; size: number; sizeStr?: string } | null> {
     try {
       const res = await this.getAttachmentBlob(id);
       if (!res) return null;
 
-      // Always create a fresh Blob URL for guaranteed freshness and zero revocation collisions
-      const freshUrl = URL.createObjectURL(res.blob);
+      let cachedUrl = objectUrlCache.get(id);
+      if (!cachedUrl) {
+        cachedUrl = URL.createObjectURL(res.blob);
+        objectUrlCache.set(id, cachedUrl);
+      }
       return {
         blob: res.blob,
-        url: freshUrl,
+        url: cachedUrl,
         name: res.name,
         size: res.size,
         sizeStr: res.sizeStr,

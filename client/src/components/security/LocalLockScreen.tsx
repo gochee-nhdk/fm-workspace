@@ -127,12 +127,11 @@ export const LocalLockScreen: React.FC = () => {
         } catch (_) {}
       }
 
-      // Tactile reset: keep red indicator during shake, then clear for next attempt
+      // Tactile reset: stop shake and clear digits, but keep error message visible until next keystroke
       if (resetErrorTimerRef.current) clearTimeout(resetErrorTimerRef.current);
       resetErrorTimerRef.current = setTimeout(() => {
         setPin('');
         setIsShaking(false);
-        setIsError(false);
         setIsVerifying(false);
         resetErrorTimerRef.current = null;
         if (recoveryMode === 'none') {
@@ -241,7 +240,11 @@ export const LocalLockScreen: React.FC = () => {
                 Tạm khóa do nhập sai {failedAttempts} lần. Thử lại sau {formatLockoutCountdown(lockoutRemainingSec)}
               </span>
             ) : isError ? (
-              <span className="text-rose-500 font-medium">Mã PIN không chính xác! Vui lòng thử lại</span>
+              <span className="text-rose-500 font-medium">
+                {failedAttempts > 0 && failedAttempts < 3
+                  ? `Mã PIN không chính xác! Còn ${3 - failedAttempts} lần thử trước khi tạm khóa`
+                  : 'Mã PIN không chính xác! Vui lòng thử lại'}
+              </span>
             ) : isVerifying ? (
               <span className="text-[#0071e3] dark:text-[#2997ff] font-medium">Đang xác thực mã PIN...</span>
             ) : (

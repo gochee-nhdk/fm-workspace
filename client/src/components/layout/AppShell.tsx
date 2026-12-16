@@ -30,6 +30,7 @@ import { useAppleTabSpring, motionTokens } from '@/lib/motion';
 import { useAnimatedPresence } from '@/hooks/useAnimatedPresence';
 import { useSecurityStore } from '@/stores/security-store';
 import { LocalLockScreen } from '@/components/security/LocalLockScreen';
+import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import { cn } from '@/lib/utils';
 
 const navItems = [
@@ -586,9 +587,11 @@ export const AppShell: React.FC = () => {
       />
 
       {/* Quick Note Floating Capsule & Interactive Window (120fps Lazy-loaded) */}
-      <React.Suspense fallback={null}>
-        <QuickNoteWindow />
-      </React.Suspense>
+      <ErrorBoundary compact fallbackTitle="Cửa sổ Ghi chú nhanh gặp sự cố">
+        <React.Suspense fallback={null}>
+          <QuickNoteWindow />
+        </React.Suspense>
+      </ErrorBoundary>
       <QuickNoteFloatingButton />
 
       {/* Local Privacy Screen Shield */}

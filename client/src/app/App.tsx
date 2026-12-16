@@ -3,6 +3,7 @@ import toast, { Toaster, resolveValue } from 'react-hot-toast';
 import { Suspense, useEffect, useRef } from 'react';
 import { SFCheckmarkCircleFill, SFExclamationmarkCircle, SFInfoCircle, SFArrowClockwise } from 'sf-symbols-lib';
 import { Analytics } from '@vercel/analytics/react';
+import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import RoutesConfig from './routes';
 import { useUiStore, resolveTheme } from '@/stores/ui-store';
 import { useNoteStore } from '@/stores/note-store';
@@ -124,10 +125,12 @@ export default function App() {
       <ThemeSync />
       <LowPowerSync />
       <WorkspaceDataBootstrap />
-      <Suspense fallback={null}>
-        <RoutesConfig />
-      </Suspense>
-      <Analytics />
+      <ErrorBoundary>
+        <Suspense fallback={null}>
+          <RoutesConfig />
+        </Suspense>
+      </ErrorBoundary>
+      {import.meta.env.VITE_ENABLE_VERCEL_ANALYTICS === 'true' && <Analytics />}
       <Toaster
           position="bottom-center"
           gutter={6}

@@ -53,14 +53,7 @@ export const LinkTableRow = React.memo<LinkTableRowProps>(({
 
   return (
     <tr
-      draggable={true}
-      onDragStart={(e) => {
-        if (!dragHandlePressedRef.current) {
-          e.preventDefault();
-          return;
-        }
-        onDragStart(item.id, e);
-      }}
+      draggable={false}
       onDragOver={(e) => onDragOver(item.id, e)}
       onDragLeave={(e) => onDragLeave(item.id, e)}
       onDrop={(e) => onDrop(item.id, e)}

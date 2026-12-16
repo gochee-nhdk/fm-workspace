@@ -1474,22 +1474,13 @@ tbody td {
 .apple-toaster-container {
   pointer-events: none !important;
   position: fixed !important;
-  top: 76px !important;
-  right: 24px !important;
-  bottom: auto !important;
-  left: auto !important;
   z-index: 99999 !important;
-  width: auto !important;
-  max-width: calc(100vw - 48px) !important;
-  display: flex !important;
-  flex-direction: column !important;
-  align-items: flex-end !important;
+  max-width: calc(100vw - 24px) !important;
   margin: 0 !important;
 }
 
 @media (max-width: 640px) {
   .apple-toaster-container {
-    top: 16px !important;
     left: 12px !important;
     right: 12px !important;
     max-width: calc(100vw - 24px) !important;
@@ -2861,6 +2852,14 @@ html[data-low-power="true"] [role="dialog"] > div:last-child {
 
 html[data-low-power="true"] .sticky-liquid-header {
   background-color: #f8f9fc !important;
+}
+
+html[data-low-power="true"] [aria-label="Màn hình khóa ứng dụng"] {
+  background-color: rgba(242, 243, 247, 0.98) !important;
+}
+
+html.dark[data-low-power="true"] [aria-label="Màn hình khóa ứng dụng"] {
+  background-color: rgba(12, 12, 16, 0.98) !important;
 }
 
 html.dark[data-low-power="true"] .glass-material,

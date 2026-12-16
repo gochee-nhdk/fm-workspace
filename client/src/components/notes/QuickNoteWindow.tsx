@@ -4770,7 +4770,8 @@ export const QuickNoteWindow: React.FC = () => {
                     title="Công cụ AI soạn thảo & xử lý văn bản"
                   >
                     <SFWandAndSparkles size={11.5} className="text-[#0071e3] dark:text-[#2997ff]" />
-                    <span>Writing Tools</span>
+                    <span className="hidden sm:inline">Writing Tools</span>
+                    <span className="sm:hidden">AI</span>
                     <SFChevronDown size={10} className={`transition-transform duration-150 ${showCompactAiMenu ? 'rotate-180' : ''}`} />
                   </button>
 
@@ -4984,6 +4985,8 @@ export const QuickNoteWindow: React.FC = () => {
                                 ? 'bg-[#34c759] dark:bg-[#30d158] text-white shadow-xs border-transparent'
                                 : 'border-[1.5px] border-black/30 dark:border-white/35 hover:border-[#0071e3] dark:hover:border-[#2997ff] bg-transparent hover:bg-black/[0.03] dark:hover:bg-white/[0.05]'
                             }`}
+                            role="checkbox"
+                            aria-checked={row.completed}
                             title={row.completed ? 'Đánh dấu chưa xong' : 'Đánh dấu đã hoàn thành'}
                             aria-label={row.completed ? 'Đánh dấu chưa xong' : 'Đánh dấu đã hoàn thành'}
                           >

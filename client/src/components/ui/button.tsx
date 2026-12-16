@@ -69,10 +69,10 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
     };
 
     const sizes = {
-      sm: 'text-[13px] px-3.5 py-1.5 h-8 gap-1.5',
-      md: 'text-[14px] px-4.5 py-2 h-9.5 gap-2',
+      sm: 'text-[13px] px-3.5 py-1.5 min-h-[40px] sm:min-h-0 sm:h-8 gap-1.5',
+      md: 'text-[14px] px-4.5 py-2 min-h-[42px] sm:min-h-0 sm:h-9.5 gap-2',
       lg: 'text-[16px] px-6 py-2.5 h-11 gap-2.5',
-      icon: 'w-9 h-9 p-0 rounded-full',
+      icon: 'w-10 h-10 sm:w-9 sm:h-9 p-0 rounded-full',
     };
 
     const contentGaps = {

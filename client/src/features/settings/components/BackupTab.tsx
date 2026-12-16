@@ -196,7 +196,9 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
       async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
         if (!file) return;
-        e.target.value = '';
+        try {
+          e.target.value = '';
+        } catch (_) {}
 
         if (!file.name.endsWith('.fmbackup')) {
           toast.error('Vui lòng chọn file có đuôi .fmbackup hợp lệ.');
@@ -385,6 +387,8 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
             <input
               ref={backupFileInputRef}
               type="file"
+              name="fmbackup-file-upload"
+              autoComplete="off"
               accept=".fmbackup,application/json"
               className="sr-only"
               onChange={handleImportFMBackup}
