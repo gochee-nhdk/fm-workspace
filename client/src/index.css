@@ -1469,14 +1469,14 @@ tbody td {
 }
 
 /* ==========================================================================
-   Apple macOS 27 & iOS Liquid Glass Notification Banner (Top-Right HUD)
+   Apple macOS 27 & iOS Liquid Glass Notification Banner (Top-Center Dynamic HUD)
    ========================================================================== */
 .apple-toaster-container {
   pointer-events: none !important;
   position: fixed !important;
   z-index: 99999 !important;
   max-width: calc(100vw - 24px) !important;
-  margin: 0 !important;
+  margin: 0 auto !important;
 }
 
 @media (max-width: 640px) {
@@ -1497,7 +1497,7 @@ tbody td {
   min-width: 280px;
   max-width: min(92vw, 440px);
   flex-shrink: 0;
-  margin: 0 0 0 auto;
+  margin: 0 auto;
   background: rgba(255, 255, 255, 0.90);
   backdrop-filter: blur(20px) saturate(180%);
   -webkit-backdrop-filter: blur(20px) saturate(180%);
@@ -2223,15 +2223,15 @@ tbody td {
    Apple Dynamic Island Toast Spring Keyframes — 120fps Liquid Physics
    ========================================================================== */
 
-/* Entry: slides in from right with spring overshoot — pure GPU composited 120fps */
+/* Entry: drops down from top-center like Apple Dynamic Island — pure GPU composited 120fps */
 @keyframes appleToastSpringEnter {
   0% {
     opacity: 0;
-    transform: translate3d(24px, -4px, 0) scale(0.96);
+    transform: translate3d(0, -18px, 0) scale(0.94);
   }
   60% {
     opacity: 1;
-    transform: translate3d(-2px, 0.5px, 0) scale(1.008);
+    transform: translate3d(0, 2px, 0) scale(1.012);
   }
   100% {
     opacity: 1;
@@ -2239,7 +2239,7 @@ tbody td {
   }
 }
 
-/* Exit: retreats to right with quick acceleration — pure GPU composited */
+/* Exit: glides smoothly back upward — pure GPU composited */
 @keyframes appleToastSpringExit {
   0% {
     opacity: 1;
@@ -2247,7 +2247,7 @@ tbody td {
   }
   100% {
     opacity: 0;
-    transform: translate3d(20px, -4px, 0) scale(0.96);
+    transform: translate3d(0, -14px, 0) scale(0.95);
   }
 }
 

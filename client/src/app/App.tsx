@@ -128,11 +128,11 @@ export default function App() {
       </ErrorBoundary>
       {import.meta.env.VITE_ENABLE_VERCEL_ANALYTICS === 'true' && <Analytics />}
       <Toaster
-          position="bottom-center"
-          gutter={6}
+          position="top-center"
+          gutter={8}
           containerClassName="apple-toaster-container"
           containerStyle={{
-            bottom: 'calc(env(safe-area-inset-bottom, 0px) + 20px)',
+            top: 'calc(env(safe-area-inset-top, 0px) + 14px)',
             zIndex: 99999,
           }}
           toastOptions={{
