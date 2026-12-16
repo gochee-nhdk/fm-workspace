@@ -66,6 +66,9 @@ export const UnifiedWorkspacePage: React.FC = () => {
     handleDragLeave,
     handleDrop,
     handleDragEnd,
+    handlePointerDown,
+    handleTouchStart,
+    handleKeyboardReorder,
   } = useTableDragAndDrop(activeTab, handleReorder);
 
   // Search & Filter
@@ -497,6 +500,9 @@ export const UnifiedWorkspacePage: React.FC = () => {
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
           onDragEnd={handleDragEnd}
+          onPointerDownRow={handlePointerDown}
+          onTouchStartRow={handleTouchStart}
+          onKeyboardReorder={handleKeyboardReorder}
           copiedKey={copiedKey}
           onCopy={handleCopy}
           showPasswordMap={showPasswordMap}
