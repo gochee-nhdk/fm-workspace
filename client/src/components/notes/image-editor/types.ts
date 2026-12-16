@@ -90,11 +90,9 @@ export const PRESET_COLORS = [
 ];
 
 export const FONT_FAMILIES = [
-  { label: 'San Francisco (Hệ thống)', value: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' },
-  { label: 'New York (Serif)', value: 'Georgia, Cambria, "Times New Roman", serif' },
-  { label: 'SF Mono (Mã lệnh)', value: '"SF Mono", Menlo, Monaco, Consolas, monospace' },
-  { label: 'Caveat (Viết tay)', value: 'cursive, "Brush Script MT", sans-serif' },
-  { label: 'Be Vietnam Pro', value: '"Be Vietnam Pro", sans-serif' },
-  { label: 'Roboto', value: 'Roboto, sans-serif' },
-  { label: 'Dancing Script', value: '"Dancing Script", cursive, sans-serif' },
+  { label: 'SF Pro Display (Apple)', value: '"SF Pro Display", "SF Pro Text", "SF Pro", -apple-system, BlinkMacSystemFont, sans-serif' },
+  { label: 'SF Pro Text (Gọn nhẹ)', value: '"SF Pro Text", "SF Pro", -apple-system, BlinkMacSystemFont, sans-serif' },
+  { label: 'New York (Serif)', value: '"New York", Georgia, Cambria, "Times New Roman", serif' },
+  { label: 'SF Mono (Mã lệnh)', value: '"SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace' },
+  { label: 'Chữ viết tay (Script)', value: '"Snell Roundhand", "Segoe Script", "Brush Script MT", cursive' },
 ];

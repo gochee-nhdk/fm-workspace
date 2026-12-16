@@ -81,22 +81,22 @@ export const ImageEditorHeader: React.FC<ImageEditorHeaderProps> = React.memo(
     const displayTitle = formatEditorTitle(imageName);
 
     return (
-      <header className="h-14 sm:h-16 grid grid-cols-3 items-center px-3 sm:px-6 border-b border-white/10 shrink-0 z-30">
+      <header className="h-14 sm:h-16 grid grid-cols-3 items-center px-3 sm:px-6 bg-[#0d0d11]/75 backdrop-blur-2xl border-b border-white/[0.08] shrink-0 z-30 antialiased">
         <div className="flex items-center gap-2.5 min-w-0 justify-self-start">
-          <div className="w-8 h-8 rounded-full bg-white/10 text-white flex items-center justify-center shrink-0">
-            <SFPhoto size={16} />
+          <div className="w-8 h-8 rounded-full bg-white/[0.09] border border-white/[0.1] text-white/90 flex items-center justify-center shrink-0">
+            <SFPhoto size={15} />
           </div>
           <div className="min-w-0">
-            <h3 className="text-[13.5px] font-semibold text-white truncate max-w-[180px] sm:max-w-xs">
+            <h3 className="text-[13.5px] font-semibold tracking-[-0.015em] text-white truncate max-w-[180px] sm:max-w-xs leading-snug">
               {displayTitle}
             </h3>
-            <p className="text-[11px] text-white/60">
+            <p className="text-[11px] font-medium text-white/55 tabular-nums tracking-[-0.005em] truncate">
               {naturalSize.w} × {naturalSize.h}px • {imageSize ? formatFileSize(imageSize) : 'Ảnh ghi chú'} • {annotationCount} chú thích
             </p>
           </div>
         </div>
 
-        <div className="justify-self-center flex items-center gap-1 sm:gap-1.5 px-2.5 py-1 rounded-full bg-white/10 border border-white/15 backdrop-blur-xl shadow-xs">
+        <div className="justify-self-center flex items-center gap-1 sm:gap-1.5 px-2 py-1 rounded-full bg-[#16161b]/85 border border-white/[0.12] backdrop-blur-2xl shadow-[0_8px_24px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.12)]">
           <button
             type="button"
             onClick={onUndo}
