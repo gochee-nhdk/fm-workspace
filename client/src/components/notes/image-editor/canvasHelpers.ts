@@ -240,6 +240,42 @@ export function isHitTextCloseBtn(
   return Math.hypot(pt.x - closeX, pt.y - closeY) <= 14 * invScale;
 }
 
+export function getShapeVisualBounds(shape: ShapeAnnotation): {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+} {
+  const rawX = Math.min(shape.startX, shape.endX);
+  const rawY = Math.min(shape.startY, shape.endY);
+  const rawW = Math.abs(shape.endX - shape.startX);
+  const rawH = Math.abs(shape.endY - shape.startY);
+  const halfStroke = (shape.strokeWidth || 0) / 2;
+
+  if (shape.shapeVariant === 'star') {
+    const cx = rawX + rawW / 2;
+    const cy = rawY + rawH / 2;
+    const outerR = Math.min(rawW, rawH) / 2;
+    // Exact tight visual bounds of a 5-pointed star oriented with top vertex at -90°
+    const halfW = outerR * Math.sin((2 * Math.PI) / 5); // outerR * 0.9511
+    const topExtent = outerR;
+    const bottomExtent = outerR * Math.cos(Math.PI / 5); // outerR * 0.8090
+    return {
+      x: cx - halfW - halfStroke,
+      y: cy - topExtent - halfStroke,
+      w: halfW * 2 + halfStroke * 2,
+      h: topExtent + bottomExtent + halfStroke * 2,
+    };
+  }
+
+  return {
+    x: rawX - halfStroke,
+    y: rawY - halfStroke,
+    w: rawW + halfStroke * 2,
+    h: rawH + halfStroke * 2,
+  };
+}
+
 export function findAnnotationAt(
   canvas: HTMLCanvasElement | null,
   annotations: Annotation[],
@@ -257,16 +293,12 @@ export function findAnnotationAt(
         }
       }
     } else if (a.type === 'rect') {
-      const shape = a as ShapeAnnotation;
-      const minX = Math.min(shape.startX, shape.endX);
-      const maxX = Math.max(shape.startX, shape.endX);
-      const minY = Math.min(shape.startY, shape.endY);
-      const maxY = Math.max(shape.startY, shape.endY);
+      const bounds = getShapeVisualBounds(a as ShapeAnnotation);
       if (
-        pt.x >= minX - threshold &&
-        pt.x <= maxX + threshold &&
-        pt.y >= minY - threshold &&
-        pt.y <= maxY + threshold
+        pt.x >= bounds.x - threshold &&
+        pt.x <= bounds.x + bounds.w + threshold &&
+        pt.y >= bounds.y - threshold &&
+        pt.y <= bounds.y + bounds.h + threshold
       ) {
         return a;
       }
@@ -494,13 +526,16 @@ export function renderEditorCanvas(params: {
 
       if (item.type === 'rect') {
         ctx.setLineDash([5 * invScale, 5 * invScale]);
-        const s = item as ShapeAnnotation;
-        ctx.strokeRect(
-          Math.min(s.startX, s.endX) - pad,
-          Math.min(s.startY, s.endY) - pad,
-          Math.abs(s.endX - s.startX) + pad * 2,
-          Math.abs(s.endY - s.startY) + pad * 2
+        const bounds = getShapeVisualBounds(item as ShapeAnnotation);
+        ctx.beginPath();
+        ctx.roundRect(
+          bounds.x - pad,
+          bounds.y - pad,
+          bounds.w + pad * 2,
+          bounds.h + pad * 2,
+          6 * invScale
         );
+        ctx.stroke();
       } else if (item.type === 'text') {
         const t = item as TextAnnotation;
         const { textW, textH } = measureTextBox(ctx, t);
