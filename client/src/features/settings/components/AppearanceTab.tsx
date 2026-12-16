@@ -1,5 +1,6 @@
 import React, { useRef } from 'react';
 import { SFSunMaxFill, SFMoonFill, SFPaintpalette, SFClock, SFDesktopcomputer } from '@/components/ui/AppleIcon';
+import { AppleSwitch } from '@/components/ui/AppleCheckbox';
 import { useUiStore, resolveTheme } from '@/stores/ui-store';
 import { toggleThemeWithIris } from '@/lib/themeTransition';
 import { useAppleTabSpring } from '@/lib/motion';
@@ -99,6 +100,8 @@ export const ThemeSegmentedControl: React.FC = React.memo(() => {
 
 export const AppearanceTab: React.FC = React.memo(() => {
   const theme = useUiStore((s) => s.theme);
+  const lowPowerMode = useUiStore((s) => s.lowPowerMode);
+  const setLowPowerMode = useUiStore((s) => s.setLowPowerMode);
 
   return (
     <div className="space-y-6">
@@ -132,6 +135,36 @@ export const AppearanceTab: React.FC = React.memo(() => {
         <p className="text-[12px] text-[#86868b] dark:text-[#a1a1a6] flex items-center gap-1.5">
           <span className="w-1.5 h-1.5 rounded-full bg-[#0071e3] dark:bg-[#2997ff]" />
           Tùy chọn giao diện được lưu tự động và nhớ qua các lần tải lại trang.
+        </p>
+      </div>
+
+      {/* Low-Power Mode / Reduced Effects Card */}
+      <div className="glass-material rounded-[22px] p-6 shadow-xs space-y-3">
+        <div className="flex items-center justify-between gap-4">
+          <div className="min-w-0">
+            <h3 className="text-[15px] font-semibold text-[#1d1d1f] dark:text-white">
+              Chế độ máy yếu
+            </h3>
+            <p className="text-[13px] text-[#86868b] dark:text-[#a1a1a6] mt-0.5">
+              Tắt hiệu ứng làm mờ kính (backdrop-blur) và lớp nền ánh sáng để giảm tải GPU, tiết kiệm pin và mượt hơn trên thiết bị cấu hình thấp.
+            </p>
+          </div>
+          <AppleSwitch
+            checked={lowPowerMode}
+            onChange={setLowPowerMode}
+            activeColor="green"
+            title="Bật hoặc tắt Chế độ máy yếu"
+          />
+        </div>
+        <p className="text-[12px] text-[#86868b] dark:text-[#a1a1a6] flex items-center gap-1.5">
+          <span
+            className={`w-1.5 h-1.5 rounded-full ${
+              lowPowerMode ? 'bg-emerald-500' : 'bg-[#86868b]'
+            }`}
+          />
+          {lowPowerMode
+            ? 'Đang bật Chế độ máy yếu — ưu tiên hiệu năng & tiết kiệm pin.'
+            : 'Tự động kích hoạt khi hệ điều hành bật Reduce Motion hoặc máy có ≤ 4 nhân CPU.'}
         </p>
       </div>
     </div>

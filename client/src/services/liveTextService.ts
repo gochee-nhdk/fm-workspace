@@ -54,6 +54,7 @@ const MAX_UPSCALE_EDGE = 960;
 const MAX_REFINE_LINES = 200;
 const WORKER_INIT_TIMEOUT_MS = 20000;
 const RECOGNIZE_TIMEOUT_MS = 25000;
+const WORKER_IDLE_TIMEOUT_MS = 60_000;
 
 const MIN_WORD_CONFIDENCE = 45;
 const MIN_LINE_CONFIDENCE = 45;
@@ -77,6 +78,26 @@ const memoryCache = new Map<string, LiveTextResult>();
 let workerPromise: Promise<TesseractWorker> | null = null;
 let workerQueue: Promise<unknown> = Promise.resolve();
 let dbPromise: Promise<IDBDatabase | null> | null = null;
+let activeWorkerJobs = 0;
+let idleTerminateTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearIdleTerminateTimer(): void {
+  if (idleTerminateTimer !== null) {
+    clearTimeout(idleTerminateTimer);
+    idleTerminateTimer = null;
+  }
+}
+
+function scheduleIdleWorkerTermination(): void {
+  clearIdleTerminateTimer();
+  if (!workerPromise || activeWorkerJobs > 0) return;
+  idleTerminateTimer = setTimeout(() => {
+    idleTerminateTimer = null;
+    if (activeWorkerJobs === 0 && workerPromise) {
+      void terminateLiveTextWorker();
+    }
+  }, WORKER_IDLE_TIMEOUT_MS);
+}
 
 function createAbortError(): Error {
   if (typeof DOMException !== 'undefined') {
@@ -380,12 +401,18 @@ async function getOrCreateWorker(): Promise<TesseractWorker> {
  */
 export function warmupLiveTextWorker(): void {
   if (typeof window === 'undefined' || typeof Worker === 'undefined') return;
-  void getOrCreateWorker().catch(() => {
-    // Will retry cleanly when user opens an image
-  });
+  clearIdleTerminateTimer();
+  void getOrCreateWorker()
+    .then(() => {
+      scheduleIdleWorkerTermination();
+    })
+    .catch(() => {
+      // Will retry cleanly when user opens an image
+    });
 }
 
 export async function terminateLiveTextWorker(): Promise<void> {
+  clearIdleTerminateTimer();
   const current = workerPromise;
   workerPromise = null;
   if (!current) return;
@@ -398,9 +425,19 @@ export async function terminateLiveTextWorker(): Promise<void> {
 }
 
 function enqueueWorkerTask<T>(task: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  clearIdleTerminateTimer();
+  activeWorkerJobs += 1;
+
   const run = async (): Promise<T> => {
-    if (signal?.aborted) throw createAbortError();
-    return task();
+    try {
+      if (signal?.aborted) throw createAbortError();
+      return await task();
+    } finally {
+      activeWorkerJobs = Math.max(0, activeWorkerJobs - 1);
+      if (activeWorkerJobs === 0) {
+        scheduleIdleWorkerTermination();
+      }
+    }
   };
 
   const next = workerQueue.then(run, run);

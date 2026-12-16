@@ -13,7 +13,6 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { CloseButton } from '@/components/ui/close-button';
 import { AppleLiquidDialog } from '@/components/ui/AppleLiquidDialog';
-import { excelService } from '@/services/excelService';
 import { ImportPreviewResult, DuplicateStrategy } from '@/types/workspace';
 import toast from 'react-hot-toast';
 
@@ -64,6 +63,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
     try {
       setLoading(true);
       setSelectedFile(file);
+      const { excelService } = await import('@/services/excelService');
       const preview = await excelService.generateImportPreview(file);
       setPreviewData(preview);
       setStep('preview');
@@ -107,6 +107,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
 
     try {
       const sheetName = previewData.sheets[sheetIndex].sheetName;
+      const { excelService } = await import('@/services/excelService');
       const updatedSheet = await excelService.reanalyzeSheet(selectedFile, sheetName, newDataset);
 
       const updatedSheets = [...previewData.sheets];
@@ -132,6 +133,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
       setStep('importing');
       setLoading(true);
 
+      const { excelService } = await import('@/services/excelService');
       const result = await excelService.executeImport(previewData.sheets, duplicateStrategy);
 
       const totalImported =

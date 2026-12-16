@@ -6,50 +6,40 @@ import { fileURLToPath } from 'url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-console.log('=== MOTION GUARDIAN & ALWAYS-ON ANIMATION TESTS ===');
+console.log('=== WCAG REDUCED-MOTION & LOW-POWER MODE TESTS ===');
 
-// 1. Verify index.css no longer collapses animations to 0.01ms under prefers-reduced-motion
+// 1. Verify index.css restores WCAG 2.2 SC 2.3.3 @media (prefers-reduced-motion: reduce)
 const indexCss = fs.readFileSync(path.resolve(__dirname, '../index.css'), 'utf8');
 assert.ok(
-  !/prefers-reduced-motion\s*:\s*reduce[\s\S]*?animation-duration\s*:\s*0\.01ms/i.test(indexCss),
-  'index.css must NOT contain prefers-reduced-motion 0.01ms override'
+  /@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)[\s\S]*?animation-duration\s*:\s*0\.01ms/i.test(indexCss),
+  'index.css must contain @media (prefers-reduced-motion: reduce) collapsing animations to 0.01ms'
 );
-console.log('[PASS] 1. index.css does not disable animations under prefers-reduced-motion');
+console.log('[PASS] 1. index.css restores @media (prefers-reduced-motion: reduce) for WCAG 2.2 SC 2.3.3');
 
-// 2. Verify LiveTextOverlay.tsx no longer disables scan beam under prefers-reduced-motion
-const liveTextOverlay = fs.readFileSync(
-  path.resolve(__dirname, '../components/notes/LiveTextOverlay.tsx'),
-  'utf8'
+// 2. Verify index.css disables backdrop-filter and hides ambient layers under data-low-power="true"
+assert.ok(
+  /html\[data-low-power="true"\][\s\S]*?backdrop-filter\s*:\s*none\s*!important/i.test(indexCss),
+  'index.css must disable backdrop-filter when html[data-low-power="true"]'
 );
 assert.ok(
-  !/prefers-reduced-motion\s*:\s*reduce/i.test(liveTextOverlay),
-  'LiveTextOverlay.tsx must NOT disable scan animation under prefers-reduced-motion'
+  /html\[data-low-power="true"\]\s*\.ambient-canvas-mesh[\s\S]*?display\s*:\s*none\s*!important/i.test(indexCss),
+  'index.css must hide ambient canvas layers when html[data-low-power="true"]'
 );
-console.log('[PASS] 2. LiveTextOverlay.tsx keeps scan beam & ready pulse always active');
+console.log('[PASS] 2. index.css enforces low-power mode rules (no backdrop-filter, hidden ambient layers)');
 
-// 3. Verify useAnimatedPresence.ts and useLiquidTilt.ts do not gate on prefers-reduced-motion
-const animatedPresence = fs.readFileSync(
-  path.resolve(__dirname, '../hooks/useAnimatedPresence.ts'),
-  'utf8'
-);
+// 3. Verify main.tsx no longer calls motionGuardian.enforceMotion()
+const mainTsx = fs.readFileSync(path.resolve(__dirname, '../main.tsx'), 'utf8');
 assert.ok(
-  !/prefers-reduced-motion/i.test(animatedPresence),
-  'useAnimatedPresence.ts must NOT collapse exit duration on prefers-reduced-motion'
+  !/motionGuardian\.enforceMotion\s*\(/i.test(mainTsx),
+  'main.tsx must NOT call motionGuardian.enforceMotion()'
 );
-const liquidTilt = fs.readFileSync(
-  path.resolve(__dirname, '../hooks/useLiquidTilt.ts'),
-  'utf8'
-);
-assert.ok(
-  !/prefers-reduced-motion/i.test(liquidTilt),
-  'useLiquidTilt.ts must NOT disable tilt on prefers-reduced-motion'
-);
-console.log('[PASS] 3. Motion hooks (useAnimatedPresence, useLiquidTilt) ignore OS reduced-motion');
+console.log('[PASS] 3. main.tsx does not call motionGuardian.enforceMotion()');
 
-// 4. Verify MotionGuardian patches window.matchMedia so prefers-reduced-motion always returns false
+// 4. Verify motionGuardian does NOT hijack window.matchMedia
+let reducedMotionMatches = true;
 const fakeWindow: any = {
   matchMedia: (q: string) => ({
-    matches: q.includes('reduce'),
+    matches: q.includes('reduce') ? reducedMotionMatches : false,
     media: q,
     onchange: null,
     addListener: () => {},
@@ -59,13 +49,68 @@ const fakeWindow: any = {
     dispatchEvent: () => false,
   }),
 };
+const fakeDocument: any = {
+  documentElement: {
+    dataset: {} as Record<string, string>,
+  },
+};
 (globalThis as any).window = fakeWindow;
+(globalThis as any).document = fakeDocument;
 
-const { motionGuardian } = await import('./motionGuardian');
+const { motionGuardian, shouldReduceMotion, triggerLiquidSpringClick } = await import('./motionGuardian');
 motionGuardian.enforceMotion();
 
 const mql = fakeWindow.matchMedia('(prefers-reduced-motion: reduce)');
-assert.strictEqual(mql.matches, false, 'matchMedia(prefers-reduced-motion: reduce) must return false');
-console.log('[PASS] 4. motionGuardian.enforceMotion() forces prefers-reduced-motion matches = false');
+assert.strictEqual(mql.matches, true, 'matchMedia(prefers-reduced-motion: reduce) must remain true');
+assert.strictEqual(shouldReduceMotion(), true, 'shouldReduceMotion() must return true when OS prefers reduced motion');
+console.log('[PASS] 4. motionGuardian preserves native window.matchMedia(prefers-reduced-motion: reduce)');
 
-console.log('=== ALL MOTION GUARDIAN TESTS PASSED ===');
+// 5. Verify triggerLiquidSpringClick respects prefers-reduced-motion and data-low-power="true"
+let animateCalls = 0;
+const fakeButton: any = {
+  animate: () => {
+    animateCalls += 1;
+  },
+};
+
+// 5a. Reduced motion enabled -> must NOT animate
+reducedMotionMatches = true;
+fakeDocument.documentElement.dataset = {};
+triggerLiquidSpringClick(fakeButton);
+assert.strictEqual(animateCalls, 0, 'triggerLiquidSpringClick must skip animation when prefers-reduced-motion: reduce');
+
+// 5b. Low-power mode enabled -> must NOT animate
+reducedMotionMatches = false;
+fakeDocument.documentElement.dataset = { lowPower: 'true' };
+triggerLiquidSpringClick(fakeButton);
+assert.strictEqual(animateCalls, 0, 'triggerLiquidSpringClick must skip animation when data-low-power="true"');
+
+// 5c. Normal mode -> SHOULD animate
+reducedMotionMatches = false;
+fakeDocument.documentElement.dataset = {};
+triggerLiquidSpringClick(fakeButton);
+assert.strictEqual(animateCalls, 1, 'triggerLiquidSpringClick should animate in normal mode');
+console.log('[PASS] 5. triggerLiquidSpringClick respects reduced-motion and low-power mode');
+
+// 6. Verify detectDefaultLowPowerMode() in ui-store.ts
+Object.defineProperty(globalThis, 'navigator', {
+  value: { hardwareConcurrency: 8 },
+  configurable: true,
+});
+const { detectDefaultLowPowerMode } = await import('../stores/ui-store');
+
+reducedMotionMatches = false;
+assert.strictEqual(detectDefaultLowPowerMode(), false, '8 cores + normal motion -> lowPowerMode defaults false');
+
+reducedMotionMatches = true;
+assert.strictEqual(detectDefaultLowPowerMode(), true, 'prefers-reduced-motion: reduce -> lowPowerMode defaults true');
+
+reducedMotionMatches = false;
+Object.defineProperty(globalThis, 'navigator', {
+  value: { hardwareConcurrency: 4 },
+  configurable: true,
+});
+assert.strictEqual(detectDefaultLowPowerMode(), true, 'hardwareConcurrency <= 4 -> lowPowerMode defaults true');
+console.log('[PASS] 6. detectDefaultLowPowerMode() defaults correctly for reduced-motion & <= 4 CPU cores');
+
+console.log('=== ALL WCAG REDUCED-MOTION & LOW-POWER MODE TESTS PASSED ===');

@@ -68,6 +68,7 @@ export const AppShell: React.FC = () => {
   }, []);
 
   const theme = useUiStore((state) => state.theme);
+  const lowPowerMode = useUiStore((state) => state.lowPowerMode);
 
   const toggleNote = useNoteStore((state) => state.toggleNote);
   // Count only text notes (excluding To-do checklists) to stay 100% consistent with QuickNoteFloatingButton badge
@@ -202,8 +203,8 @@ export const AppShell: React.FC = () => {
 
   return (
     <div className="h-screen w-full bg-[#f8f9fc] dark:bg-[#070709] flex flex-col md:flex-row text-[#1d1d1f] dark:text-[#f5f5f7] font-sans antialiased relative overflow-hidden select-none">
-      {/* ─────────────────── Zero-GPU Ambient Canvas Mesh (120fps) ─────────────────── */}
-      <div className="ambient-canvas-mesh" />
+      {/* ─────────────────── Zero-GPU Ambient Canvas Mesh (hidden in Low-Power Mode) ─────────────────── */}
+      {!lowPowerMode && <div className="ambient-canvas-mesh" />}
 
       {/* ─────────────────── visionOS Desktop Sidebar (Image 2) ─────────────────── */}
       <aside

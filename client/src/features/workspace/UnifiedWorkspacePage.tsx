@@ -10,7 +10,6 @@ import {
 } from 'sf-symbols-lib';
 import { Button } from '@/components/ui/button';
 import { dataService } from '@/services/dataService';
-import { excelService } from '@/services/excelService';
 import { LinkItem, AccountItem, StoreItem } from '@/types/workspace';
 import { LinkDrawerForm } from '@/components/forms/LinkDrawerForm';
 import { AccountDrawerForm } from '@/components/forms/AccountDrawerForm';
@@ -386,12 +385,15 @@ export const UnifiedWorkspacePage: React.FC = () => {
     }
   }, [activeTab]);
 
-  const handleExport = useCallback(() => {
+  const handleExport = useCallback(async () => {
     const dataset = activeTab === 'links' ? 'LINK' : activeTab === 'accounts' ? 'ACCOUNT' : 'STORE';
-    excelService.exportDataset(dataset).catch((err) => {
+    try {
+      const { excelService } = await import('@/services/excelService');
+      await excelService.exportDataset(dataset);
+    } catch (err) {
       console.error('Lỗi khi xuất Excel:', err);
       toast.error('Không thể xuất file Excel. Vui lòng thử lại.');
-    });
+    }
   }, [activeTab]);
 
   const resultCount =
