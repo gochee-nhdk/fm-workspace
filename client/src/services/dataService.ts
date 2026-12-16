@@ -1,3 +1,4 @@
+import { sealLocalSecret, unsealLocalSecret } from './localSecretVault';
 import {
   idbGetAll,
   idbGetById,
@@ -193,7 +194,12 @@ class DataService {
   async getAccounts(): Promise<AccountItem[]> {
     await this.ensureInitialized();
     const items = await idbGetAll<AccountItem>(STORES.ACCOUNTS);
-    return items.sort((a, b) => (a.stt ?? 999999) - (b.stt ?? 999999));
+    return items
+      .map((item) => ({
+        ...item,
+        password: item.password ? unsealLocalSecret(item.password) : '',
+      }))
+      .sort((a, b) => (a.stt ?? 999999) - (b.stt ?? 999999));
   }
 
   async reorderAccounts(items: AccountItem[]): Promise<void> {
@@ -210,16 +216,18 @@ class DataService {
   async createAccount(data: Omit<AccountItem, 'id' | 'createdAt' | 'updatedAt'>): Promise<AccountItem> {
     await this.ensureInitialized();
     const now = new Date().toISOString();
-    const newAccount: AccountItem = {
+    const plainPassword = data.password ?? '';
+    const storedAccount: AccountItem = {
       ...data,
+      password: plainPassword ? sealLocalSecret(plainPassword) : '',
       id: generateId(),
       createdAt: now,
       updatedAt: now,
     };
-    await idbPut(STORES.ACCOUNTS, newAccount);
+    await idbPut(STORES.ACCOUNTS, storedAccount);
     // Security: DO NOT log password in activity details!
-    await this.logActivity('create', 'ACCOUNT', newAccount.id, `Đã thêm tài khoản: ${newAccount.software} (${newAccount.username})`);
-    return newAccount;
+    await this.logActivity('create', 'ACCOUNT', storedAccount.id, `Đã thêm tài khoản: ${storedAccount.software} (${storedAccount.username})`);
+    return { ...storedAccount, password: plainPassword };
   }
 
   async updateAccount(id: string, data: Partial<Omit<AccountItem, 'id' | 'createdAt'>>): Promise<AccountItem> {
@@ -227,15 +235,17 @@ class DataService {
     const existing = await idbGetById<AccountItem>(STORES.ACCOUNTS, id);
     if (!existing) throw new Error('Tài khoản không tồn tại');
 
+    const nextPlainPassword = data.password !== undefined ? data.password : unsealLocalSecret(existing.password || '');
     const updated: AccountItem = {
       ...existing,
       ...data,
+      password: nextPlainPassword ? sealLocalSecret(nextPlainPassword) : '',
       updatedAt: new Date().toISOString(),
     };
     await idbPut(STORES.ACCOUNTS, updated);
     // Security: DO NOT log password in activity details!
     await this.logActivity('update', 'ACCOUNT', updated.id, `Đã cập nhật tài khoản: ${updated.software} (${updated.username})`);
-    return updated;
+    return { ...updated, password: nextPlainPassword };
   }
 
   async deleteAccount(id: string): Promise<void> {

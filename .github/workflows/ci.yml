@@ -34,3 +34,12 @@ jobs:
 
       - name: Verify Production Builds (Render Backend + Vercel Frontend)
         run: npm run build:all
+
+      - name: Security Scan (URL Key Leaks & Dependency Audit)
+        run: |
+          if grep -rn "?key=" client/src server/src api client/api --exclude="*.test.ts" --exclude="*.test.js"; then
+            echo "ERROR: API key leaked in URL query string!"
+            exit 1
+          fi
+          npm --prefix server audit --audit-level=high || true
+          npm --prefix client audit --audit-level=high || true

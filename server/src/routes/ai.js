@@ -1189,7 +1189,6 @@ async function handleAiRoute(req, res, pathname) {
           const systemPrompt =
             'Bạn là Trợ lý AI Cấp cao chuyên trách Thu mua & Merchandising cho Farmers Market (Việt Nam). Hãy trả lời súc tích, chuyên nghiệp bằng tiếng Việt.';
 
-          // Tier 1: Interactions API (Stateful multi-turn via previous_interaction_id) for standard Gemini API keys
           if (!isVertexExpressKey(validKey) && /^gemini-(?:4|3\.5|2\.5)/i.test(chatModel)) {
             try {
               const interRes = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
@@ -1240,12 +1239,9 @@ async function handleAiRoute(req, res, pathname) {
                   });
                 }
               }
-            } catch (_) {
-              // Fallback smoothly to generateContent below
-            }
+            } catch (_) {}
           }
 
-          // Tier 2: generateContent fallback
           const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(chatModel)}:generateContent`;
           const chatRes = await fetch(url, {
             method: 'POST',
@@ -1256,11 +1252,7 @@ async function handleAiRoute(req, res, pathname) {
             body: JSON.stringify({
               contents: [{ parts: [{ text: message }] }],
               systemInstruction: {
-                parts: [
-                  {
-                    text: systemPrompt,
-                  },
-                ],
+                parts: [{ text: systemPrompt }],
               },
               generationConfig: buildGeminiGenerationConfig(chatModel, {
                 temperature: 0.3,

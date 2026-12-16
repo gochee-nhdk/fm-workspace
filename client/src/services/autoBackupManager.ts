@@ -8,6 +8,7 @@
 
 import { dataService } from './dataService';
 import { persistentStorage } from './storage/persistentStorage';
+import { sealLocalSecret, unsealLocalSecret } from './localSecretVault';
 
 // ──────────────────────────────────────────────
 // Dedicated IndexedDB for real workspace snapshots (capped to last N)
@@ -65,14 +66,23 @@ async function snapshotTx<T>(
 export async function listAutoSnapshots(): Promise<AutoSnapshotRecord[]> {
   try {
     const all = await snapshotTx<AutoSnapshotRecord[]>('readonly', (s) => s.getAll());
-    return (all || []).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return (all || [])
+      .map((rec) => ({
+        ...rec,
+        payload: unsealLocalSecret(rec.payload),
+      }))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   } catch (_) {
     return [];
   }
 }
 
 async function saveAutoSnapshot(record: AutoSnapshotRecord): Promise<void> {
-  await snapshotTx('readwrite', (s) => s.put(record));
+  const sealedRecord: AutoSnapshotRecord = {
+    ...record,
+    payload: sealLocalSecret(record.payload),
+  };
+  await snapshotTx('readwrite', (s) => s.put(sealedRecord));
   // Enforce cap: keep only the newest MAX_AUTO_SNAPSHOTS
   const all = await listAutoSnapshots();
   for (const stale of all.slice(MAX_AUTO_SNAPSHOTS)) {

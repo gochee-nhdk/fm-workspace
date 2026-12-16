@@ -4,7 +4,7 @@
   "author": "Farmers Market Vietnam",
   "license": "UNLICENSED",
   "private": true,
-  "description": "FM Workspace - Personal Work OS & Procurement Assistant (Vercel Frontend + Render Backend)",
+  "description": "FM Workspace - Local-First Personal Work OS & Procurement Assistant for Farmers Market Vietnam",
   "main": "server/src/index.js",
   "scripts": {
     "setup": "npm install && npm --prefix server install && npm --prefix client install --legacy-peer-deps && npm run build:all",

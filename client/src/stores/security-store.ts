@@ -122,7 +122,7 @@ async function hashRecoveryKeyPBKDF2(rawKey: string): Promise<string> {
 
 async function deleteAllIndexedDBDatabases(): Promise<void> {
   if (typeof indexedDB === 'undefined') return;
-  const dbNames = new Set<string>(['FM_WORKSPACE_DB', 'fm_live_text_cache']);
+  const dbNames = new Set<string>(['FM_WORKSPACE_DB', 'fm_live_text_cache', 'FM_AUTO_SNAPSHOTS_DB']);
 
   try {
     const idbWithDatabases = indexedDB as IDBFactory & {

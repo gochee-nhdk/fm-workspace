@@ -1,8 +1,7 @@
 /**
  * Local Secret Vault Helper
- * Prevents API keys and SMTP app passwords from sitting as raw plaintext
- * inside localStorage while preserving synchronous read compatibility and
- * seamless migration from legacy unsealed entries.
+ * Seals sensitive local values (API keys, SMTP app passwords, Account vault passwords, auto-snapshots)
+ * so they are never stored as raw plaintext while remaining 100% backward-compatible with legacy entries.
  */
 
 const SEAL_PREFIX = 'fmv1:';
@@ -70,7 +69,6 @@ export function sealLocalSecret(plaintext: string): string {
 export function unsealLocalSecret(stored: string | null | undefined): string {
   if (!stored || typeof stored !== 'string') return '';
   if (!stored.startsWith(SEAL_PREFIX)) {
-    // Backward-compatible read for legacy plaintext entries
     return stored;
   }
   try {

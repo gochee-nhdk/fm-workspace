@@ -230,15 +230,13 @@ export const getGeminiKeysPool = (): GeminiKeyItem[] => {
   try {
     const raw = localStorage.getItem(GEMINI_KEYS_POOL_STORAGE);
     if (raw) {
-      const unsealed = unsealLocalSecret(raw);
-      const parsed = JSON.parse(unsealed);
+      const parsed = JSON.parse(unsealLocalSecret(raw));
       if (Array.isArray(parsed) && parsed.length > 0) {
         return parsed;
       }
     }
   } catch (_) {}
 
-  // Auto-migration from legacy single key
   const legacyKey = unsealLocalSecret(localStorage.getItem(GEMINI_KEY_STORAGE));
   if (legacyKey && legacyKey.trim()) {
     const initialPool: GeminiKeyItem[] = [
@@ -756,7 +754,7 @@ export const testGeminiApiKey = async (
     // Nếu gặp lỗi mạng / CORS thì chuyển sang bước 2 ping trực tiếp
   }
 
-  // 2. Ping trực tiếp mô hình Gemini thế hệ mới (x-goog-api-key header, không gắn ?key= lên URL)
+  // 2. Ping trực tiếp mô hình Gemini thế hệ mới qua header x-goog-api-key
   try {
     const fallbackPingModel = FALLBACK_STABLE_FLASH_MODELS[0] || 'gemini-4-hydrogen';
     const pingUrl = `https://generativelanguage.googleapis.com/v1beta/models/${fallbackPingModel}:generateContent`;

@@ -10,6 +10,37 @@ const getLocalStorageKey = (): string => {
 };
 
 const selfHealedDbs = new Set<string>();
+const noteMutationLocks = new Map<string, Promise<unknown>>();
+
+async function withNoteLock<T>(noteId: string, task: () => Promise<T>): Promise<T> {
+  const previous = noteMutationLocks.get(noteId) || Promise.resolve();
+  const next = previous.catch(() => undefined).then(task);
+  noteMutationLocks.set(noteId, next);
+  try {
+    return await next;
+  } finally {
+    if (noteMutationLocks.get(noteId) === next) {
+      noteMutationLocks.delete(noteId);
+    }
+  }
+}
+
+function extractAttachmentIdsFromNote(note: QuickNoteItem | null | undefined): string[] {
+  if (!note) return [];
+  const ids = new Set<string>();
+  if (Array.isArray(note.images)) {
+    for (const img of note.images) {
+      if (img?.id) ids.add(img.id);
+    }
+  }
+  if (typeof note.content === 'string') {
+    const matches = note.content.matchAll(/\bdata-file-id=(["'])([^"']+)\1/gi);
+    for (const m of matches) {
+      if (m[2]) ids.add(m[2]);
+    }
+  }
+  return Array.from(ids);
+}
 
 const RASTER_IMAGE_MIME_RE = /^image\/(png|jpeg|jpg|gif|webp|bmp|avif)$/i;
 const RASTER_IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|bmp|avif)$/i;
@@ -109,43 +140,9 @@ export const noteService = {
       }
     }
 
-    // If IDB has notes, merge with cache so any note having fuller content in IDB or cache is preserved
-    // Read path is pure: no heavy DOMPurify sanitization and no synchronous localStorage writes
+    // IndexedDB is the single source of truth whenever available; avoid merging stripped localStorage images over full IDB records
     if (idbItems && idbItems.length > 0) {
-      const mergedMap = new Map<string, QuickNoteItem>();
-
-      for (const item of cached) {
-        mergedMap.set(item.id, item);
-      }
-
-      // Overwrite/merge with IDB notes based on newest timestamp
-      for (const item of idbItems) {
-        const existingCached = mergedMap.get(item.id);
-        if (!existingCached) {
-          mergedMap.set(item.id, item);
-        } else {
-          // Compare updatedAt timestamps: fresher note wins
-          const itemTime = new Date(item.updatedAt || 0).getTime();
-          const cacheTime = new Date(existingCached.updatedAt || 0).getTime();
-          const isItemFresher = itemTime >= cacheTime;
-          const winner = isItemFresher ? item : existingCached;
-          mergedMap.set(item.id, {
-            ...existingCached,
-            ...item,
-            title: winner.title || item.title,
-            content: winner.content,
-            checklistContent: winner.checklistContent !== undefined ? winner.checklistContent : item.checklistContent,
-            noteType: winner.noteType || item.noteType,
-            pinned: winner.pinned !== undefined ? winner.pinned : item.pinned,
-            color: winner.color || item.color,
-            tags: winner.tags || item.tags,
-            images: (winner.images && winner.images.length > 0) ? winner.images : existingCached.images,
-          });
-        }
-      }
-
-      const mergedList = Array.from(mergedMap.values());
-      return this.sortNotes(mergedList);
+      return this.sortNotes(idbItems);
     }
 
     // Fallback to cache if IDB is empty or offline
@@ -333,9 +330,10 @@ export const noteService = {
    * Create or update note with zero-delay auto-save and anti-loss guard
    */
   async saveNote(data: Partial<QuickNoteItem> & { id?: string }): Promise<QuickNoteItem> {
-    const now = new Date().toISOString();
     const isNew = !data.id;
     const id = data.id || generateId();
+    return withNoteLock(id, async () => {
+    const now = new Date().toISOString();
 
     const cached = getLocalStorageNotes();
     const existingFromCache = cached.find((n) => n.id === id);
@@ -410,26 +408,50 @@ export const noteService = {
     autoBackupManager.scheduleSync();
 
     return noteToSave;
+    });
   },
 
   /**
    * Delete a note
    */
   async deleteNote(id: string): Promise<boolean> {
-    // 1. Remove from IndexedDB first (propagate errors so UI doesn't falsely show deletion)
-    try {
-      await idbDelete(STORES.NOTES, id);
-    } catch (err) {
-      console.error('Failed to delete note from IDB:', err);
-      throw err;
-    }
+    return withNoteLock(id, async () => {
+      const targetNote = await this.getNoteById(id).catch(() => null);
+      const candidateAttachmentIds = extractAttachmentIdsFromNote(targetNote);
 
-    // 2. Remove from localStorage cache
-    const cached = getLocalStorageNotes();
-    saveLocalStorageNotes(cached.filter((n) => n.id !== id));
+      // 1. Remove from IndexedDB first (propagate errors so UI doesn't falsely show deletion)
+      try {
+        await idbDelete(STORES.NOTES, id);
+      } catch (err) {
+        console.error('Failed to delete note from IDB:', err);
+        throw err;
+      }
 
-    autoBackupManager.scheduleSync();
-    return true;
+      // 2. Remove from localStorage cache
+      const cached = getLocalStorageNotes();
+      saveLocalStorageNotes(cached.filter((n) => n.id !== id));
+
+      // 3. Clean up orphaned attachments not referenced by any remaining note
+      if (candidateAttachmentIds.length > 0) {
+        try {
+          const remainingNotes = await idbGetAll<QuickNoteItem>(STORES.NOTES);
+          const stillReferenced = new Set<string>();
+          for (const n of remainingNotes) {
+            for (const attId of extractAttachmentIdsFromNote(n)) {
+              stillReferenced.add(attId);
+            }
+          }
+          for (const attId of candidateAttachmentIds) {
+            if (!stillReferenced.has(attId)) {
+              await idbDelete(STORES.ATTACHMENTS, attId).catch(() => {});
+            }
+          }
+        } catch (_) {}
+      }
+
+      autoBackupManager.scheduleSync();
+      return true;
+    });
   },
 
   /**

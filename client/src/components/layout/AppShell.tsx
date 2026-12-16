@@ -78,6 +78,7 @@ export const AppShell: React.FC = () => {
   );
 
   const isLockEnabled = useSecurityStore((state) => state.isLockEnabled);
+  const isLocked = useSecurityStore((state) => state.isLocked);
   const lockNow = useSecurityStore((state) => state.lockNow);
   const recordActivity = useSecurityStore((state) => state.recordActivity);
   const checkAutoLock = useSecurityStore((state) => state.checkAutoLock);
@@ -201,6 +202,10 @@ export const AppShell: React.FC = () => {
   );
 
   const pageTitle = PAGE_TITLES[location.pathname] ?? 'FM Workspace';
+
+  if (isLocked) {
+    return <LocalLockScreen />;
+  }
 
   return (
     <div className="h-screen w-full bg-[#f8f9fc] dark:bg-[#070709] flex flex-col md:flex-row text-[#1d1d1f] dark:text-[#f5f5f7] font-sans antialiased relative overflow-hidden select-none">

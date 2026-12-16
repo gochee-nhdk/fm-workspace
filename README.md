@@ -1,224 +1,210 @@
 <div align="center">
 
-  <img src="docs/logo.png" alt="Farmers Market Workspace Logo" width="128" height="128" style="border-radius: 28px; box-shadow: 0 16px 36px rgba(0,0,0,0.18);" />
+  <img src="docs/logo.png" alt="FM Workspace Logo" width="112" height="112" />
 
-  # 🌾 FM WORKSPACE
-  ### Trợ Lý Thu Mua & Quản Trị Tác Nghiệp Thông Minh • Farmers Market Việt Nam
+  # FM Workspace
 
-  <p align="center">
-    <b>Không gian số all-in-one thế hệ mới — Phong cách thiết kế Apple Liquid Glass 120 FPS</b><br>
-    <i>Tích hợp Trợ lý Trí tuệ Nhân tạo AI, Tra cứu Spotlight đa năng, Math Notes, Két bảo mật Vault & Tự động nhắc hẹn đa kênh</i>
-  </p>
+  **Trợ Lý Thu Mua & Không Gian Làm Việc Cá Nhân (Local-First Work OS)**
+  *Xây dựng riêng cho đội ngũ Thu mua & Vận hành — Farmers Market Việt Nam*
 
-  <p align="center">
-    <a href="https://fm-workspace.vercel.app/" target="_blank">
-      <img src="https://img.shields.io/badge/Trực%20Tuyến-https%3A%2F%2Ffm--workspace.vercel.app-0071e3?style=for-the-badge&logo=vercel&logoColor=white" alt="Live App" />
-    </a>
-    <img src="https://img.shields.io/badge/Giao%20Diện-Apple%20Liquid%20Glass-0088ff?style=for-the-badge&logo=apple&logoColor=white" alt="UI Design" />
-    <img src="https://img.shields.io/badge/Tốc%20Độ-120%20FPS%20ProMotion-34c759?style=for-the-badge" alt="Performance" />
-    <img src="https://img.shields.io/badge/Lưu%20Trữ-IndexedDB%20Local--First-4ff8d2?style=for-the-badge&logo=sqlite&logoColor=black" alt="Database" />
-    <img src="https://img.shields.io/badge/Trí%20Tuệ%20Nhân%20Tạo-Gemini%204%20%26%203.5-ea4335?style=for-the-badge&logo=google&logoColor=white" alt="AI Powered" />
-    <img src="https://img.shields.io/badge/Bảo%20Mật-AES--GCM--256-ff9500?style=for-the-badge" alt="Security" />
-  </p>
+  **[Truy cập ứng dụng trực tuyến: https://fm-workspace.vercel.app/](https://fm-workspace.vercel.app/)**
 
-  <p align="center">
-    <a href="#-tổng-quan-giao-diện--trải-nghiệm-người-dùng">Khám Phá Giao Diện</a> •
-    <a href="#-tính-năng-nổi-bật">Tính Năng Nổi Bật</a> •
-    <a href="#-kiến-trúc-đám-mây--bảo-mật">Kiến Trúc & Bảo Mật</a> •
-    <a href="#-phím-tắt-tiện-dụng">Phím Tắt</a> •
-    <a href="#-hướng-dẫn-cài-đặt">Cài Đặt</a>
-  </p>
+  [Giới Thiệu](#giới-thiệu-dự-án) •
+  [Tính Năng Cốt Lõi](#hệ-sinh-thái-tính-năng) •
+  [Kiến Trúc & Công Nghệ](#kiến-trúc-hệ-thống--công-nghệ) •
+  [Bảo Mật](#tiêu-chuẩn-bảo-mật--quyền-riêng-tư) •
+  [Phím Tắt](#bảng-phím-tắt) •
+  [Cấu Trúc Mã Nguồn](#cấu-trúc-dự-án) •
+  [Cài Đặt & Kiểm Thử](#cài-đặt-phát-triển--kiểm-thử)
 
 </div>
 
 ---
 
-## 🌟 Tổng Quan Giao Diện & Trải Nghiệm Người Dùng
+## Giới Thiệu Dự Án
 
-FM Workspace kết hợp hoàn hảo giữa thẩm mỹ tinh tế của **Apple macOS & iOS Liquid Glass** với hiệu năng thực thi cực nhanh (**Sub-50ms**). Không cần cài đặt phần mềm nặng máy, người dùng truy cập trực tiếp trên mọi nền tảng hoặc ghim PWA vào màn hình chính.
+**FM Workspace** là nền tảng làm việc cá nhân (**Personal Work OS**) theo kiến trúc **100% Local-First**, giúp nhân sự Thu mua & Vận hành quản lý tập trung toàn bộ liên kết nghiệp vụ, tài khoản phần mềm (SAP, POS, Base, Mail…), danh bạ hệ thống cửa hàng/kho, ghi chú công việc, danh sách việc cần làm và nhắc hẹn đa kênh ngay trên trình duyệt — **phản hồi dưới 50ms**, hoạt động ổn định cả khi mất kết nối mạng và tối ưu đồng thời cho cả **Desktop** lẫn **Mobile**.
 
-```
-┌──────────────────────────────────────────────────────────────────────────────────┐
-│  FM WORKSPACE ECOSYSTEM                                                         │
-├─────────────────┬───────────────────┬──────────────────────┬─────────────────────┤
-│ 🔗 Quick Links  │ 🔐 Account Vault  │ 🏪 Store Directory   │ 📝 AI Quick Notes   │
-│ Hệ thống liên   │ Két mật khẩu mã   │ Danh bạ cửa hàng, mã │ Math Notes, OCR ảnh,│
-│ kết nghiệp vụ   │ hóa, tự hủy clip  │ kho, vị trí GPS Maps │ AI Writing Tools    │
-└─────────────────┴───────────────────┴──────────────────────┴─────────────────────┘
-```
+### Nguyên lý thiết kế cốt lõi
+- **Thẩm mỹ Apple Liquid Glass & Dark Pro Studio:** Sử dụng bộ font gốc **SF Pro Display / SF Pro Text**, cơ chế vật lý lò xo **120 FPS ProMotion**, hệ phân tầng z-index thống nhất và hai chế độ Sáng / Tối (kèm tự động theo giờ & hệ thống).
+- **100% Local-First Privacy:** Toàn bộ dữ liệu nghiệp vụ, mật khẩu, ghi chú và tệp đính kèm lưu cục bộ trên **IndexedDB** của người dùng; không có máy chủ trung gian lưu trữ dữ liệu nhạy cảm.
+- **Thích ứng máy cấu hình yếu:** Tích hợp **Chế độ máy yếu (Low-Power Mode)** tắt sạch hiệu ứng chuyển động, `backdrop-filter` và tác vụ nền khi bật, và mở toàn bộ hiệu ứng 120 FPS mượt mà khi tắt.
 
 ---
 
-## 📸 Bộ Sưu Tập Giao Diện & Tính Năng Trọng Tâm
+## Hệ Sinh Thái Tính Năng
 
-### 1. Bàn Làm Việc Tác Nghiệp Đồng Bộ (Unified Workspace)
-> Bố cục trực quan, lọc tức thì theo nhóm danh mục, đánh dấu yêu thích ⭐, chọn hàng loạt xử lý nhanh và kéo thả sắp xếp thứ tự linh hoạt.
+### 1. Bàn Làm Việc Thống Nhất (Unified Workspace)
+Quản lý tập trung 3 nhóm dữ liệu tác nghiệp chính trên cùng một giao diện trực quan:
+- **Tài khoản (Account Vault):** Lưu thông tin đăng nhập phần mềm nội bộ, ẩn/hiện mật khẩu, sao chép 1 chạm với cơ chế tự động xóa clipboard sau **45 giây**.
+- **Links nghiệp vụ:** Phân loại theo nhóm danh mục, **ghim Yêu thích (`★`) tự động lên đầu danh sách**, tìm kiếm tức thì và mở liên kết trực tiếp.
+- **Danh sách Cửa hàng (Store Directory):** Tra cứu nhanh mã cửa hàng/kho (`DC`, `FM`, `FF`…), địa chỉ, phân loại khu vực và **xem bản đồ trực quan** ngay trong ứng dụng.
+- **Thao tác linh hoạt:** Kéo-thả sắp xếp thứ tự mượt trên cả chuột, cảm ứng lẫn bàn phím (`Alt + ↑ / ↓`), chọn nhiều dòng để thao tác hàng loạt; tự động chuyển đổi giữa **Bảng Desktop sắc nét** và **Mobile Card** trên màn hình nhỏ (`< 1024px`).
 
-<div align="center">
-  <img src="docs/screenshots/01_workspace_table_view.jpg" alt="Bàn làm việc thống nhất" width="92%" style="border-radius: 18px; box-shadow: 0 16px 40px rgba(0,0,0,0.12);" />
-  <p><i>Giao diện quản lý Danh mục liên kết hệ thống, Form sản phẩm Tết và Báo date vận hành hàng ngày</i></p>
-</div>
+### 2. Tìm Kiếm Toàn Năng — FM Spotlight (`Ctrl + K`)
+- Tra cứu tức thì (`< 10ms`) xuyên suốt Tài khoản, Links, Danh bạ cửa hàng và các mục cài đặt.
+- Điều hướng bàn phím đầy đủ 100%: `↑` / `↓` / `Home` / `End` di chuyển, `Tab` chuyển bộ lọc, `Enter` mở ngay mục đang chọn, `Esc` đóng nhanh.
 
-* ⚡ **Phản hồi tức thì**: Bảng dữ liệu hỗ trợ cuộn mượt mà 120 FPS, loại bỏ hiện tượng trễ khung hình.
-* 🏷️ **Phân loại 2 nhóm thông minh**: Nhóm Hệ thống & Nhóm Vận hành giúp kiểm soát luồng công việc rõ ràng.
-* 📋 **Thao tác 1-Click**: Mở liên kết trực tiếp, sao chép nhanh đường dẫn và chỉnh sửa trực quan.
+### 3. Ghi Chú Nhanh (`Alt + N`) & Quản Lý To-do
+- **Cửa sổ nổi chuẩn macOS:** Hỗ trợ chế độ ghim góc (Docked), cửa sổ nổi thu gọn kéo thả tự do (Compact) và toàn màn hình chuẩn Mobile (`100dvh`).
+- **Soạn thảo Rich-Text & Math Notes:** Hỗ trợ đầy đủ định dạng (`B`, `I`, `U`, `S`, `H1–H3`, danh sách dấu chấm/đánh số), tự động tính toán biểu thức ngay trong dòng khi gõ dấu `=` (ví dụ: `150 * 32000 = 4,800,000`).
+- **Danh sách việc cần làm (To-do):** Theo dõi tiến độ hoàn thành theo `%`, sắp xếp ưu tiên và gắn nhắc hẹn.
+- **Đính kèm đa phương tiện & Khóa ghi chú riêng:** Dán/kéo thả ảnh trực tiếp, chụp vùng màn hình tích hợp (Snipping Tool), đính kèm tệp và khóa bảo vệ từng ghi chú nhạy cảm.
 
----
+### 4. Trợ Lý Viết Thương Mại AI (Writing Tools Intelligence)
+Tích hợp **9 công cụ biên tập chuyên biệt** trên nền tảng **Google Gemini Flash** (tự động chọn model ổn định mới nhất, hỗ trợ **failover nhiều API Key** và kiểm tra sức khỏe key theo thời gian thực):
 
-### 2. Tìm Kiếm Toàn Năng FM Spotlight (`Ctrl + K`)
-> Tra cứu tức thời mọi dữ liệu từ tài khoản, liên kết, danh bạ cửa hàng cho đến các trang hệ thống chỉ trong một phím bấm.
-
-<div align="center">
-  <img src="docs/screenshots/02_spotlight_search.jpg" alt="Tìm kiếm nhanh Spotlight" width="76%" style="border-radius: 20px; box-shadow: 0 20px 50px rgba(0,0,0,0.16);" />
-  <p><i>FM Spotlight gợi ý thông minh, tra cứu mã cửa hàng FM09, POS, Bravo, Google Drive trong &lt; 10ms</i></p>
-</div>
-
-* 🔎 **Tìm kiếm đa tầng**: Hỗ trợ lọc theo danh mục (`Tab`), gợi ý từ khóa phổ biến và lưu lịch sử tra cứu gần nhất.
-* ⌨️ **Điều hướng bàn phím hoàn chỉnh**: Di chuyển `↑` `↓`, chọn `Enter`, chuyển tab bộ lọc `Tab`, đóng nhanh `Esc`.
-* 🛡️ **Giao diện kính mờ Liquid Glass**: Khử hoàn toàn hiện tượng lọt sáng và chồng chữ, hiển thị sắc nét ở cả chế độ Sáng (Light) và Tối (Dark).
-
----
-
-### 3. Ghi Chú Nhanh Math Notes & Quét Văn Bản AI (Quick Notes)
-> Cửa sổ ghi chú nổi tự do tích hợp máy tính tự động theo thời gian thực (Math Solver) và hiệu ứng quét chữ Apple Intelligence.
-
-<div align="center">
-  <img src="docs/screenshots/03_quick_notes_ai_scanning.jpg" alt="Ghi chú nhanh và quét văn bản AI" width="86%" style="border-radius: 18px; box-shadow: 0 16px 40px rgba(0,0,0,0.14);" />
-  <p><i>Hiệu ứng dải lụa phát quang Apple Intelligence quét dòng chữ mượt mà khi xử lý viết chuyên nghiệp</i></p>
-</div>
-
-* 🧮 **Math Notes trong dòng**: Tự động tính nhẩm ngay khi gõ phép tính kết thúc bằng dấu `=` (ví dụ: `150 * 32000 =` ➔ `4,800,000`).
-* 🎨 **Hiệu ứng dải lụa Shimmer Wave**: Chuyển động quét chữ tím pastel mượt mà, định vị chính xác từng dòng văn bản mà không che mờ nội dung.
-* 🖼️ **Trình sửa ảnh chuyên nghiệp (Image Editor)**: Cắt cúp ảnh tỷ lệ vàng (Crop 3x3 Grid), xoay ảnh, vẽ chú thích và nút xoá nhanh Liquid Glass 28px.
-
----
-
-### 4. Bộ Công Cụ Viết AI Thương Mại (Writing Tools Intelligence)
-> Tối ưu hóa toàn diện 9 tác vụ biên soạn nội dung, giao tiếp đối tác và xử lý email thu mua chuẩn mực công vụ.
-
-<div align="center">
-  <img src="docs/screenshots/05_writing_tools_intelligence.jpg" alt="Writing Tools Menu" width="52%" style="border-radius: 18px; box-shadow: 0 18px 45px rgba(0,0,0,0.16);" />
-  <p><i>Menu Writing Tools dạng capsule thông minh, hỗ trợ đa dạng phương thức xử lý văn bản</i></p>
-</div>
-
-| Tính Năng | Mục Tiêu & Cơ Chế Hoạt Động |
+| Công cụ | Tác dụng |
 |---|---|
-| **📄 Tóm tắt nội dung** | Chắt lọc thông tin cốt lõi (Ai, làm gì, khi nào, số lượng, lưu ý chính), bỏ qua chi tiết thừa |
-| **📑 Rút ra ý chính** | Liệt kê các luận điểm mấu chốt được đánh số thứ tự rõ ràng, ngắn gọn và mạch lạc |
-| **💼 Viết chuyên nghiệp** | Tái cấu trúc email/văn bản sang chuẩn mực thương mại trang trọng, gửi nhà cung cấp được ngay |
-| **✂️ Viết ngắn gọn, súc tích** | Tối giản câu từ, lược bỏ từ đệm nhưng bảo toàn 100% bản chất thông điệp truyền đạt |
-| **✅ Sửa chính tả & câu từ** | Chuẩn hóa dấu câu, ngắt nhịp và chính tả tiếng Việt tự nhiên, không làm đổi ý văn |
-| **💡 Mở rộng & phát triển ý** | Bổ sung ngữ cảnh thực tế theo đặc thù chuỗi thu mua nông sản & bán lẻ |
-| **☑️ Liệt kê việc cần làm** | Tự động chuyển đổi đoạn văn bản thành checklist hành động `- [ ]` có thể đánh dấu hoàn thành |
-| **🌐 Dịch thuật song ngữ** | Dịch hai chiều Anh ⇄ Việt chuẩn thuật ngữ thu mua, logistics và hợp đồng thương mại |
+| **Tóm tắt nội dung** | Chắt lọc thông tin trọng tâm (ai, việc gì, số lượng, thời hạn, lưu ý) |
+| **Rút ra ý chính** | Hệ thống hóa thành các gạch đầu dòng mạch lạc, dễ theo dõi |
+| **Viết chuyên nghiệp** | Chuẩn hóa email/thông báo gửi nhà cung cấp và đối tác theo văn phong công vụ |
+| **Viết ngắn gọn, súc tích** | Lược bỏ từ đệm, giữ nguyên 100% thông điệp cốt lõi |
+| **Sửa chính tả & câu từ** | Hiệu đính ngữ pháp, dấu câu và chính tả tiếng Việt tự nhiên |
+| **Mở rộng & phát triển ý** | Bổ sung ngữ cảnh thực tế cho quy trình thu mua & vận hành bán lẻ |
+| **Liệt kê việc cần làm** | Tự động chuyển đoạn văn bản thành checklist hành động |
+| **Dịch sang tiếng Anh / Việt** | Dịch song ngữ chuẩn thuật ngữ thương mại, hợp đồng và logistics |
+
+### 5. Live Text OCR Tức Thì (Phong Cách Zalo Desktop)
+- **Hiển thị tức thì 0ms (`getCachedLiveTextSync`):** Tự động quét ngầm ảnh trong ghi chú ở trạng thái rảnh (`prefetchImagesLiveText`) và lưu cache bền vững trên IndexedDB (`fm_live_text_cache` v3) kèm cơ chế chống quét trùng (`inFlightScans`).
+- **Hiệu ứng Spotlight Cutout (SVG Mask):** Phủ lớp làm dịu nền nhẹ và khoét sáng nguyên bản 100% các vùng chữ/ô đã nhận diện; tối ưu độ phân giải `1600px` và thuật toán tách cột ngang cho bảng tính Excel (tách riêng từng ô mã SKU, mã vạch, tên sản phẩm, ĐVT, số lượng).
+- **Sao chép siêu tốc:** Bôi đen bất kỳ đoạn chữ nào trực tiếp trên ảnh để hiện nút kính tối **Sao chép**, hoặc **nhấp đúp** vào bất kỳ ô/dòng nào để copy ngay lập tức.
+
+### 6. Trình Sửa Ảnh Apple Pro Studio
+- **Độ sắc nét HiDPI Retina 2×:** Tự động nâng bộ đệm vẽ theo `devicePixelRatio` giúp chữ, dấu tiếng Việt và đường nét luôn sắc nét trên mọi màn hình.
+- **Bộ công cụ chú thích đầy đủ:** Con trỏ chọn, bút vẽ, bút dạ quang, 5 hình học (chữ nhật, bo góc, tròn/elip, tam giác, ngôi sao) với khung chọn vừa khít hình thực tế, mũi tên, tẩy, cắt ảnh (Crop theo tỷ lệ) và xoay 90°.
+- **Hộp văn bản WYSIWYG chuẩn tiếng Việt:** Hỗ trợ gõ tiếng Việt **Telex / VNI** mượt 100% không nhảy chữ, tự giãn chiều cao không cắt chữ dài, khung trong suốt 100%, tay nắm kéo di chuyển riêng bên trái (120 FPS không re-render), nút xóa nhanh `×`, tùy biến font **SF Pro**, hiệu ứng đổ bóng / viền chữ / làm mờ và bảng màu tối giản kèm hút màu (Eyedropper).
+
+### 7. Nhắc Việc Đa Kênh & Gửi Email Tự Động (Gmail SMTP)
+- Bộ chọn ngày giờ kiểu Apple (Date & Time Picker) với các mốc gợi ý nhanh.
+- **3 kênh nhắc hẹn đồng thời:** Âm thanh **Apple Chime**, thông báo hệ thống (Desktop Notification) và gửi **Email tự động qua Gmail SMTP** với bố cục tối giản chuẩn Apple, cá nhân hóa theo bộ nhận diện **Farmers Market** (Navy & Gold).
+
+### 8. Sao Lưu, Khôi Phục & Tương Thích Excel
+- **Tệp sao lưu toàn vẹn `.fmbackup` (v1.1):** Lưu toàn bộ Links, Tài khoản, Cửa hàng, Ghi chú (kèm ảnh/tệp đính kèm), To-do và Cài đặt; xác thực toàn vẹn **SHA-256** và hỗ trợ mã hóa **AES-GCM-256** bằng mật khẩu cá nhân.
+- **Đồng bộ Excel 6 Sheet:** Nhập và xuất đầy đủ `TỔNG QUAN`, `LINK`, `ACCOUNT`, `DS CH`, `GHI CHÚ`, `VIỆC CẦN LÀM`; mặc định **ẩn mật khẩu (`••••`)** khi xuất Excel để tránh lộ thông tin nhạy cảm.
+- **Snapshot tự động siêu nhẹ:** Tự động lưu tối đa 3 bản phục hồi trong `FM_AUTO_SNAPSHOTS_DB` chỉ chứa dữ liệu văn bản nhẹ (tách riêng tệp nhị phân đính kèm để không làm phình bộ nhớ máy yếu).
 
 ---
 
-### 5. Hẹn Giờ Nhắc Việc Đa Kênh & Bộ Chọn Ngày Giờ Apple (Date Picker)
-> Nhắc hẹn chính xác đến từng phút qua âm thanh chuông Apple Chime, thông báo màn hình máy tính và email tự động.
-
-<div align="center">
-  <img src="docs/screenshots/04_apple_datetime_reminder.jpg" alt="Apple Date Picker & Reminder" width="60%" style="border-radius: 20px; box-shadow: 0 20px 50px rgba(0,0,0,0.18);" />
-  <p><i>Bộ chọn ngày giờ kiểu Apple với capsule chỉnh giờ [ ⏰ 16 : 05 ▲/▼ ] và phím tắt tiện lợi</i></p>
-</div>
-
-* 🔔 **Nhắc hẹn 3 tầng độc lập**:
-  1. **Chuông báo âm thanh**: Âm sắc Apple Chime du dương, không gây giật mình.
-  2. **Thông báo Desktop**: Hiển thị popup góc màn hình kể cả khi đang làm việc trên tab khác.
-  3. **Email tự động**: Gửi email cảnh báo công việc đến hòm thư đã cấu hình SMTP cá nhân.
-* 📅 **Gợi ý lịch thông minh**: Đặt nhanh "Tối nay (18:00)", "Sáng mai (09:00)", "Chiều mai (14:00)", "Sau 1 giờ nữa".
-
----
-
-### 6. Pop-up Con Trong Suốt Đa Tầng (Multi-layer Glass Sub-picker)
-> Thiết kế phân cấp chiều sâu với lớp mờ hậu cảnh `backdrop-blur-md` và hộp thoại nổi sắc nét.
-
-<div align="center">
-  <img src="docs/screenshots/06_liquid_glass_subpicker.png" alt="Bộ chọn tháng Liquid Glass" width="54%" style="border-radius: 20px; box-shadow: 0 20px 50px rgba(0,0,0,0.2);" />
-  <p><i>Pop-up chọn tháng và năm dạng kính mờ tinh tế, viền phản quang bo tròn chuẩn tỉ lệ vàng</i></p>
-</div>
-
----
-
-## ⚡ Kiến Trúc Đám Mây & Bảo Mật (Zero-Cost Cloud Architecture)
+## Kiến Trúc Hệ Thống & Công Nghệ
 
 ```mermaid
 flowchart TD
-    User(["👤 Người dùng truy cập:\nhttps://fm-workspace.vercel.app/"]) --> Vercel["⚡ Frontend Edge App (Vercel Cloud)\nReact 18 + TailwindCSS + Motion Guardian\nHiển thị tức thì 120 FPS"]
-    
-    subgraph ClientLayer ["Trình Duyệt Cục Bộ (Local-First, Zero Network Lag)"]
-        Vercel --> LocalIDB[("💾 IndexedDB Trình Duyệt\nĐọc/ghi nội bộ < 50ms\nHoạt động trơn tru cả khi Offline")]
-        LocalIDB --> BackupEngine["📦 File Backup (.fmbackup)\nMã hóa AES-GCM-256 + SHA-256"]
-    end
-    
-    subgraph CloudLayer ["Hạ Tầng Proxy Stateless (Vercel Functions / Render)"]
-        Vercel -->|HTTPS TLS + x-goog-api-key| Proxy["🖥️ Stateless Node.js HTTP Proxy\nPure Node.js + Zod + Rate Limiting"]
-        Proxy -->|Interactions API / REST| Gemini["✨ Google Gemini 4 & 3.5\nHỗ trợ hội thoại đa lượt & OCR"]
-        Proxy -->|SMTP TLS + SSRF Guard| MailService["📧 Email Relay Service\nThông báo nhắc hạn trực tiếp"]
+    User(["Người dùng: https://fm-workspace.vercel.app/"]) --> Frontend["Frontend SPA — Vercel Edge\nReact 18 • TypeScript • Vite 5 • Tailwind CSS • Zustand"]
+
+    subgraph LocalStorage ["Lưu Trữ Cục Bộ 100% Local-First (IndexedDB)"]
+        Frontend --> MainDB[("FM_Workspace_DB\nLinks • Accounts • Stores • Notes • Todos • Attachments")]
+        Frontend --> SnapDB[("FM_AUTO_SNAPSHOTS_DB\n3 bản snapshot văn bản tự động")]
+        Frontend --> OcrDB[("fm_live_text_cache (v3)\nCache OCR 0ms • Tesseract.js WASM Worker")]
     end
 
-    classDef edge fill:#0071e3,stroke:#fff,stroke-width:2px,color:#fff;
-    classDef storage fill:#10b981,stroke:#fff,stroke-width:2px,color:#fff;
-    classDef cloud fill:#6366f1,stroke:#fff,stroke-width:2px,color:#fff;
-    class Vercel edge;
-    class LocalIDB,BackupEngine storage;
-    class Proxy,Gemini,MailService cloud;
+    subgraph StatelessServices ["Dịch Vụ Ngoại Vi Stateless (Không Lưu Dữ Liệu)"]
+        Frontend -->|HTTPS /api/notifications/*| SmtpRelay["Vercel Serverless Functions / Express Relay\nNodemailer Gmail SMTP TLS • Rate Limiting"]
+        Frontend -->|HTTPS x-goog-api-key| Gemini["Google Gemini Flash API\nWriting Tools • AI Vietnamese OCR Refinement"]
+    end
 ```
 
-### 🔒 Tiêu Chuẩn Bảo Mật Cấp Doanh Nghiệp
-- **Két mã hóa Vault**: Tự động dọn dẹp bộ nhớ tạm (Clipboard) sau **45 giây** kể từ khi sao chép mật khẩu.
-- **Mã hóa file sao lưu (.fmbackup)**: Dữ liệu được bảo vệ bằng thuật toán mã hóa đối xứng **AES-GCM-256** kết hợp mã băm kiểm tra tính toàn vẹn **SHA-256**.
-- **Khóa bảo vệ không gian làm việc (Privacy Shield)**: Tính năng mã PIN 6 số với cơ chế tự khóa sau thời gian không hoạt động (15/30 phút).
+### Ngăn xếp công nghệ (Tech Stack)
+- **Frontend:** React 18, TypeScript 5, Vite 5, Tailwind CSS, Zustand, `sf-symbols-lib`, `react-hot-toast`, `dompurify`, `xlsx-js-style` (lazy-loaded), `tesseract.js` (self-hosted WASM worker).
+- **Backend / Serverless Relay:** Vercel Serverless Functions (`api/notifications/[action].js`) & Node.js Express (`server/`) với `nodemailer`, `helmet`, `cors`, rate limiting và cơ chế che bí mật trong log (`redactSecrets`).
+- **Hạ tầng triển khai:** Vercel Production (`https://fm-workspace.vercel.app/`).
 
 ---
 
-## ⌨️ Bảng Phím Tắt Tiện Dụng
+## Tiêu Chuẩn Bảo Mật & Quyền Riêng Tư
 
-| Phím tắt | Tác vụ thực hiện | Vị trí áp dụng |
+- **Mã hóa & Toàn vẹn dữ liệu:** Tệp `.fmbackup` mã hóa đối xứng **AES-GCM-256** (dẫn xuất khóa PBKDF2) kết hợp kiểm tra **SHA-256 checksum**, chống Prototype Pollution (`safeJsonParse`) và giới hạn kích thước tệp an toàn.
+- **Khóa màn hình cục bộ (Privacy Shield):** Mã PIN 6 số băm **SHA-256**, giới hạn số lần nhập sai (anti brute-force backoff), mã khôi phục **Recovery Key** và tự khóa khi không hoạt động.
+- **Bảo vệ Clipboard & XSS:** Tự động xóa mật khẩu khỏi clipboard sau **45 giây**; toàn bộ HTML ghi chú và tệp sao lưu được làm sạch bằng **DOMPurify** trước khi hiển thị.
+- **HTTP Security Headers chuẩn Production (`vercel.json`):** Thiết lập chặt chẽ `Content-Security-Policy` (tương thích hoàn toàn WASM OCR, Blob/Canvas và API HTTPS), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin` và `Permissions-Policy`.
+
+---
+
+## Bảng Phím Tắt
+
+| Phím tắt | Tác vụ | Phạm vi |
 |---|---|---|
-| <kbd>Ctrl</kbd> + <kbd>K</kbd> | Bật thanh tìm kiếm toàn năng FM Spotlight | Bất kỳ đâu trên ứng dụng |
-| <kbd>Alt</kbd> + <kbd>N</kbd> / <kbd>Ctrl</kbd> + <kbd>J</kbd> | Mở hoặc thu nhỏ cửa sổ Ghi chú nhanh (Quick Note) | Bất kỳ đâu trên ứng dụng |
-| <kbd>Ctrl</kbd> + <kbd>\</kbd> | Thu gọn hoặc mở rộng thanh điều hướng Sidebar | Toàn hệ thống |
-| <kbd>Phép tính</kbd> + <kbd>=</kbd> | Tính toán tự động và in kết quả tức thì | Bên trong nội dung ghi chú |
-| <kbd>Tab</kbd> / <kbd>Shift</kbd> + <kbd>Tab</kbd> | Chuyển đổi nhanh qua lại giữa các bộ lọc tìm kiếm | Hộp thoại Spotlight |
-| <kbd>Esc</kbd> | Đóng nhanh cửa sổ nổi, modal hoặc popover đang hiển thị | Toàn hệ thống |
+| `Ctrl + K` | Mở tìm kiếm nhanh FM Spotlight | Toàn ứng dụng |
+| `Alt + N` / `Ctrl + J` | Mở hoặc thu gọn cửa sổ Ghi chú nhanh | Toàn ứng dụng |
+| `Ctrl + \` | Thu gọn / mở rộng thanh điều hướng Sidebar | Toàn ứng dụng |
+| `/` | Đưa con trỏ vào thanh lọc dữ liệu hiện tại | Bàn làm việc |
+| `Alt + ↑` / `Alt + ↓` | Sắp xếp vị trí dòng lên / xuống | Bảng Workspace |
+| `Phép tính + =` | Tự động tính nhẩm và chèn kết quả | Nội dung Ghi chú |
+| `Ctrl + Shift + C` | Sao chép toàn bộ chữ nhận diện được trên ảnh | Lightbox xem ảnh |
+| `E` | Mở nhanh Trình sửa ảnh từ ảnh đang xem | Lightbox xem ảnh |
+| `Ctrl + Z` / `Ctrl + Y` | Hoàn tác / Làm lại thao tác | Trình sửa ảnh |
+| `Esc` | Đóng nhanh modal, Spotlight hoặc cửa sổ đang mở | Toàn ứng dụng |
 
 ---
 
-## 🚀 Hướng Dẫn Cài Đặt Dành Cho Lập Trình Viên
+## Cấu Trúc Dự Án
 
-### 1. Yêu cầu tiên quyết
-- **Node.js**: Phiên bản 18.x trở lên.
-- **npm**: Phiên bản 9.x trở lên.
+```text
+fm-workspace/
+├── api/                        # Vercel Serverless Functions (Gmail SMTP relay)
+├── client/                     # Ứng dụng Frontend SPA (React + TypeScript + Vite)
+│   ├── api/                    # Bản đồng bộ Serverless Functions cho root client
+│   ├── public/                 # Favicon, PWA manifest, OCR WASM worker & fonts SF Pro
+│   └── src/
+│       ├── app/                # Root App, Routes, ThemeSync, LowPowerSync, Toaster HUD
+│       ├── components/
+│       │   ├── layout/         # AppShell, Sidebar, Header, Mobile Drawer
+│       │   ├── notes/          # QuickNoteWindow, ImageEditorModal, LiveTextOverlay, SnippingTool
+│       │   └── ui/             # AppleLiquidDialog, CommandPalette, AppleDateTimePicker, Controls
+│       ├── features/
+│       │   ├── workspace/      # UnifiedWorkspacePage, WorkspaceTables, Drag & Drop, MapPreview
+│       │   └── settings/       # AppearanceTab, ShieldTab, BackupTab, AiKeysTab, SmtpTab
+│       ├── services/           # dataService, backupService, excelService, liveTextService, writingToolsService
+│       └── stores/             # Zustand stores (ui-store, note-store, auth/lock state)
+├── server/                     # Express stateless SMTP relay & test suite
+├── docs/                       # Logo nhận diện dự án
+├── vercel.json                 # Cấu hình Rewrite & HTTP Security Headers / CSP
+└── package.json                # Script điều phối monorepo (setup, dev, lint, test, build)
+```
 
-### 2. Thiết lập dự án cục bộ
+---
+
+## Cài Đặt, Phát Triển & Kiểm Thử
+
+### Yêu cầu môi trường
+- **Node.js** `>= 18.x`
+- **npm** `>= 9.x`
+
+### 1. Cài đặt & chạy cục bộ
 ```bash
-# Clone kho lưu trữ
+# Clone kho mã nguồn
 git clone https://github.com/gochee-nhdk/fm-workspace.git
 cd fm-workspace
 
-# Cài đặt toàn bộ dependencies cho Client & Server
+# Cài đặt toàn bộ dependencies cho cả Client & Server
 npm run setup
 
-# Khởi chạy đồng thời Frontend và Backend trong môi trường dev
+# Khởi chạy đồng thời Frontend (Vite) và Backend Relay (Express)
 npm run dev
 ```
 
-### 3. Kiểm thử & Đóng gói sản phẩm
+### 2. Kiểm định chất lượng & đóng gói Production
 ```bash
-# Chạy toàn bộ bộ kiểm thử tự động (Unit, Security, Business Logic)
+# Kiểm tra TypeScript (tsc --noEmit) & cú pháp Server
+npm run lint
+
+# Chạy toàn bộ bộ kiểm thử tự động (Server + 7 bộ test Client)
 npm test
 
-# Kiểm thử riêng biệt cho phía giao diện Client
-npm --prefix client test -- --run
+# Chạy bộ kiểm thử riêng cho Live Text OCR Engine
+npx --prefix client tsx client/src/services/liveTextService.test.ts
 
-# Biên dịch gói sản xuất tối ưu (Vite Production Build)
-npm --prefix client run build
+# Kiểm tra lỗ hổng bảo mật thư viện Production
+npm --prefix server audit --omit=dev
+npm --prefix client audit --omit=dev
+
+# Biên dịch gói Production tối ưu
+npm run build
 ```
 
 ---
 
 <div align="center">
-  <p><b>FM Workspace</b> — Phát triển với tình yêu và sự tận tâm dành cho đội ngũ Vận hành & Thu mua <b>Farmers Market</b>.</p>
-  <p>© 2026 Farmers Market Việt Nam. Bản quyền được bảo lưu.</p>
+  <p><b>FM Workspace</b> — Thiết kế & phát triển cho đội ngũ Thu mua và Vận hành <b>Farmers Market Việt Nam</b>.</p>
+  <p>© 2026 Farmers Market Việt Nam. All rights reserved.</p>
 </div>
