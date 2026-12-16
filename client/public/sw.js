@@ -7,6 +7,10 @@ const APP_SHELL_URLS = [
   '/site.webmanifest',
   '/favicon.svg',
   '/favicon.png',
+  '/apple-touch-icon.png',
+  '/icon-192.png',
+  '/icon-512.png',
+  '/logo.png',
   '/theme-init.js',
 ];
 
@@ -33,10 +37,11 @@ async function trimCache(cacheName, maxEntries) {
 }
 
 self.addEventListener('install', (event) => {
+  // Resilient per-URL pre-caching so a single flaky asset never aborts SW install
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(APP_SHELL_URLS))
+      .then((cache) => Promise.allSettled(APP_SHELL_URLS.map((url) => cache.add(url))))
       .catch(() => {})
   );
 });

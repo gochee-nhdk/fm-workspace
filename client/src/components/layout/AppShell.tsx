@@ -13,11 +13,15 @@ import {
   SFSidebarLeft,
   SFSquareAndPencil,
 } from '@/components/ui/AppleIcon';
-import { CommandPalette } from '@/components/ui/command-palette';
 import { SFLock } from 'sf-symbols-lib';
-import { ExcelImportModal } from '@/components/excel/ExcelImportModal';
 import { QuickNoteFloatingButton } from '@/components/notes/QuickNoteFloatingButton';
 
+const CommandPalette = React.lazy(() =>
+  import('@/components/ui/command-palette').then((m) => ({ default: m.CommandPalette }))
+);
+const ExcelImportModal = React.lazy(() =>
+  import('@/components/excel/ExcelImportModal').then((m) => ({ default: m.ExcelImportModal }))
+);
 const QuickNoteWindow = React.lazy(() =>
   import('@/components/notes/QuickNoteWindow').then((m) => ({ default: m.QuickNoteWindow }))
 );
@@ -584,22 +588,30 @@ export const AppShell: React.FC = () => {
           document.body
         )}
 
-      {/* Global Command Palette */}
-      <CommandPalette
-        isOpen={commandPaletteOpen}
-        onClose={() => setCommandPaletteOpen(false)}
-        onOpenImportModal={() => setImportModalOpen(true)}
-      />
+      {/* Global Command Palette (Lazy-loaded on open) */}
+      {commandPaletteOpen && (
+        <React.Suspense fallback={null}>
+          <CommandPalette
+            isOpen={commandPaletteOpen}
+            onClose={() => setCommandPaletteOpen(false)}
+            onOpenImportModal={() => setImportModalOpen(true)}
+          />
+        </React.Suspense>
+      )}
 
-      {/* Excel Import Modal */}
-      <ExcelImportModal
-        isOpen={importModalOpen}
-        onClose={() => setImportModalOpen(false)}
-        onSuccess={() => {
-          setImportModalOpen(false);
-          window.dispatchEvent(new CustomEvent('fm:workspace-refresh'));
-        }}
-      />
+      {/* Excel Import Modal (Lazy-loaded on open) */}
+      {importModalOpen && (
+        <React.Suspense fallback={null}>
+          <ExcelImportModal
+            isOpen={importModalOpen}
+            onClose={() => setImportModalOpen(false)}
+            onSuccess={() => {
+              setImportModalOpen(false);
+              window.dispatchEvent(new CustomEvent('fm:workspace-refresh'));
+            }}
+          />
+        </React.Suspense>
+      )}
 
       {/* Quick Note Floating Capsule & Interactive Window (120fps Lazy-loaded) */}
       <ErrorBoundary compact fallbackTitle="Cửa sổ Ghi chú nhanh gặp sự cố">

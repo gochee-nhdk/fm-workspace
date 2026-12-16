@@ -12,6 +12,8 @@ import {
   wipeVaultKeys,
 } from '../services/localSecretVault';
 import { VAULT_KEY_DB_NAME, type LockCredentialMode } from '../services/storage/vaultKeyStore';
+import { closeDatabaseConnection } from '../services/storage/indexedDb';
+import { attachmentService } from '../services/attachmentService';
 
 export type { LockCredentialMode };
 
@@ -364,8 +366,27 @@ export const useSecurityStore = create<SecurityState>()(
       },
 
       wipeAndResetAllLocalData: async () => {
+        // 1. Close active IndexedDB handles first so deleteDatabase is never blocked (`onblocked`)
+        closeDatabaseConnection();
+        // 2. Revoke all cached in-memory blob object URLs
+        attachmentService.revokeAllObjectUrls();
+        // 3. Destroy vault keys & delete all IndexedDB databases
         await wipeVaultKeys();
         await deleteAllIndexedDBDatabases();
+        // 4. Purge Service Worker CacheStorage & unregister workers
+        try {
+          if (typeof caches !== 'undefined' && typeof caches.keys === 'function') {
+            const cacheNames = await caches.keys();
+            await Promise.all(cacheNames.map((name) => caches.delete(name).catch(() => false)));
+          }
+          if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+            const regs = await navigator.serviceWorker.getRegistrations();
+            await Promise.all(regs.map((r) => r.unregister().catch(() => false)));
+          }
+        } catch {
+          // Ignore cache/SW errors in restricted or headless environments
+        }
+        // 5. Clear localStorage & sessionStorage
         try {
           if (typeof localStorage !== 'undefined') {
             localStorage.clear();

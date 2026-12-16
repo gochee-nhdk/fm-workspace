@@ -15,6 +15,7 @@
 
 import { STORES, idbGetAll, idbPut, idbBulkPut, idbClear } from './storage/indexedDb';
 import { noteService } from './noteService';
+import { registerSnapshotPayloadProvider } from './autoBackupManager';
 import { cryptoService } from './cryptoService';
 import { sealSecret, unsealSecret } from './localSecretVault';
 import { sanitizeUrl } from '@/lib/utils';
@@ -435,7 +436,10 @@ async function exportFullBackup(options: BackupExportOptions = {}): Promise<void
   }
 
   // Rewrite any note HTML data-file-id references that pointed to deduplicated attachment IDs
-  const remappedNotes = rewriteNotesAttachmentIds(allNotes, exportAttachmentIdRemap);
+  // Strip note passwords when exporting unencrypted (includeAccountPasswords === false)
+  const remappedNotes = rewriteNotesAttachmentIds(allNotes, exportAttachmentIdRemap).map((n) =>
+    includeAccountPasswords ? n : { ...n, password: '' }
+  );
 
   // 3. Collect full settings (non-sensitive)
   const settings = collectExportSettings();
@@ -1160,3 +1164,6 @@ export const backupService = {
   generateBackupPayload,
   getLocalEmergencyBackupInfo,
 };
+
+// Register payload provider for AutoBackupManager (eliminates circular dynamic import warning)
+registerSnapshotPayloadProvider(generateBackupPayload);

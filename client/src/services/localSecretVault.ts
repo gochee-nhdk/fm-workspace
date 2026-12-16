@@ -21,7 +21,7 @@ import {
   clearVaultKeyStore,
 } from './storage/vaultKeyStore';
 import { STORES, idbGetAll, idbPut } from './storage/indexedDb';
-import type { AccountItem } from '../types/workspace';
+import type { AccountItem, QuickNoteItem } from '../types/workspace';
 
 export const VAULT_V2_PREFIX = 'fmv2:';
 const LEGACY_V1_PREFIX = 'fmv1:';
@@ -38,6 +38,7 @@ const MANAGED_LOCALSTORAGE_SECRET_KEYS = [
   'fm_gemini_api_key',
   'gemini_api_key',
   'fm_local_smtp_config_v1',
+  'fm_quick_notes_cache',
 ];
 
 let activeVaultKey: CryptoKey | null = null;
@@ -335,7 +336,7 @@ export async function migrateLegacySecrets(): Promise<number> {
     }
   }
 
-  // 2. Migrate IndexedDB account passwords (fmv1: or legacy plaintext -> fmv2:)
+  // 2. Migrate IndexedDB account passwords & note passwords (fmv1: or legacy plaintext -> fmv2:)
   if (typeof indexedDB !== 'undefined') {
     try {
       const accounts = await idbGetAll<AccountItem>(STORES.ACCOUNTS);
@@ -347,6 +348,21 @@ export async function migrateLegacySecrets(): Promise<number> {
         if (!plain) continue;
         const sealed = await encryptWithKey(activeVaultKey, plain);
         await idbPut<AccountItem>(STORES.ACCOUNTS, { ...acc, password: sealed });
+        migrated++;
+      }
+    } catch {
+      // Ignore if workspace DB isn't initialized yet
+    }
+    try {
+      const notes = await idbGetAll<QuickNoteItem>(STORES.NOTES);
+      for (const note of notes) {
+        if (!note.password || note.password.startsWith(VAULT_V2_PREFIX)) continue;
+        const plain = note.password.startsWith(LEGACY_V1_PREFIX)
+          ? unsealLegacyV1Secret(note.password)
+          : note.password;
+        if (!plain) continue;
+        const sealed = await encryptWithKey(activeVaultKey, plain);
+        await idbPut<QuickNoteItem>(STORES.NOTES, { ...note, password: sealed });
         migrated++;
       }
     } catch {
@@ -538,7 +554,7 @@ async function reencryptAllManagedSecrets(oldKey: CryptoKey | null, newKey: Cryp
     }
   }
 
-  // 2. Re-encrypt IndexedDB account passwords
+  // 2. Re-encrypt IndexedDB account passwords & note passwords
   if (typeof indexedDB !== 'undefined') {
     try {
       const accounts = await idbGetAll<AccountItem>(STORES.ACCOUNTS);
@@ -555,6 +571,25 @@ async function reencryptAllManagedSecrets(oldKey: CryptoKey | null, newKey: Cryp
         }
         const resealed = await encryptWithKey(newKey, plain);
         await idbPut<AccountItem>(STORES.ACCOUNTS, { ...acc, password: resealed });
+      }
+    } catch {
+      // Ignore if DB does not exist yet
+    }
+    try {
+      const notes = await idbGetAll<QuickNoteItem>(STORES.NOTES);
+      for (const note of notes) {
+        if (!note.password) continue;
+        let plain: string;
+        if (note.password.startsWith(VAULT_V2_PREFIX)) {
+          if (!oldKey) continue;
+          plain = await decryptWithKey(oldKey, note.password);
+        } else if (note.password.startsWith(LEGACY_V1_PREFIX)) {
+          plain = unsealLegacyV1Secret(note.password);
+        } else {
+          plain = note.password;
+        }
+        const resealed = await encryptWithKey(newKey, plain);
+        await idbPut<QuickNoteItem>(STORES.NOTES, { ...note, password: resealed });
       }
     } catch {
       // Ignore if DB does not exist yet

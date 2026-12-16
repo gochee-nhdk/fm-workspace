@@ -5,7 +5,7 @@ export * from './drawer';
 export * from './empty-state';
 export * from './loading';
 export * from './command-palette';
-export * from './error-boundary';
+export * from './ErrorBoundary';
 export * from './close-button';
 export * from './AppleLiquidDialog';
 export * from './ConfirmDeleteDialog';

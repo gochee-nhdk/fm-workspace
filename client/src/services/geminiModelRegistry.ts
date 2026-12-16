@@ -107,3 +107,59 @@ export const buildGeminiGenerationConfig = (
     ...(is25 ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
   };
 };
+
+export const isVertexExpressKey = (apiKey: string): boolean => {
+  return typeof apiKey === 'string' && apiKey.trim().startsWith('AQ.');
+};
+
+export const getGeminiGenerateContentEndpoints = (apiKey: string): Array<(model: string) => string> => {
+  if (isVertexExpressKey(apiKey)) {
+    return [
+      (m: string) =>
+        `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(m)}:generateContent`,
+      (m: string) =>
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent`,
+    ];
+  }
+  return [
+    (m: string) =>
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent`,
+  ];
+};
+
+export const buildGeminiInteractionsPayload = (options: {
+  model: string;
+  input: string;
+  systemInstruction?: string;
+  previousInteractionId?: string;
+  thinkingLevel?: 'low' | 'medium' | 'high';
+  maxOutputTokens?: number;
+}) => {
+  const {
+    model,
+    input,
+    systemInstruction,
+    previousInteractionId,
+    thinkingLevel = 'low',
+    maxOutputTokens = 4096,
+  } = options;
+  return {
+    model,
+    input,
+    ...(systemInstruction ? { system_instruction: systemInstruction } : {}),
+    ...(previousInteractionId ? { previous_interaction_id: previousInteractionId } : {}),
+    generation_config: {
+      thinking_level: thinkingLevel,
+      max_output_tokens: maxOutputTokens,
+    },
+  };
+};
+
+export const extractGeminiInteractionsText = (data: any): string => {
+  const outputs = Array.isArray(data?.outputs) ? data.outputs : [];
+  return outputs
+    .filter((o: any) => o && (o.type === 'text' || typeof o.text === 'string'))
+    .map((o: any) => o.text || '')
+    .join('')
+    .trim();
+};

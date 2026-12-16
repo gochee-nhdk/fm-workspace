@@ -2,6 +2,15 @@ import { STORES, idbGetAll, idbGetById, idbPut, idbDelete, getActiveDbName } fro
 import { QuickNoteItem, QuickNoteColor } from '@/types/workspace';
 import { autoBackupManager } from './autoBackupManager';
 import { sanitizeNoteHTML } from './backupService';
+import { attachmentService } from './attachmentService';
+import {
+  sealSecret,
+  unsealSecret,
+  isVaultUnlocked,
+  getCachedLocalSecret,
+  setCachedLocalSecret,
+  removeCachedLocalSecret,
+} from './localSecretVault';
 
 const LOCAL_STORAGE_KEY_PREFIX = 'fm_quick_notes_cache';
 const getLocalStorageKey = (): string => {
@@ -11,6 +20,7 @@ const getLocalStorageKey = (): string => {
 
 const selfHealedDbs = new Set<string>();
 const noteMutationLocks = new Map<string, Promise<unknown>>();
+let cacheMutationTail: Promise<unknown> = Promise.resolve();
 
 async function withNoteLock<T>(noteId: string, task: () => Promise<T>): Promise<T> {
   const previous = noteMutationLocks.get(noteId) || Promise.resolve();
@@ -25,7 +35,13 @@ async function withNoteLock<T>(noteId: string, task: () => Promise<T>): Promise<
   }
 }
 
-function extractAttachmentIdsFromNote(note: QuickNoteItem | null | undefined): string[] {
+async function withCacheLock<T>(task: () => Promise<T> | T): Promise<T> {
+  const next = cacheMutationTail.catch(() => undefined).then(task);
+  cacheMutationTail = next;
+  return next;
+}
+
+export function extractAttachmentIdsFromNote(note: QuickNoteItem | null | undefined): string[] {
   if (!note) return [];
   const ids = new Set<string>();
   if (Array.isArray(note.images)) {
@@ -70,34 +86,34 @@ const generateId = (): string => {
   return 'note_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 7);
 };
 
-// Safe localStorage sync helpers
+// Safe encrypted localStorage sync helpers (AES-GCM-256 via Vault v2; never writes plaintext notes or passwords)
 const getLocalStorageNotes = (): QuickNoteItem[] => {
   try {
-    if (typeof localStorage === 'undefined') return [];
-    const raw = localStorage.getItem(getLocalStorageKey());
-    return raw ? JSON.parse(raw) : [];
+    const raw = getCachedLocalSecret(getLocalStorageKey());
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
   } catch (_) {
     return [];
   }
 };
 
 const saveLocalStorageNotes = (notes: QuickNoteItem[]): void => {
-  if (typeof localStorage === 'undefined') return;
+  if (typeof localStorage === 'undefined' || !isVaultUnlocked()) return;
   const key = getLocalStorageKey();
   try {
-    // Keep localStorage light without deleting actual user text content
+    // Keep encrypted localStorage cache compact and NEVER persist note passwords in cache
     const lightweightNotes = notes.map((n) => ({
       ...n,
-      // Strip oversized inline image data if exceeding 150KB to preserve localStorage quota
+      password: '',
       content: n.content && n.content.length > 150000 ? n.content.replace(/data:image\/[^"'\s)]+/g, '') : n.content,
       images: n.images?.map((img) => ({
         ...img,
         url: img.url && img.url.startsWith('data:image') && img.url.length > 50000 ? '' : img.url,
       })),
     }));
-    localStorage.setItem(key, JSON.stringify(lightweightNotes));
+    void setCachedLocalSecret(key, JSON.stringify(lightweightNotes));
   } catch (_) {
-    // If quota still exceeded, persist essential note info and truncated text, keeping IDB primary
     try {
       const stripped = notes.map((n) => ({
         id: n.id,
@@ -108,29 +124,65 @@ const saveLocalStorageNotes = (notes: QuickNoteItem[]): void => {
         color: n.color,
         tags: n.tags,
         noteType: n.noteType,
+        password: '',
       }));
-      localStorage.setItem(key, JSON.stringify(stripped));
+      void setCachedLocalSecret(key, JSON.stringify(stripped));
     } catch (_) {}
   }
 };
 
+async function unsealNotePassword(note: QuickNoteItem): Promise<QuickNoteItem> {
+  if (!note.password) return note;
+  try {
+    const plain = await unsealSecret(note.password);
+    return { ...note, password: plain };
+  } catch {
+    return { ...note, password: '' };
+  }
+}
+
+/**
+ * Deletes candidate attachment IDs that are no longer referenced by any remaining note in IDB.
+ * Uses `attachmentService.deleteAttachment` so cached blob URLs are revoked simultaneously.
+ */
+export async function cleanupOrphanedAttachments(candidateAttachmentIds: string[]): Promise<string[]> {
+  if (!Array.isArray(candidateAttachmentIds) || candidateAttachmentIds.length === 0) return [];
+  const deleted: string[] = [];
+  try {
+    const remainingNotes = await idbGetAll<QuickNoteItem>(STORES.NOTES);
+    const stillReferenced = new Set<string>();
+    for (const n of remainingNotes) {
+      for (const attId of extractAttachmentIdsFromNote(n)) {
+        stillReferenced.add(attId);
+      }
+    }
+    for (const attId of candidateAttachmentIds) {
+      if (!stillReferenced.has(attId)) {
+        const ok = await attachmentService.deleteAttachment(attId).catch(() => false);
+        if (ok) deleted.push(attId);
+      }
+    }
+  } catch (_) {}
+  return deleted;
+}
+
 export const noteService = {
   /**
    * Retrieves all notes, sorted with pinned notes first, then latest updated first.
-   * Merges IDB with cache to ensure full content is never lost or overwritten.
+   * Uses IndexedDB as single source of truth; falls back to encrypted cache ONLY on IDB read failure.
    */
   async getAllNotes(): Promise<QuickNoteItem[]> {
     let idbItems: QuickNoteItem[] = [];
+    let idbReadSucceeded = false;
     try {
       idbItems = await idbGetAll<QuickNoteItem>(STORES.NOTES);
+      idbReadSucceeded = true;
     } catch (err) {
       console.warn('IDB note fetch error, falling back to cache:', err);
     }
 
-    const cached = getLocalStorageNotes();
-
     // Trigger background self-healing migration for legacy blob: URLs once per DB per session
-    if (typeof window !== 'undefined') {
+    if (typeof window !== 'undefined' && idbReadSucceeded) {
       const activeDb = getActiveDbName();
       if (!selfHealedDbs.has(activeDb)) {
         selfHealedDbs.add(activeDb);
@@ -140,13 +192,13 @@ export const noteService = {
       }
     }
 
-    // IndexedDB is the single source of truth whenever available; avoid merging stripped localStorage images over full IDB records
-    if (idbItems && idbItems.length > 0) {
-      return this.sortNotes(idbItems);
+    if (idbReadSucceeded) {
+      const unsealed = await Promise.all((idbItems || []).map(unsealNotePassword));
+      return this.sortNotes(unsealed);
     }
 
-    // Fallback to cache if IDB is empty or offline
-    return this.sortNotes(cached);
+    // Fallback to encrypted cache ONLY if IndexedDB failed/offline
+    return this.sortNotes(getLocalStorageNotes());
   },
 
   /**
@@ -294,11 +346,7 @@ export const noteService = {
    * Clears the active user's localStorage notes cache (used on workspace clear/reset).
    */
   clearCache(): void {
-    try {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.removeItem(getLocalStorageKey());
-      }
-    } catch (_) {}
+    removeCachedLocalSecret(getLocalStorageKey());
   },
 
   /**
@@ -320,7 +368,7 @@ export const noteService = {
   async getNoteById(id: string): Promise<QuickNoteItem | null> {
     try {
       const note = await idbGetById<QuickNoteItem>(STORES.NOTES, id);
-      if (note) return note;
+      if (note) return unsealNotePassword(note);
     } catch (_) {}
     const cached = getLocalStorageNotes();
     return cached.find((n) => n.id === id) || null;
@@ -365,6 +413,11 @@ export const noteService = {
     // Ensure all saved HTML content is sanitized against XSS
     const sanitizedContent = sanitizeNoteHTML(contentToSave);
 
+    const prevAttachmentIds = existing ? extractAttachmentIdsFromNote(existing) : [];
+    const plainPassword =
+      data.password !== undefined ? data.password : (existing?.password ?? '');
+    const sealedPassword = plainPassword ? await sealSecret(plainPassword) : '';
+
     const noteToSave: QuickNoteItem = {
       id,
       title: titleToSave,
@@ -383,7 +436,7 @@ export const noteService = {
       emailProvider: data.emailProvider !== undefined ? data.emailProvider : (existing?.emailProvider ?? 'gmail'),
       noteType: data.noteType !== undefined ? data.noteType : (existing?.noteType ?? 'note'),
       isLocked: data.isLocked !== undefined ? Boolean(data.isLocked) : (existing?.isLocked ?? false),
-      password: data.password !== undefined ? data.password : (existing?.password ?? ''),
+      password: sealedPassword,
       createdAt: existing?.createdAt || now,
       updatedAt: now,
     };
@@ -396,18 +449,29 @@ export const noteService = {
       throw err;
     }
 
-    // 2. Sync to localStorage cache (insert if not already cached even when isNew === false)
-    const latestCache = getLocalStorageNotes();
-    const existsInCache = latestCache.some((n) => n.id === id);
-    const updatedCache = isNew || !existsInCache
-      ? [noteToSave, ...latestCache]
-      : latestCache.map((n) => (n.id === id ? noteToSave : n));
-    saveLocalStorageNotes(updatedCache);
+    // 2. Clean up any attachments removed from this note during editing if no longer referenced elsewhere
+    if (prevAttachmentIds.length > 0) {
+      const nextIds = new Set(extractAttachmentIdsFromNote(noteToSave));
+      const removedIds = prevAttachmentIds.filter((attId) => !nextIds.has(attId));
+      if (removedIds.length > 0) {
+        await cleanupOrphanedAttachments(removedIds);
+      }
+    }
 
-    // 3. Dual-Persistence: schedule background sync to server
+    // 3. Serialize encrypted localStorage cache update across all notes (prevents multi-note race condition)
+    await withCacheLock(() => {
+      const latestCache = getLocalStorageNotes();
+      const existsInCache = latestCache.some((n) => n.id === id);
+      const updatedCache = isNew || !existsInCache
+        ? [noteToSave, ...latestCache]
+        : latestCache.map((n) => (n.id === id ? noteToSave : n));
+      saveLocalStorageNotes(updatedCache);
+    });
+
+    // 4. Schedule background auto-snapshot
     autoBackupManager.scheduleSync();
 
-    return noteToSave;
+    return { ...noteToSave, password: plainPassword };
     });
   },
 
@@ -427,26 +491,15 @@ export const noteService = {
         throw err;
       }
 
-      // 2. Remove from localStorage cache
-      const cached = getLocalStorageNotes();
-      saveLocalStorageNotes(cached.filter((n) => n.id !== id));
+      // 2. Serialize encrypted localStorage cache deletion across all notes
+      await withCacheLock(() => {
+        const cached = getLocalStorageNotes();
+        saveLocalStorageNotes(cached.filter((n) => n.id !== id));
+      });
 
-      // 3. Clean up orphaned attachments not referenced by any remaining note
+      // 3. Clean up orphaned attachments & revoke their cached object URLs
       if (candidateAttachmentIds.length > 0) {
-        try {
-          const remainingNotes = await idbGetAll<QuickNoteItem>(STORES.NOTES);
-          const stillReferenced = new Set<string>();
-          for (const n of remainingNotes) {
-            for (const attId of extractAttachmentIdsFromNote(n)) {
-              stillReferenced.add(attId);
-            }
-          }
-          for (const attId of candidateAttachmentIds) {
-            if (!stillReferenced.has(attId)) {
-              await idbDelete(STORES.ATTACHMENTS, attId).catch(() => {});
-            }
-          }
-        } catch (_) {}
+        await cleanupOrphanedAttachments(candidateAttachmentIds);
       }
 
       autoBackupManager.scheduleSync();

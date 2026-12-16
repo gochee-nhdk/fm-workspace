@@ -27,6 +27,21 @@ export interface AutoSnapshotRecord {
   payload: string; // JSON string of FMBackupPayload (same format as .fmbackup payload)
 }
 
+type SnapshotPayloadProvider = (options?: {
+  includeAttachments?: boolean;
+}) => Promise<{ payloadStr: string; checksum: string; itemCounts: Record<string, number> }>;
+
+let snapshotPayloadProvider: SnapshotPayloadProvider | null = null;
+
+/**
+ * Dependency injection hook registered by `backupService.ts` at startup.
+ * Breaks the circular dependency (`backupService -> noteService -> autoBackupManager`)
+ * without triggering Vite's mixed dynamic/static chunk warning.
+ */
+export function registerSnapshotPayloadProvider(provider: SnapshotPayloadProvider): void {
+  snapshotPayloadProvider = provider;
+}
+
 function openSnapshotDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
@@ -266,12 +281,10 @@ class AutoBackupManager {
 
       // Real snapshot (throttled; manual/snapshot triggers always attempt, auto only if stale)
       const stale = !this.lastSnapshotAt || now.getTime() - this.lastSnapshotAt >= MIN_SNAPSHOT_INTERVAL_MS;
-      if (type !== 'auto' || stale) {
+      if ((type !== 'auto' || stale) && snapshotPayloadProvider) {
         try {
-          // Dynamic import avoids circular dependency (backupService -> noteService -> autoBackupManager)
           // Exclude binary attachments so auto-snapshots stay lightweight (few hundred KB) and never duplicate heavy blobs 3x
-          const { backupService } = await import('./backupService');
-          const { payloadStr, checksum, itemCounts } = await backupService.generateBackupPayload({
+          const { payloadStr, checksum, itemCounts } = await snapshotPayloadProvider({
             includeAttachments: false,
           });
           const latest = (await listAutoSnapshots())[0];

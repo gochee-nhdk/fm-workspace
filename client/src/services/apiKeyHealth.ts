@@ -10,7 +10,12 @@ import {
   type GeminiKeyStatus,
   type AIProvider,
 } from './writingToolsService';
-import { FALLBACK_STABLE_FLASH_MODELS as FALLBACK_FLASH_MODELS } from './geminiModelRegistry';
+import {
+  FALLBACK_STABLE_FLASH_MODELS as FALLBACK_FLASH_MODELS,
+  buildGeminiGenerationConfig,
+  isVertexExpressKey,
+  getGeminiGenerateContentEndpoints,
+} from './geminiModelRegistry';
 
 export interface KeyProbeResult {
   success: boolean;
@@ -40,16 +45,13 @@ function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs = PROBE
   return fetch(url, { ...init, signal: controller.signal }).finally(() => clearTimeout(timer));
 }
 
-function isVertexExpressKey(cleanKey: string): boolean {
-  return cleanKey.startsWith('AQ.');
-}
-
 function isGeminiCapableKey(item: GeminiKeyItem): boolean {
   const k = item.key.trim();
   if (!k || k.includes('••••')) return false;
-  if (item.provider === 'gemini') return true;
-  if (k.startsWith('AIzaSy') || k.startsWith('AQ.')) return true;
-  return !k.startsWith('sk-');
+  // Never treat OpenAI/Claude/DeepSeek sk-* keys as Gemini Vision capable even if misclassified in legacy storage
+  if (k.startsWith('sk-')) return false;
+  if (k.startsWith('AIza') || k.startsWith('AQ.')) return true;
+  return item.provider === 'gemini';
 }
 
 async function probeGeminiDirect(cleanKey: string): Promise<KeyProbeResult> {
@@ -100,17 +102,7 @@ async function probeGeminiDirect(cleanKey: string): Promise<KeyProbeResult> {
   }
 
   // Step 2: Real 1-token generateContent inference probe to confirm live quota
-  const endpoints = isVertexExpressKey(cleanKey)
-    ? [
-        (m: string) =>
-          `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(m)}:generateContent`,
-        (m: string) =>
-          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent`,
-      ]
-    : [
-        (m: string) =>
-          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent`,
-      ];
+  const endpoints = getGeminiGenerateContentEndpoints(cleanKey);
 
   let sawQuota = false;
   let sawInvalid = false;
@@ -120,7 +112,6 @@ async function probeGeminiDirect(cleanKey: string): Promise<KeyProbeResult> {
   for (const buildUrl of endpoints) {
     for (const model of candidateModels) {
       try {
-        const is25 = /^gemini-2\.5/i.test(model);
         const res = await fetchWithTimeout(buildUrl(model), {
           method: 'POST',
           headers: {
@@ -129,10 +120,7 @@ async function probeGeminiDirect(cleanKey: string): Promise<KeyProbeResult> {
           },
           body: JSON.stringify({
             contents: [{ parts: [{ text: 'OK' }] }],
-            generationConfig: {
-              maxOutputTokens: 1,
-              ...(is25 ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
-            },
+            generationConfig: buildGeminiGenerationConfig(model, { maxOutputTokens: 1 }),
           }),
         });
 
