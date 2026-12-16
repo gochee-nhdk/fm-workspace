@@ -4631,7 +4631,7 @@ export const QuickNoteWindow: React.FC = () => {
                     type="button"
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => handleApplyFormat('bold')}
-                    className={`w-7 h-7 rounded-full hover:scale-105 active:scale-90 flex items-center justify-center font-bold text-[13px] transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ease-spring touch-manipulation cursor-pointer ${
+                    className={`w-7 h-7 rounded-full hover:scale-105 active:scale-90 flex items-center justify-center transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ease-spring touch-manipulation cursor-pointer ${
                       activeFormats.bold
                         ? 'bg-[#0071e3] text-white shadow-xs'
                         : 'text-[#1d1d1f] dark:text-[#f5f5f7] hover:bg-black/6 dark:hover:bg-white/10'
@@ -4639,13 +4639,13 @@ export const QuickNoteWindow: React.FC = () => {
                     title="In đậm (Bold) - (Ctrl+B)"
                     aria-label="In đậm"
                   >
-                    <span className="font-bold leading-none select-none">B</span>
+                    <span className="font-bold text-[13.5px] leading-none select-none">B</span>
                   </button>
                   <button
                     type="button"
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => handleApplyFormat('italic')}
-                    className={`w-7 h-7 rounded-full hover:scale-105 active:scale-90 flex items-center justify-center font-serif text-[13.5px] transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ease-spring touch-manipulation cursor-pointer ${
+                    className={`w-7 h-7 rounded-full hover:scale-105 active:scale-90 flex items-center justify-center transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ease-spring touch-manipulation cursor-pointer ${
                       activeFormats.italic
                         ? 'bg-[#0071e3] text-white shadow-xs'
                         : 'text-[#1d1d1f] dark:text-[#f5f5f7] hover:bg-black/6 dark:hover:bg-white/10'
@@ -4653,13 +4653,13 @@ export const QuickNoteWindow: React.FC = () => {
                     title="In nghiêng (Italic) - (Ctrl+I)"
                     aria-label="In nghiêng"
                   >
-                    <span className="font-bold italic leading-none select-none">I</span>
+                    <span className="font-serif font-normal italic text-[14.5px] leading-none select-none">I</span>
                   </button>
                   <button
                     type="button"
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => handleApplyFormat('underline')}
-                    className={`w-7 h-7 rounded-full hover:scale-105 active:scale-90 flex items-center justify-center text-[13px] transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ease-spring touch-manipulation cursor-pointer ${
+                    className={`w-7 h-7 rounded-full hover:scale-105 active:scale-90 flex items-center justify-center transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ease-spring touch-manipulation cursor-pointer ${
                       activeFormats.underline
                         ? 'bg-[#0071e3] text-white shadow-xs'
                         : 'text-[#1d1d1f] dark:text-[#f5f5f7] hover:bg-black/6 dark:hover:bg-white/10'
@@ -4667,13 +4667,13 @@ export const QuickNoteWindow: React.FC = () => {
                     title="Gạch chân (Underline) - (Ctrl+U)"
                     aria-label="Gạch chân"
                   >
-                    <span className="font-bold underline underline-offset-2 decoration-2 leading-none select-none">U</span>
+                    <span className="font-normal text-[13px] underline underline-offset-[2.5px] decoration-[1.25px] leading-none select-none">U</span>
                   </button>
                   <button
                     type="button"
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => handleApplyFormat('strike')}
-                    className={`w-7 h-7 rounded-full hover:scale-105 active:scale-90 flex items-center justify-center text-[13px] transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ease-spring touch-manipulation cursor-pointer ${
+                    className={`w-7 h-7 rounded-full hover:scale-105 active:scale-90 flex items-center justify-center transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ease-spring touch-manipulation cursor-pointer ${
                       activeFormats.strike
                         ? 'bg-[#0071e3] text-white shadow-xs'
                         : 'text-[#1d1d1f] dark:text-[#f5f5f7] hover:bg-black/6 dark:hover:bg-white/10'
@@ -4681,46 +4681,46 @@ export const QuickNoteWindow: React.FC = () => {
                     title="Gạch ngang (Strikethrough)"
                     aria-label="Gạch ngang"
                   >
-                    <span className="font-bold line-through decoration-2 leading-none select-none">S</span>
+                    <span className="font-normal text-[13px] line-through decoration-[1.25px] leading-none select-none">S</span>
                   </button>
                   <button
                     type="button"
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => handleApplyFormat('h1')}
-                    className={`w-7 h-7 rounded-full hover:scale-105 active:scale-90 flex items-center justify-center font-black text-[10px] transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ease-spring touch-manipulation cursor-pointer ${
+                    className={`w-7 h-7 rounded-full hover:scale-105 active:scale-90 flex items-center justify-center transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ease-spring touch-manipulation cursor-pointer ${
                       activeFormats.headingLevel === 1
                         ? 'bg-[#0071e3] text-white shadow-xs'
                         : 'text-[#1d1d1f] dark:text-[#f5f5f7] hover:bg-black/6 dark:hover:bg-white/10'
                     }`}
                     title="Tiêu đề lớn H1 (phím tắt: # + Space)"
                   >
-                    H1
+                    <span className="font-semibold text-[14px] tracking-[-0.03em] leading-none select-none">H1</span>
                   </button>
                   <button
                     type="button"
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => handleApplyFormat('h2')}
-                    className={`w-7 h-7 rounded-full hover:scale-105 active:scale-90 flex items-center justify-center font-black text-[10px] transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ease-spring touch-manipulation cursor-pointer ${
+                    className={`w-7 h-7 rounded-full hover:scale-105 active:scale-90 flex items-center justify-center transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ease-spring touch-manipulation cursor-pointer ${
                       activeFormats.headingLevel === 2
                         ? 'bg-[#0071e3] text-white shadow-xs'
                         : 'text-[#1d1d1f] dark:text-[#f5f5f7] hover:bg-black/6 dark:hover:bg-white/10'
                     }`}
                     title="Tiêu đề mục H2 (phím tắt: ## + Space)"
                   >
-                    H2
+                    <span className="font-medium text-[12px] tracking-[-0.02em] leading-none select-none">H2</span>
                   </button>
                   <button
                     type="button"
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => handleApplyFormat('h3')}
-                    className={`w-7 h-7 rounded-full hover:scale-105 active:scale-90 flex items-center justify-center font-black text-[10px] transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ease-spring touch-manipulation cursor-pointer ${
+                    className={`w-7 h-7 rounded-full hover:scale-105 active:scale-90 flex items-center justify-center transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ease-spring touch-manipulation cursor-pointer ${
                       activeFormats.headingLevel === 3
                         ? 'bg-[#0071e3] text-white shadow-xs'
                         : 'text-[#1d1d1f] dark:text-[#f5f5f7] hover:bg-black/6 dark:hover:bg-white/10'
                     }`}
                     title="Tiêu đề phụ H3 (phím tắt: ### + Space)"
                   >
-                    H3
+                    <span className="font-normal text-[10px] tracking-[-0.01em] leading-none select-none">H3</span>
                   </button>
 
                   <div className="w-[1px] h-4 bg-black/10 dark:bg-white/10 mx-0.5 shrink-0" />
@@ -5385,20 +5385,20 @@ export const QuickNoteWindow: React.FC = () => {
                           onClick={() => handleApplyFormat('bold')}
                           className={`w-7 h-7 rounded-full active:scale-90 flex items-center justify-center transition-[transform,opacity] cursor-pointer ${
                             activeFormats.bold
-                              ? 'bg-[#0071e3] text-white shadow-xs font-black'
+                              ? 'bg-[#0071e3] text-white shadow-xs'
                               : 'text-[#1d1d1f] dark:text-white hover:bg-black/5 dark:hover:bg-white/10'
                           }`}
                           title="In đậm (Bold) - Bôi đậm văn bản (Ctrl+B)"
                           aria-label="In đậm"
                         >
-                          <span className="font-black text-[13.5px] leading-none select-none tracking-tight">B</span>
+                          <span className="font-bold text-[13.5px] leading-none select-none">B</span>
                         </button>
 
                         <button
                           type="button"
                           onMouseDown={(e) => e.preventDefault()}
                           onClick={() => handleApplyFormat('italic')}
-                          className={`w-7 h-7 rounded-full active:scale-90 flex items-center justify-center font-serif text-[13.5px] transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer ${
+                          className={`w-7 h-7 rounded-full active:scale-90 flex items-center justify-center transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer ${
                             activeFormats.italic
                               ? 'bg-[#0071e3] text-white shadow-xs'
                               : 'text-[#1d1d1f] dark:text-white hover:bg-black/5 dark:hover:bg-white/10'
@@ -5406,14 +5406,14 @@ export const QuickNoteWindow: React.FC = () => {
                           title="In nghiêng (Italic) - (Ctrl+I)"
                           aria-label="In nghiêng"
                         >
-                          <span className="font-bold italic leading-none select-none">I</span>
+                          <span className="font-serif font-normal italic text-[14.5px] leading-none select-none">I</span>
                         </button>
 
                         <button
                           type="button"
                           onMouseDown={(e) => e.preventDefault()}
                           onClick={() => handleApplyFormat('underline')}
-                          className={`w-7 h-7 rounded-full active:scale-90 flex items-center justify-center text-[13px] transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer ${
+                          className={`w-7 h-7 rounded-full active:scale-90 flex items-center justify-center transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer ${
                             activeFormats.underline
                               ? 'bg-[#0071e3] text-white shadow-xs'
                               : 'text-[#1d1d1f] dark:text-white hover:bg-black/5 dark:hover:bg-white/10'
@@ -5421,14 +5421,14 @@ export const QuickNoteWindow: React.FC = () => {
                           title="Gạch chân (Underline) - (Ctrl+U)"
                           aria-label="Gạch chân"
                         >
-                          <span className="font-bold underline underline-offset-2 decoration-2 leading-none select-none">U</span>
+                          <span className="font-normal text-[13px] underline underline-offset-[2.5px] decoration-[1.25px] leading-none select-none">U</span>
                         </button>
 
                         <button
                           type="button"
                           onMouseDown={(e) => e.preventDefault()}
                           onClick={() => handleApplyFormat('strike')}
-                          className={`w-7 h-7 rounded-full active:scale-90 flex items-center justify-center text-[13px] transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer ${
+                          className={`w-7 h-7 rounded-full active:scale-90 flex items-center justify-center transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer ${
                             activeFormats.strike
                               ? 'bg-[#0071e3] text-white shadow-xs'
                               : 'text-[#1d1d1f] dark:text-white hover:bg-black/5 dark:hover:bg-white/10'
@@ -5436,7 +5436,7 @@ export const QuickNoteWindow: React.FC = () => {
                           title="Gạch ngang (Strikethrough)"
                           aria-label="Gạch ngang"
                         >
-                          <span className="font-bold line-through decoration-2 leading-none select-none">S</span>
+                          <span className="font-normal text-[13px] line-through decoration-[1.25px] leading-none select-none">S</span>
                         </button>
                       </div>
 
@@ -5476,7 +5476,7 @@ export const QuickNoteWindow: React.FC = () => {
                           type="button"
                           onMouseDown={(e) => e.preventDefault()}
                           onClick={() => handleApplyFormat('h1')}
-                          className={`w-7 h-7 rounded-full active:scale-90 flex items-center justify-center transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer font-black text-[10px] ${
+                          className={`w-7 h-7 rounded-full active:scale-90 flex items-center justify-center transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer ${
                             activeFormats.headingLevel === 1
                               ? 'bg-[#0071e3] text-white shadow-xs'
                               : 'text-[#1d1d1f] dark:text-white hover:bg-black/5 dark:hover:bg-white/10'
@@ -5484,13 +5484,13 @@ export const QuickNoteWindow: React.FC = () => {
                           title="Tiêu đề lớn H1 (# + Space)"
                           aria-label="Tiêu đề H1"
                         >
-                          H1
+                          <span className="font-semibold text-[14px] tracking-[-0.03em] leading-none select-none">H1</span>
                         </button>
                         <button
                           type="button"
                           onMouseDown={(e) => e.preventDefault()}
                           onClick={() => handleApplyFormat('h2')}
-                          className={`w-7 h-7 rounded-full active:scale-90 flex items-center justify-center transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer font-black text-[10px] ${
+                          className={`w-7 h-7 rounded-full active:scale-90 flex items-center justify-center transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer ${
                             activeFormats.headingLevel === 2
                               ? 'bg-[#0071e3] text-white shadow-xs'
                               : 'text-[#1d1d1f] dark:text-white hover:bg-black/5 dark:hover:bg-white/10'
@@ -5498,13 +5498,13 @@ export const QuickNoteWindow: React.FC = () => {
                           title="Tiêu đề mục H2 (## + Space)"
                           aria-label="Tiêu đề H2"
                         >
-                          H2
+                          <span className="font-medium text-[12px] tracking-[-0.02em] leading-none select-none">H2</span>
                         </button>
                         <button
                           type="button"
                           onMouseDown={(e) => e.preventDefault()}
                           onClick={() => handleApplyFormat('h3')}
-                          className={`w-7 h-7 rounded-full active:scale-90 flex items-center justify-center transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer font-black text-[10px] ${
+                          className={`w-7 h-7 rounded-full active:scale-90 flex items-center justify-center transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer ${
                             activeFormats.headingLevel === 3
                               ? 'bg-[#0071e3] text-white shadow-xs'
                               : 'text-[#1d1d1f] dark:text-white hover:bg-black/5 dark:hover:bg-white/10'
@@ -5512,7 +5512,7 @@ export const QuickNoteWindow: React.FC = () => {
                           title="Tiêu đề phụ H3 (### + Space)"
                           aria-label="Tiêu đề H3"
                         >
-                          H3
+                          <span className="font-normal text-[10px] tracking-[-0.01em] leading-none select-none">H3</span>
                         </button>
                       </div>
 
