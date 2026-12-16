@@ -153,7 +153,7 @@ export function measureTextBox(
   t: TextAnnotation
 ): { textW: number; textH: number; lines: string[]; lineHeight: number } {
   const fontSize = t.fontSize || 24;
-  const lineHeight = fontSize * 1.35;
+  const lineHeight = fontSize * 1.25;
   ctx.font = buildTextFont(t);
 
   if (t.width != null && t.width > 0) {
@@ -206,8 +206,8 @@ export function measureInlineTextAutoWidth(
   }
   ctx.restore();
 
-  // Add small caret breathing room so single-line typing doesn't prematurely wrap
-  return Math.min(safeMax, Math.max(MIN_TEXT_BOX_WIDTH, Math.ceil(maxW) + 8));
+  // Minimal 2px caret room so left & right padding stay visually symmetric
+  return Math.min(safeMax, Math.max(MIN_TEXT_BOX_WIDTH, Math.ceil(maxW) + 2));
 }
 
 export function isHitResizeHandle(
@@ -218,8 +218,8 @@ export function isHitResizeHandle(
   const ctx = canvas?.getContext('2d');
   if (!ctx) return false;
   const invScale = getCanvasInvScale(canvas);
-  const padX = 10 * invScale;
-  const padY = 6 * invScale;
+  const padX = 8 * invScale;
+  const padY = 5 * invScale;
   const { textW, textH } = measureTextBox(ctx, t);
   const handleX = t.x + textW + padX;
   const handleY = t.y + textH + padY;
@@ -227,19 +227,11 @@ export function isHitResizeHandle(
 }
 
 export function isHitTextCloseBtn(
-  canvas: HTMLCanvasElement | null,
-  pt: Point,
-  t: TextAnnotation
+  _canvas: HTMLCanvasElement | null,
+  _pt: Point,
+  _t: TextAnnotation
 ): boolean {
-  const ctx = canvas?.getContext('2d');
-  if (!ctx) return false;
-  const invScale = getCanvasInvScale(canvas);
-  const padX = 10 * invScale;
-  const padY = 6 * invScale;
-  const { textW } = measureTextBox(ctx, t);
-  const closeX = t.x + textW + padX;
-  const closeY = t.y - padY;
-  return Math.hypot(pt.x - closeX, pt.y - closeY) <= 14 * invScale;
+  return false;
 }
 
 export function getShapeVisualBounds(shape: ShapeAnnotation): {
@@ -541,54 +533,31 @@ export function renderEditorCanvas(params: {
       } else if (item.type === 'text') {
         const t = item as TextAnnotation;
         const { textW, textH } = measureTextBox(ctx, t);
-        const padX = 10 * invScale;
-        const padY = 6 * invScale;
+        const padX = 8 * invScale;
+        const padY = 5 * invScale;
         const boxX = t.x - padX;
         const boxY = t.y - padY;
         const boxW = textW + padX * 2;
         const boxH = textH + padY * 2;
 
-        // Unified Apple #0A84FF selection frame (1:1 match with inline editing DOM box)
-        ctx.fillStyle = 'rgba(10, 132, 255, 0.06)';
+        // Clean symmetrical Apple Keynote / Preview selection frame (1:1 identical to inline editing)
+        ctx.fillStyle = 'rgba(10, 132, 255, 0.05)';
         ctx.beginPath();
-        ctx.roundRect(boxX, boxY, boxW, boxH, 10 * invScale);
+        ctx.roundRect(boxX, boxY, boxW, boxH, 7 * invScale);
         ctx.fill();
 
         ctx.strokeStyle = '#0A84FF';
         ctx.lineWidth = 1.5 * invScale;
         ctx.stroke();
 
-        // Bottom-right circular resize handle (exact 12px Apple Keynote handle)
-        const handleRadius = 6 * invScale;
+        // Single clean bottom-right circular resize handle (10px diameter, balanced & symmetrical)
+        const handleRadius = 5 * invScale;
         ctx.fillStyle = '#FFFFFF';
         ctx.beginPath();
         ctx.arc(boxX + boxW, boxY + boxH, handleRadius, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = '#0A84FF';
-        ctx.lineWidth = 2 * invScale;
-        ctx.stroke();
-
-        // Top-right Apple Dark Studio close badge (16px diameter, subtle & cohesive)
-        const closeX = boxX + boxW;
-        const closeY = boxY;
-        const closeRadius = 8 * invScale;
-        ctx.fillStyle = 'rgba(22, 22, 27, 0.92)';
-        ctx.beginPath();
-        ctx.arc(closeX, closeY, closeRadius, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
-        ctx.lineWidth = 1.2 * invScale;
-        ctx.stroke();
-
-        const crossHalf = 2.8 * invScale;
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
-        ctx.lineWidth = 1.5 * invScale;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(closeX - crossHalf, closeY - crossHalf);
-        ctx.lineTo(closeX + crossHalf, closeY + crossHalf);
-        ctx.moveTo(closeX + crossHalf, closeY - crossHalf);
-        ctx.lineTo(closeX - crossHalf, closeY + crossHalf);
+        ctx.lineWidth = 1.8 * invScale;
         ctx.stroke();
       }
       ctx.restore();

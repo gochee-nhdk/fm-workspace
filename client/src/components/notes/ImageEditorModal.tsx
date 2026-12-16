@@ -1867,9 +1867,9 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
             const toolbarEl = (
               <div
                 className={cn(
-                  'absolute z-30 flex items-center gap-1 px-2 py-1.5 rounded-full bg-[#16161b]/95 backdrop-blur-3xl border border-white/15 shadow-[0_20px_54px_rgba(0,0,0,0.68),inset_0_1px_0_rgba(255,255,255,0.18)] text-white w-max antialiased',
+                  'absolute z-30 flex items-center gap-1 px-1.5 py-1 rounded-full bg-[#16161b]/95 backdrop-blur-3xl border border-white/15 shadow-[0_18px_48px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.16)] text-white w-max antialiased',
                   alignToolbarRight ? 'right-0' : 'left-0',
-                  flipToolbarBelow ? 'top-full mt-3.5 apple-popover-tl' : 'bottom-full mb-4 apple-popover-bl'
+                  flipToolbarBelow ? 'top-full mt-2.5 apple-popover-tl' : 'bottom-full mb-2.5 apple-popover-bl'
                 )}
               >
                 {/* Color Swatch Trigger — popover always opens AWAY from the text box */}
@@ -1977,7 +1977,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                       'w-7 h-7 rounded-full flex items-center justify-center',
                       SPRING_ICON_BTN,
                       isBold
-                        ? 'bg-white/22 text-white shadow-2xs'
+                        ? 'bg-[#0A84FF]/25 text-[#60A5FA]'
                         : 'text-white/65 hover:text-white hover:bg-white/10'
                     )}
                   >
@@ -1993,7 +1993,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                       'w-7 h-7 rounded-full flex items-center justify-center',
                       SPRING_ICON_BTN,
                       isItalic
-                        ? 'bg-white/22 text-white shadow-2xs'
+                        ? 'bg-[#0A84FF]/25 text-[#60A5FA]'
                         : 'text-white/65 hover:text-white hover:bg-white/10'
                     )}
                   >
@@ -2086,28 +2086,37 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                 ref={inlineBoxContainerRef}
                 className="fixed z-50 select-none will-change-transform"
                 style={{
-                  left: inlineScreenPos.x - 10,
-                  top: inlineScreenPos.y - 6,
+                  left: inlineScreenPos.x - 8,
+                  top: inlineScreenPos.y - 5,
                 }}
                 onClick={(e) => e.stopPropagation()}
               >
                 {toolbarEl}
 
-                {/* Unified Apple #0A84FF Selection Frame — 1:1 identical to Canvas Selected Mode */}
+                {/* Symmetrical Apple Keynote / Preview Selection Frame — 1:1 identical to Canvas Selected Mode */}
                 <div
-                  style={{ width: boxScreenWidth + 20 }}
-                  className="relative z-10 rounded-[10px] border-[1.5px] border-[#0A84FF] bg-[#0A84FF]/[0.06] shadow-[0_0_0_1px_rgba(255,255,255,0.45),0_8px_24px_rgba(0,0,0,0.16)] px-2.5 py-1.5"
+                  style={{ width: boxScreenWidth + 16 }}
+                  onMouseDown={(e) => {
+                    // Allow grabbing the frame border/padding directly to move smoothly
+                    if (e.target === e.currentTarget) {
+                      startInlineDrag(e, 'move');
+                    }
+                  }}
+                  onTouchStart={(e) => {
+                    if (e.target === e.currentTarget) {
+                      startInlineDrag(e, 'move');
+                    }
+                  }}
+                  className="relative z-10 rounded-[7px] border-[1.5px] border-[#0A84FF] bg-[#0A84FF]/[0.05] px-2 py-[5px] cursor-grab active:cursor-grabbing"
                 >
-                  {/* Top-Center Slim Apple Dark Glass Drag Handle Pill */}
+                  {/* Full-Width Invisible Top-Edge Grab Strip + Subtle Apple Handle Bar */}
                   <div
                     onMouseDown={(e) => startInlineDrag(e, 'move')}
                     onTouchStart={(e) => startInlineDrag(e, 'move')}
                     title="Kéo để di chuyển hộp văn bản"
-                    className="absolute -top-2.5 left-1/2 -translate-x-1/2 h-3.5 px-2 rounded-full bg-[#16161b]/92 hover:bg-[#0A84FF] border border-white/25 shadow-[0_3px_10px_rgba(0,0,0,0.4)] flex items-center justify-center gap-0.5 cursor-grab active:cursor-grabbing z-10 touch-none transition-[transform,background-color] duration-150 ease-spring hover:scale-105 active:scale-95"
+                    className="absolute -top-2 inset-x-2 h-3.5 flex items-center justify-center cursor-grab active:cursor-grabbing z-10 touch-none group"
                   >
-                    <span className="w-[3px] h-[3px] rounded-full bg-white/85" />
-                    <span className="w-[3px] h-[3px] rounded-full bg-white/85" />
-                    <span className="w-[3px] h-[3px] rounded-full bg-white/85" />
+                    <span className="w-6 h-[3px] rounded-full bg-[#0A84FF] group-hover:w-8 group-hover:bg-[#38BDF8] shadow-[0_1px_4px_rgba(0,0,0,0.28)] transition-all duration-150" />
                   </div>
 
                   {/* Uncontrolled WYSIWYG Textarea — 100% native Vietnamese Telex / VNI / IME composition */}
@@ -2141,7 +2150,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                       textAlign: selectedTextAlign,
                       fontWeight: isBold ? 700 : 500,
                       fontStyle: isItalic ? 'italic' : 'normal',
-                      lineHeight: 1.35,
+                      lineHeight: 1.25,
                       whiteSpace: 'pre-wrap',
                       overflowWrap: 'break-word',
                       wordBreak: 'break-word',
@@ -2155,7 +2164,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                           ? `blur(${(textEffects.blurRadius || 0) * canvasScale}px)`
                           : undefined,
                     }}
-                    className="block w-full p-0 m-0 border-0 ring-0 focus:ring-0 focus:outline-none shadow-none bg-transparent resize-none placeholder:text-[#0A84FF]/55 placeholder:font-medium overflow-hidden"
+                    className="block w-full p-0 m-0 border-0 ring-0 focus:ring-0 focus:outline-none shadow-none bg-transparent resize-none placeholder:text-[#0A84FF]/55 placeholder:font-medium overflow-hidden cursor-text"
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !isInlineComposingRef.current) {
                         e.preventDefault();
@@ -2171,20 +2180,12 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                     }}
                   />
 
-                  {/* Right-Edge Slim Pill Resize Handle (Width — Apple Keynote style, never crowds corner dot) */}
-                  <div
-                    onMouseDown={(e) => startInlineDrag(e, 'resize-x')}
-                    onTouchStart={(e) => startInlineDrag(e, 'resize-x')}
-                    title="Kéo ngang để thay đổi chiều rộng"
-                    className="absolute -right-[4px] top-1/2 -translate-y-1/2 w-[7px] h-4 rounded-full bg-white border-[1.5px] border-[#0A84FF] shadow-[0_2px_6px_rgba(0,0,0,0.3)] cursor-ew-resize z-10 touch-none transition-transform duration-150 ease-spring hover:scale-125 active:scale-95"
-                  />
-
-                  {/* Bottom-Right Corner Circular Resize Handle (Width & Font Size — exact 12px match with Canvas) */}
+                  {/* Single Clean Bottom-Right Corner Resize Handle (10px — 1:1 match with Canvas) */}
                   <div
                     onMouseDown={(e) => startInlineDrag(e, 'resize-xy')}
                     onTouchStart={(e) => startInlineDrag(e, 'resize-xy')}
                     title="Kéo góc để thay đổi chiều rộng và cỡ chữ"
-                    className="absolute -right-[6px] -bottom-[6px] w-3 h-3 rounded-full bg-white border-[2px] border-[#0A84FF] shadow-[0_2px_6px_rgba(0,0,0,0.35)] cursor-nwse-resize z-10 touch-none transition-transform duration-150 ease-spring hover:scale-125 active:scale-95"
+                    className="absolute -right-[5px] -bottom-[5px] w-2.5 h-2.5 rounded-full bg-white border-[1.8px] border-[#0A84FF] shadow-[0_1px_4px_rgba(0,0,0,0.3)] cursor-nwse-resize z-10 touch-none transition-transform duration-150 ease-spring hover:scale-125 active:scale-95"
                   />
                 </div>
               </div>
