@@ -17,6 +17,8 @@ const {
   isSafeApiKey,
   redactSecrets,
   parseSafeImageDataUrl,
+  isVertexExpressKey,
+  getGeminiGenerateContentEndpoints,
 } = require('../routes/ai');
 
 async function runTests() {
@@ -248,11 +250,25 @@ async function runTests() {
     assert.strictEqual(emailHtml.includes('&lt;script&gt;alert(1)&lt;/script&gt;'), true);
     assert.strictEqual(emailHtml.includes('&#96;'), true, 'Email HTML must escape backticks');
 
-    // 13. AI Route Hardening (secret redaction, header-safe API key, strict raster image allowlist)
+    // 13. AI Route Hardening (secret redaction, header-safe API key, strict raster image allowlist, AQ. Vertex Express OCR endpoints)
     assert.strictEqual(
-      redactSecrets('Invalid key AIzaSyD1234567890abcdef and sk-proj-secret1234567890'),
-      'Invalid key [REDACTED_KEY] and [REDACTED_KEY]'
+      redactSecrets('Invalid key AIzaSyD1234567890abcdef and sk-proj-secret1234567890 and AQ.AbcDef1234567890'),
+      'Invalid key [REDACTED_KEY] and [REDACTED_KEY] and [REDACTED_KEY]'
     );
+    assert.strictEqual(isVertexExpressKey('AQ.TestVertexKey123456'), true);
+    assert.strictEqual(isVertexExpressKey('AIzaSyValidKey123456'), false);
+    const aqEndpoints = getGeminiGenerateContentEndpoints('AQ.TestVertexKey123456').map((fn) => fn('gemini-2.5-flash'));
+    assert.strictEqual(aqEndpoints.length, 2, 'AQ. keys must have Vertex AI Express primary + Gemini fallback');
+    assert.strictEqual(
+      aqEndpoints[0],
+      'https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent'
+    );
+    assert.strictEqual(
+      aqEndpoints[1],
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent'
+    );
+    const stdEndpoints = getGeminiGenerateContentEndpoints('AIzaSyValidKey123456').map((fn) => fn('gemini-2.5-flash'));
+    assert.strictEqual(stdEndpoints.length, 1);
     assert.strictEqual(isSafeApiKey('AIzaSyValidKey123456'), true);
     assert.strictEqual(isSafeApiKey('AIzaSyBad\r\nX-Injected: 1'), false);
     assert.strictEqual(parseSafeImageDataUrl('data:image/png;base64,iVBORw0KGgo=') !== null, true);
@@ -268,6 +284,77 @@ async function runTests() {
       }),
     });
     assert.strictEqual(svgOcrRes.status, 400, 'SVG data URL on /ai/extract-image-text must be rejected with 400');
+
+    // 14. Server-level SMTP env fallback removed (must require explicit smtpConfig in body)
+    process.env.SMTP_USER = 'server-secret@gmail.com';
+    process.env.SMTP_PASS = 'super-secret-app-password';
+    try {
+      const statusRes = await fetch(`${baseUrl}/api/notifications/smtp-status`);
+      assert.strictEqual(statusRes.status, 200);
+      const statusJson = await statusRes.json();
+      assert.strictEqual(statusJson.configured, false, 'GET /notifications/smtp-status must NOT report env SMTP_USER/PASS as configured');
+
+      const noCfgSendRes = await fetch(`${baseUrl}/api/notifications/send-reminder-email`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          to: 'user@example.com',
+          subject: 'No SMTP config test',
+          content: 'Should fail without explicit smtpConfig',
+        }),
+      });
+      assert.strictEqual(noCfgSendRes.status, 400, 'POST /notifications/send-reminder-email without smtpConfig must fail with 400 even when SMTP_USER/PASS env vars exist');
+      const noCfgJson = await noCfgSendRes.json();
+      assert.strictEqual(noCfgJson.configured, false);
+    } finally {
+      delete process.env.SMTP_USER;
+      delete process.env.SMTP_PASS;
+    }
+
+    // 15. Hosted production CORS tightening: SMTP relay endpoints require valid Origin, while /health still works without Origin
+    const prevLocalDev = process.env.LOCAL_DEV;
+    const prevRender = process.env.RENDER;
+    delete process.env.LOCAL_DEV;
+    process.env.RENDER = 'true';
+    try {
+      const prodHealthRes = await fetch(`${baseUrl}/health`);
+      assert.strictEqual(prodHealthRes.status, 200, 'GET /health without Origin must still succeed in hosted production for Render healthchecks');
+
+      for (const smtpEndpoint of [
+        '/api/notifications/verify-smtp',
+        '/api/notifications/send-reminder-email',
+        '/api/notifications/test-email',
+      ]) {
+        const missingOriginRes = await fetch(`${baseUrl}${smtpEndpoint}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({}),
+        });
+        assert.strictEqual(
+          missingOriginRes.status,
+          403,
+          `POST ${smtpEndpoint} without Origin must be rejected with 403 in hosted production`
+        );
+
+        const validOriginRes = await fetch(`${baseUrl}${smtpEndpoint}`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Origin: 'https://fm-workspace.vercel.app',
+          },
+          body: JSON.stringify({}),
+        });
+        assert.strictEqual(
+          validOriginRes.status,
+          400,
+          `POST ${smtpEndpoint} with valid allowed Origin should pass CORS and reach schema validation (400)`
+        );
+      }
+    } finally {
+      if (prevLocalDev !== undefined) process.env.LOCAL_DEV = prevLocalDev;
+      if (prevRender !== undefined) process.env.RENDER = prevRender;
+      else delete process.env.RENDER;
+    }
 
     console.log('✅ All stateless backend server & adversarial security tests passed.');
   } finally {

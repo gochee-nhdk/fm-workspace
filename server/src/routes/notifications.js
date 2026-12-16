@@ -9,6 +9,7 @@ const {
   containsHeaderInjection,
   sanitizeHeaderValue,
   checkRateLimit,
+  requireAllowedOriginInHosted,
 } = require('../lib/http');
 
 const ALLOWED_SMTP_PORTS = new Set([25, 465, 587, 2525]);
@@ -342,46 +343,21 @@ function mapSmtpErrorMessage(err) {
   return 'Không thể xác thực với máy chủ gửi thư. Vui lòng kiểm tra lại cấu hình SMTP và Mật khẩu ứng dụng.';
 }
 
-function getEnvSmtpConfig() {
-  if (process.env.SMTP_USER && process.env.SMTP_PASS) {
-    return {
-      host: process.env.SMTP_HOST || 'smtp.gmail.com',
-      port: Number(process.env.SMTP_PORT) || 465,
-      secure: (Number(process.env.SMTP_PORT) || 465) === 465,
-      user: process.env.SMTP_USER.trim(),
-      pass: process.env.SMTP_PASS.trim(),
-      senderName: process.env.SMTP_SENDER_NAME || 'Trợ Lý Thu Mua • Farmers Market',
-    };
-  }
-  return null;
-}
-
 async function handleNotificationsRoute(req, res, pathname) {
-  // GET /notifications/smtp-status (reports env fallback if configured on Render)
+  // GET /notifications/smtp-status (stateless client-local SMTP only; no server env fallback)
   if (pathname === '/notifications/smtp-status' && req.method === 'GET') {
-    const envCfg = getEnvSmtpConfig();
-    if (!envCfg) {
-      return res.status(200).json({
-        success: true,
-        configured: false,
-        message: 'Cấu hình SMTP được lưu cục bộ trên trình duyệt của bạn.',
-      });
-    }
-    const maskedUser = envCfg.user.replace(/^(.)(.*)(@.*)$/, (_, first, mid, last) =>
-      `${first}${'*'.repeat(Math.max(mid.length, 3))}${last}`
-    );
     return res.status(200).json({
       success: true,
-      configured: true,
-      smtpHost: envCfg.host,
-      smtpPort: envCfg.port,
-      smtpUser: maskedUser,
-      senderName: envCfg.senderName,
+      configured: false,
+      message: 'Cấu hình SMTP được lưu cục bộ trên trình duyệt của bạn.',
     });
   }
 
   // POST /notifications/verify-smtp (stateless verification)
   if (pathname === '/notifications/verify-smtp' && req.method === 'POST') {
+    if (!requireAllowedOriginInHosted(req, res)) {
+      return;
+    }
     if (!checkRateLimit(req, res, 'smtp:verify', { max: 15, windowMs: 10 * 60 * 1000 })) {
       return;
     }
@@ -420,11 +396,14 @@ async function handleNotificationsRoute(req, res, pathname) {
     });
   }
 
-  // POST /notifications/send-reminder-email (stateless relay using client-supplied local SMTP or env fallback)
+  // POST /notifications/send-reminder-email (stateless relay requiring explicit client-supplied smtpConfig)
   if (
     (pathname === '/notifications/send-reminder-email' || pathname === '/notifications/test-email') &&
     req.method === 'POST'
   ) {
+    if (!requireAllowedOriginInHosted(req, res)) {
+      return;
+    }
     if (!checkRateLimit(req, res, 'smtp:send', { max: 20, windowMs: 10 * 60 * 1000 })) {
       return;
     }
@@ -434,23 +413,20 @@ async function handleNotificationsRoute(req, res, pathname) {
     }
 
     const { to, subject, content, noteTitle, taskText, smtpConfig: passedConfig } = parsed.data;
-    const activeConfig = passedConfig
-      ? {
-          user: passedConfig.user,
-          pass: passedConfig.pass.replace(/\s+/g, ''),
-          host: passedConfig.host || 'smtp.gmail.com',
-          port: passedConfig.port || 465,
-          senderName: passedConfig.senderName || 'Trợ Lý Thu Mua • Farmers Market',
-        }
-      : getEnvSmtpConfig();
-
-    if (!activeConfig || !activeConfig.user || !activeConfig.pass) {
+    if (!passedConfig || !passedConfig.user || !passedConfig.pass) {
       return res.status(400).json({
         success: false,
         configured: false,
         message: 'Chưa có thông tin Gmail và Mật khẩu ứng dụng trong Cài đặt → Gửi mail.',
       });
     }
+    const activeConfig = {
+      user: passedConfig.user,
+      pass: passedConfig.pass.replace(/\s+/g, ''),
+      host: passedConfig.host || 'smtp.gmail.com',
+      port: passedConfig.port || 465,
+      senderName: passedConfig.senderName || 'Trợ Lý Thu Mua • Farmers Market',
+    };
 
     const cleanUser = sanitizeHeaderValue(String(activeConfig.user));
     const cleanTo = sanitizeHeaderValue(to);

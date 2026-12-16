@@ -57,7 +57,7 @@ function normalizeOrigin(url) {
   return url.trim().replace(/\/+$/, '');
 }
 
-function applyCorsAndSecurityHeaders(req, res) {
+function evaluateOrigin(req) {
   const origin = req.headers.origin;
   const host = typeof req.headers.host === 'string' && SAFE_HOST_HEADER_RE.test(req.headers.host)
     ? req.headers.host
@@ -87,6 +87,7 @@ function applyCorsAndSecurityHeaders(req, res) {
 
   let isAllowedOrigin = false;
   let safeNormalizedOrigin = '';
+  const hasOrigin = Boolean(origin);
   if (!origin) {
     isAllowedOrigin = true; // Same-origin, server-to-server, Render healthcheck
   } else {
@@ -111,6 +112,21 @@ function applyCorsAndSecurityHeaders(req, res) {
     }
   }
 
+  return { isAllowedOrigin, safeNormalizedOrigin, hasOrigin, hosted };
+}
+
+function requireAllowedOriginInHosted(req, res) {
+  const { isAllowedOrigin, hasOrigin, hosted } = evaluateOrigin(req);
+  if (hosted && (!hasOrigin || !isAllowedOrigin)) {
+    sendError(res, 403, 'Forbidden', 'Origin không hợp lệ hoặc bị thiếu trên môi trường production');
+    return false;
+  }
+  return true;
+}
+
+function applyCorsAndSecurityHeaders(req, res) {
+  const { isAllowedOrigin, safeNormalizedOrigin, hasOrigin } = evaluateOrigin(req);
+
   if (isAllowedOrigin && safeNormalizedOrigin) {
     res.setHeader('Access-Control-Allow-Origin', safeNormalizedOrigin);
     res.setHeader('Access-Control-Allow-Credentials', 'true');
@@ -134,7 +150,7 @@ function applyCorsAndSecurityHeaders(req, res) {
   res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
   res.setHeader('Cache-Control', 'no-store');
 
-  return { isAllowedOrigin };
+  return { isAllowedOrigin, hasOrigin };
 }
 
 function sendError(res, status, error, message, details) {
@@ -240,6 +256,8 @@ module.exports = {
   sanitizeObject,
   safeJsonParse,
   normalizeOrigin,
+  evaluateOrigin,
+  requireAllowedOriginInHosted,
   applyCorsAndSecurityHeaders,
   sendError,
   parseZodError,
