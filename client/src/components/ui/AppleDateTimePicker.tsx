@@ -595,7 +595,7 @@ export const AppleDateTimePicker: React.FC<AppleDateTimePickerProps> = ({
       {shouldRenderSubPicker && (
         <div
           className={cn(
-            'absolute inset-0 z-30 rounded-2xl flex items-center justify-center p-2.5',
+            'absolute inset-0 !mt-0 z-30 rounded-2xl flex items-center justify-center p-2.5',
             'bg-black/25 dark:bg-black/50 backdrop-blur-md',
             'transition-opacity duration-200 ease-out',
             isSubPickerExiting
