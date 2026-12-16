@@ -11,6 +11,29 @@ const getLocalStorageKey = (): string => {
 
 const selfHealedDbs = new Set<string>();
 
+const RASTER_IMAGE_MIME_RE = /^image\/(png|jpeg|jpg|gif|webp|bmp|avif)$/i;
+const RASTER_IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|bmp|avif)$/i;
+const NON_IMAGE_DOC_EXT_RE = /\.(xlsx?|pdf|docx?|pptx?|csv|zip|rar|7z|txt|json|xml|svg)$/i;
+
+/**
+ * Returns true only for safe raster image attachments.
+ * Explicitly excludes .xlsx, .pdf, .docx and other non-image documents so they are never converted to base64 data URLs.
+ */
+export function isRasterImageAttachment(att: { type?: string; name?: string; blob?: Blob } | null | undefined): boolean {
+  if (!att) return false;
+  const mime = (att.type || (att.blob instanceof Blob ? att.blob.type : '') || '').trim().toLowerCase();
+  const name = (att.name || '').trim().toLowerCase();
+
+  if (mime) {
+    return RASTER_IMAGE_MIME_RE.test(mime);
+  }
+  if (name) {
+    if (NON_IMAGE_DOC_EXT_RE.test(name)) return false;
+    return RASTER_IMAGE_EXT_RE.test(name);
+  }
+  return false;
+}
+
 // Helper to generate unique ID
 const generateId = (): string => {
   return 'note_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 7);
@@ -87,50 +110,41 @@ export const noteService = {
     }
 
     // If IDB has notes, merge with cache so any note having fuller content in IDB or cache is preserved
+    // Read path is pure: no heavy DOMPurify sanitization and no synchronous localStorage writes
     if (idbItems && idbItems.length > 0) {
       const mergedMap = new Map<string, QuickNoteItem>();
-      
-      // Seed with cached notes (sanitized)
+
       for (const item of cached) {
-        mergedMap.set(item.id, {
-          ...item,
-          content: sanitizeNoteHTML(item.content || ''),
-        });
+        mergedMap.set(item.id, item);
       }
 
       // Overwrite/merge with IDB notes based on newest timestamp
       for (const item of idbItems) {
-        const isChecklist = item.noteType === 'checklist';
-        const sanitizedItem = {
-          ...item,
-          content: isChecklist ? (item.content || '<p><br></p>') : sanitizeNoteHTML(item.content || ''),
-        };
         const existingCached = mergedMap.get(item.id);
         if (!existingCached) {
-          mergedMap.set(item.id, sanitizedItem);
+          mergedMap.set(item.id, item);
         } else {
           // Compare updatedAt timestamps: fresher note wins
           const itemTime = new Date(item.updatedAt || 0).getTime();
           const cacheTime = new Date(existingCached.updatedAt || 0).getTime();
           const isItemFresher = itemTime >= cacheTime;
-          const winner = isItemFresher ? sanitizedItem : existingCached;
+          const winner = isItemFresher ? item : existingCached;
           mergedMap.set(item.id, {
             ...existingCached,
-            ...sanitizedItem,
-            title: winner.title || sanitizedItem.title,
+            ...item,
+            title: winner.title || item.title,
             content: winner.content,
-            checklistContent: winner.checklistContent !== undefined ? winner.checklistContent : sanitizedItem.checklistContent,
-            noteType: winner.noteType || sanitizedItem.noteType,
-            pinned: winner.pinned !== undefined ? winner.pinned : sanitizedItem.pinned,
-            color: winner.color || sanitizedItem.color,
-            tags: winner.tags || sanitizedItem.tags,
+            checklistContent: winner.checklistContent !== undefined ? winner.checklistContent : item.checklistContent,
+            noteType: winner.noteType || item.noteType,
+            pinned: winner.pinned !== undefined ? winner.pinned : item.pinned,
+            color: winner.color || item.color,
+            tags: winner.tags || item.tags,
             images: (winner.images && winner.images.length > 0) ? winner.images : existingCached.images,
           });
         }
       }
 
       const mergedList = Array.from(mergedMap.values());
-      saveLocalStorageNotes(mergedList);
       return this.sortNotes(mergedList);
     }
 
@@ -140,23 +154,55 @@ export const noteService = {
 
   /**
    * Self-Healing Migration: Automatically repairs legacy blob: URLs in notes & attachments.
-   * Converts raw Blobs from STORES.ATTACHMENTS into permanent base64 data URLs via FileReader,
-   * and replaces broken blob: URLs in note content and image attachments.
+   * - Never converts non-image files (.xlsx, .pdf, .docx, etc.) into base64 dataUrl.
+   * - Never stores both `blob` and `dataUrl` side-by-side in IndexedDB (prevents 2.33x bloat),
+   *   and cleans up any pre-existing dual blob+dataUrl records.
    */
   async selfHealBlobImages(): Promise<{ healedNotes: number; healedAttachments: number }> {
     let healedNotes = 0;
     let healedAttachments = 0;
 
-    if (typeof window === 'undefined') return { healedNotes, healedAttachments };
-
     try {
-      // 1. Scan and heal STORES.ATTACHMENTS
+      // 1. Scan STORES.NOTES first to know whether any note actually needs blob: URL healing
+      const notes = await idbGetAll<QuickNoteItem>(STORES.NOTES);
+      const hasNotesWithBlobUrls = notes.some(
+        (n) =>
+          (typeof n.content === 'string' && n.content.includes('blob:')) ||
+          (Array.isArray(n.images) && n.images.some((img) => Boolean(img.url && img.url.startsWith('blob:'))))
+      );
+
+      // 2. Scan STORES.ATTACHMENTS: deduplicate legacy blob+dataUrl bloat & build in-memory map for raster images only
       const attachments = await idbGetAll<any>(STORES.ATTACHMENTS);
       const attachmentMap = new Map<string, string>();
 
       for (const att of attachments) {
-        let dataUrl = att.dataUrl;
-        if (!dataUrl && att.blob instanceof Blob) {
+        const isImage = isRasterImageAttachment(att);
+
+        // Clean up legacy records that stored BOTH blob and dataUrl side-by-side (2.33x bloat)
+        if (att.blob instanceof Blob && att.dataUrl) {
+          const existingDataUrl = att.dataUrl as string;
+          const { dataUrl: _drop, ...compactAtt } = att;
+          await idbPut(STORES.ATTACHMENTS, compactAtt);
+          healedAttachments++;
+          if (isImage && hasNotesWithBlobUrls) {
+            if (att.id) attachmentMap.set(att.id, existingDataUrl);
+            if (att.name) attachmentMap.set(att.name, existingDataUrl);
+          }
+          continue;
+        }
+
+        // Never convert non-image files (.xlsx, .pdf, .docx, etc.) into base64 dataUrl
+        if (!isImage) {
+          continue;
+        }
+
+        // Only build in-memory dataUrl when notes actually have broken blob: URLs to heal
+        if (!hasNotesWithBlobUrls) {
+          continue;
+        }
+
+        let dataUrl: string | undefined = typeof att.dataUrl === 'string' && att.dataUrl ? att.dataUrl : undefined;
+        if (!dataUrl && att.blob instanceof Blob && typeof FileReader !== 'undefined') {
           try {
             dataUrl = await new Promise<string>((resolve, reject) => {
               const reader = new FileReader();
@@ -164,19 +210,21 @@ export const noteService = {
               reader.onerror = reject;
               reader.readAsDataURL(att.blob);
             });
-            att.dataUrl = dataUrl;
-            await idbPut(STORES.ATTACHMENTS, att);
-            healedAttachments++;
+            // Keep binary blob as single source of truth in IDB — do NOT persist dataUrl alongside blob
           } catch (_) {}
         }
+
         if (dataUrl) {
           if (att.id) attachmentMap.set(att.id, dataUrl);
           if (att.name) attachmentMap.set(att.name, dataUrl);
         }
       }
 
-      // 2. Scan and heal STORES.NOTES
-      const notes = await idbGetAll<QuickNoteItem>(STORES.NOTES);
+      if (!hasNotesWithBlobUrls) {
+        return { healedNotes, healedAttachments };
+      }
+
+      // 3. Heal STORES.NOTES
       for (const note of notes) {
         let changed = false;
 
@@ -293,20 +341,10 @@ export const noteService = {
     const existingFromCache = cached.find((n) => n.id === id);
     const existing = isNew ? null : ((await this.getNoteById(id)) || existingFromCache);
 
-    // Anti-loss guard: If existing note has content (> 0) and incoming content is undefined or empty string,
-    // ensure we don't accidentally wipe existing content unless explicit clear flag is provided or note is checklist
+    // Preserve existing content on partial updates (when data.content is undefined),
+    // while allowing explicit empty clears ('' or '<p><br></p>') to save cleanly.
     const incomingType = data.noteType ?? existing?.noteType;
     let contentToSave = data.content !== undefined ? data.content : (existing?.content ?? '');
-    if (
-      incomingType !== 'checklist' &&
-      existing &&
-      existing.content &&
-      existing.content.trim().length > 0 &&
-      (contentToSave === '' || contentToSave === '<p><br></p>') &&
-      data.content !== ''
-    ) {
-      contentToSave = existing.content;
-    }
 
     // Strict Two-Compartment Isolation:
     // Ngăn Ghi chú (note): checklistContent LUÔN rỗng ('')
