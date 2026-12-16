@@ -3907,10 +3907,10 @@ export const QuickNoteWindow: React.FC = () => {
                   ? "rounded-[26px] border border-black/[0.08] dark:border-white/[0.15]"
                   : "rounded-tl-[26px] rounded-tr-none rounded-br-none rounded-bl-none border-t border-l border-r-0 border-b-0 border-black/[0.08] dark:border-white/[0.14]",
                 (isDraggingCompact || isResizing)
-                  ? "shadow-[0_28px_72px_-8px_rgba(0,0,0,0.28),0_6px_20px_-2px_rgba(0,0,0,0.12)] dark:shadow-[0_32px_84px_-8px_rgba(0,0,0,0.85)] transition-none select-none pointer-events-auto"
+                  ? "shadow-[0_18px_48px_-10px_rgba(0,0,0,0.14),0_4px_14px_-2px_rgba(0,0,0,0.06)] dark:shadow-[0_22px_56px_-10px_rgba(0,0,0,0.62)] transition-none select-none pointer-events-auto"
                   : isCompactWindow
-                    ? "shadow-[0_18px_54px_-6px_rgba(0,0,0,0.18),0_4px_16px_-2px_rgba(0,0,0,0.08),inset_0_1px_0_rgba(255,255,255,0.88)] dark:shadow-[0_24px_64px_-6px_rgba(0,0,0,0.78),0_6px_18px_-2px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.15)] transition-[right,bottom,width,height,border-radius,box-shadow] duration-200 ease-spring"
-                    : "shadow-[-8px_-8px_36px_rgba(0,0,0,0.11),-2px_-2px_12px_rgba(0,0,0,0.05),inset_1px_1px_0_rgba(255,255,255,0.88)] dark:shadow-[-10px_-10px_48px_rgba(0,0,0,0.58),-2px_-2px_16px_rgba(0,0,0,0.36),inset_1px_1px_0_rgba(255,255,255,0.14)] transition-[right,bottom,width,height,border-radius,box-shadow] duration-200 ease-spring"
+                    ? "shadow-[0_12px_36px_-8px_rgba(0,0,0,0.09),0_2px_10px_-2px_rgba(0,0,0,0.04),inset_0_1px_0_rgba(255,255,255,0.9)] dark:shadow-[0_16px_44px_-8px_rgba(0,0,0,0.52),0_4px_12px_-2px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.12)] transition-[right,bottom,width,height,border-radius,box-shadow] duration-200 ease-spring"
+                    : "shadow-[-4px_-4px_24px_rgba(0,0,0,0.05),-1px_-1px_6px_rgba(0,0,0,0.03),inset_1px_1px_0_rgba(255,255,255,0.9)] dark:shadow-[-6px_-6px_32px_rgba(0,0,0,0.36),-1px_-1px_10px_rgba(0,0,0,0.22),inset_1px_1px_0_rgba(255,255,255,0.12)] transition-[right,bottom,width,height,border-radius,box-shadow] duration-200 ease-spring"
               ),
           (isWindowClosing || isWindowMinimizing)
             ? (isMobileScreen ? "apple-bottom-sheet-exit pointer-events-none" : "liquid-droplet-exit pointer-events-none")
