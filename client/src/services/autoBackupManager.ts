@@ -9,6 +9,77 @@
 import { dataService } from './dataService';
 import { persistentStorage } from './storage/persistentStorage';
 
+// ──────────────────────────────────────────────
+// Dedicated IndexedDB for real workspace snapshots (capped to last N)
+// Kept in its own database so the main workspace DB schema/version is untouched.
+// ──────────────────────────────────────────────
+const SNAPSHOT_DB_NAME = 'FM_AUTO_SNAPSHOTS_DB';
+const SNAPSHOT_STORE = 'snapshots';
+export const MAX_AUTO_SNAPSHOTS = 3;
+const MIN_SNAPSHOT_INTERVAL_MS = 5 * 60 * 1000;
+
+export interface AutoSnapshotRecord {
+  id: string;
+  createdAt: string;
+  checksum: string;
+  counts: Record<string, number>;
+  payload: string; // JSON string of FMBackupPayload (same format as .fmbackup payload)
+}
+
+function openSnapshotDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') {
+      reject(new Error('IndexedDB unavailable'));
+      return;
+    }
+    const req = indexedDB.open(SNAPSHOT_DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(SNAPSHOT_STORE)) {
+        db.createObjectStore(SNAPSHOT_STORE, { keyPath: 'id' });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function snapshotTx<T>(
+  mode: IDBTransactionMode,
+  run: (store: IDBObjectStore) => IDBRequest<T>
+): Promise<T> {
+  const db = await openSnapshotDb();
+  try {
+    return await new Promise<T>((resolve, reject) => {
+      const tx = db.transaction(SNAPSHOT_STORE, mode);
+      const req = run(tx.objectStore(SNAPSHOT_STORE));
+      tx.oncomplete = () => resolve(req.result);
+      tx.onerror = () => reject(tx.error || req.error);
+      tx.onabort = () => reject(tx.error || new Error('Snapshot transaction aborted'));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+export async function listAutoSnapshots(): Promise<AutoSnapshotRecord[]> {
+  try {
+    const all = await snapshotTx<AutoSnapshotRecord[]>('readonly', (s) => s.getAll());
+    return (all || []).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  } catch (_) {
+    return [];
+  }
+}
+
+async function saveAutoSnapshot(record: AutoSnapshotRecord): Promise<void> {
+  await snapshotTx('readwrite', (s) => s.put(record));
+  // Enforce cap: keep only the newest MAX_AUTO_SNAPSHOTS
+  const all = await listAutoSnapshots();
+  for (const stale of all.slice(MAX_AUTO_SNAPSHOTS)) {
+    await snapshotTx('readwrite', (s) => s.delete(stale.id));
+  }
+}
+
 class AutoBackupManager {
   private syncTimer: ReturnType<typeof setTimeout> | null = null;
   private intervalTimer: ReturnType<typeof setInterval> | null = null;
@@ -16,6 +87,7 @@ class AutoBackupManager {
   private pendingResync = false;
   private initialized = false;
   private lastBackupTime: Date | null = null;
+  private lastSnapshotAt = 0;
   private listeners: Array<(time: Date | null, isSyncing: boolean) => void> = [];
   private handleVisibilityChange: (() => void) | null = null;
   private handlePageHide: (() => void) | null = null;
@@ -155,7 +227,7 @@ class AutoBackupManager {
   /**
    * Execute local-first emergency snapshot metadata persistence (no server account required)
    */
-  async triggerSync(_type: 'auto' | 'manual' | 'snapshot' = 'auto'): Promise<boolean> {
+  async triggerSync(type: 'auto' | 'manual' | 'snapshot' = 'auto'): Promise<boolean> {
     if (this.isSyncing) {
       this.pendingResync = true;
       return false;
@@ -168,19 +240,41 @@ class AutoBackupManager {
     try {
       const summary = await dataService.getWorkspaceSummary();
       const now = new Date();
+      const counts = {
+        links: summary.totalLinks,
+        accounts: summary.totalAccounts,
+        stores: summary.totalStores,
+        notes: summary.totalNotes ?? 0,
+        todos: summary.totalTodos ?? 0,
+      };
+
+      // Real snapshot (throttled; manual/snapshot triggers always attempt, auto only if stale)
+      const stale = !this.lastSnapshotAt || now.getTime() - this.lastSnapshotAt >= MIN_SNAPSHOT_INTERVAL_MS;
+      if (type !== 'auto' || stale) {
+        try {
+          // Dynamic import avoids circular dependency (backupService -> noteService -> autoBackupManager)
+          const { backupService } = await import('./backupService');
+          const { payloadStr, checksum, itemCounts } = await backupService.generateBackupPayload();
+          const latest = (await listAutoSnapshots())[0];
+          if (!latest || latest.checksum !== checksum) {
+            await saveAutoSnapshot({
+              id: `snap_${now.getTime().toString(36)}`,
+              createdAt: now.toISOString(),
+              checksum,
+              counts: itemCounts,
+              payload: payloadStr,
+            });
+          }
+          this.lastSnapshotAt = now.getTime();
+        } catch (snapErr) {
+          console.warn('[AutoBackup] Real snapshot failed (quota?):', snapErr);
+        }
+      }
+
       try {
         localStorage.setItem(
           'fm_local_auto_snapshot_meta',
-          JSON.stringify({
-            updatedAt: now.toISOString(),
-            counts: {
-              links: summary.totalLinks,
-              accounts: summary.totalAccounts,
-              stores: summary.totalStores,
-              notes: summary.totalNotes ?? 0,
-              todos: summary.totalTodos ?? 0,
-            },
-          })
+          JSON.stringify({ updatedAt: now.toISOString(), counts })
         );
       } catch (_) {}
       this.lastBackupTime = now;
@@ -200,6 +294,11 @@ class AutoBackupManager {
 
   getLastBackupTime(): Date | null {
     return this.lastBackupTime;
+  }
+
+  /** Newest-first list of real workspace snapshots (max 3). */
+  listSnapshots(): Promise<AutoSnapshotRecord[]> {
+    return listAutoSnapshots();
   }
 
   getIsSyncing(): boolean {

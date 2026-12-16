@@ -1,4 +1,5 @@
-import { sanitizeNoteHTML, safeJsonParse, backupService } from './backupService.js';
+import { sanitizeNoteHTML, safeJsonParse, backupService, rewriteAttachmentIdsInHtml, rewriteNotesAttachmentIds } from './backupService.js';
+import { isRasterImageAttachment } from './noteService.js';
 import { cryptoService } from './cryptoService.js';
 import {
   FM_BACKUP_APP_NAME,
@@ -282,6 +283,31 @@ async function runTests() {
     wrongPassFailed = true;
   }
   assert(wrongPassFailed, '9.6c: Encrypted .fmbackup rejects wrong passphrase');
+
+  // 10. data-file-id remap (dedup on export / new IDs on merge import)
+  const idMap = new Map<string, string>([['att_old', 'att_new']]);
+  const remappedHtml = rewriteAttachmentIdsInHtml('<div data-file-id="att_old"></div><span data-file-id=\'att_old\'></span><div data-file-id="att_keep"></div>', idMap);
+  assert(!remappedHtml.includes('att_old') && remappedHtml.includes('data-file-id="att_new"') && remappedHtml.includes("data-file-id='att_new'"), '10.1: data-file-id references rewritten (double & single quotes)');
+  assert(remappedHtml.includes('att_keep'), '10.2: Unmapped data-file-id references untouched');
+  const remappedNotes = rewriteNotesAttachmentIds(
+    [{ ...sampleNotes[0], content: '<div data-file-id="att_old"></div>', images: [{ id: 'att_old', url: 'x', createdAt: '' }] }],
+    idMap
+  );
+  assert(remappedNotes[0].content.includes('att_new') && remappedNotes[0].images?.[0].id === 'att_new', '10.3: Note HTML and images[] ids remapped');
+  assert(rewriteNotesAttachmentIds(sampleNotes, new Map()) === sampleNotes, '10.4: Empty remap is a no-op');
+
+  // 11. selfHealBlobImages: never treat non-image docs as images
+  assert(isRasterImageAttachment({ type: 'image/png', name: 'a.png' }), '11.1: PNG is raster image');
+  assert(!isRasterImageAttachment({ type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', name: 'FM.xlsx' }), '11.2: .xlsx is not converted');
+  assert(!isRasterImageAttachment({ type: 'application/pdf', name: 'a.pdf' }), '11.3: .pdf is not converted');
+  assert(!isRasterImageAttachment({ name: 'doc.docx' }) && !isRasterImageAttachment({ name: 'x.svg' }), '11.4: .docx/.svg (no mime) not converted');
+  assert(isRasterImageAttachment({ name: 'photo.JPG' }), '11.5: extension fallback recognises jpg');
+
+  // 12. Compact export format & v1.1 header compat
+  assert(!JSON.stringify(validBackup).includes('\n'), '12.1: Compact JSON backup has no pretty-print newlines');
+  assert((await backupService.validateBackupFile(makeMockFile(JSON.stringify(validBackup, null, 2)))).valid === true, '12.2: Pretty-printed v1.1 backup still validates');
+  const vr = await backupService.validateBackupFile(makeMockFile(JSON.stringify(validBackup)));
+  assert(vr.valid === true && vr.parsed?.payload === validBackup.payload, '12.3: validateBackupFile returns parsed object for single-pass reuse');
 
   console.log('\n=== ALL BACKUP & RESTORE SECURITY & INTEGRITY TESTS PASSED! ===');
 }

@@ -14,7 +14,6 @@ import {
 } from '@/components/ui/AppleIcon';
 import { Button } from '@/components/ui/button';
 import { dataService } from '@/services/dataService';
-import { excelService } from '@/services/excelService';
 import { backupService } from '@/services/backupService';
 import { ConfirmDeleteDialog } from '@/components/ui/ConfirmDeleteDialog';
 import { AppleLiquidDialog } from '@/components/ui/AppleLiquidDialog';
@@ -22,7 +21,7 @@ import { AppleCheckbox } from '@/components/ui/AppleCheckbox';
 import { useNoteStore } from '@/stores/note-store';
 import { formatBytes } from '@/lib/utils';
 import toast from 'react-hot-toast';
-import type { BackupImportOptions, BackupImportResult } from '@/types/workspace';
+import type { BackupImportOptions, BackupImportResult, FMBackupFile } from '@/types/workspace';
 
 export interface WorkspaceCounts {
   links: number;
@@ -59,7 +58,7 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
     const [exportPassword, setExportPassword] = useState('');
     const [showExportPassword, setShowExportPassword] = useState(false);
     const [importPassword, setImportPassword] = useState('');
-    const [pendingEncryptedFile, setPendingEncryptedFile] = useState<File | null>(null);
+    const [pendingEncryptedBackup, setPendingEncryptedBackup] = useState<FMBackupFile | null>(null);
     const [showPasswordPromptModal, setShowPasswordPromptModal] = useState(false);
 
     const handleRepairIDB = async () => {
@@ -77,6 +76,7 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
 
     const handleExportBackup = async () => {
       try {
+        const { excelService } = await import('@/services/excelService');
         await excelService.exportFullWorkspace({ maskPasswords: maskPasswordInExport });
         toast.success(
           maskPasswordInExport
@@ -133,15 +133,15 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
       }
     };
 
-    const executeImportFile = useCallback(
-      async (file: File, password?: string) => {
+    const executeImportBackup = useCallback(
+      async (parsedBackup: FMBackupFile, password?: string) => {
         setIsImportingBackup(true);
         setImportResult(null);
         setImportProgress('Đang kiểm tra và giải mã file...');
 
         try {
           const result = await backupService.importFullBackup(
-            file,
+            parsedBackup,
             {
               conflictStrategy: importConflictStrategy,
               restoreSettings: restoreSettingsOnImport,
@@ -170,11 +170,11 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
               console.warn('[BackupTab] Failed to reload notes after import:', err);
             });
             setShowPasswordPromptModal(false);
-            setPendingEncryptedFile(null);
+            setPendingEncryptedBackup(null);
             setImportPassword('');
           } else {
             if (result.errors.some((e) => e.includes('mã hóa') || e.includes('mật khẩu'))) {
-              setPendingEncryptedFile(file);
+              setPendingEncryptedBackup(parsedBackup);
               setShowPasswordPromptModal(true);
             }
             toast.error(`Nhập thất bại: ${result.errors[0] ?? 'Lỗi không xác định'}`, {
@@ -203,21 +203,22 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
           return;
         }
 
+        // Read, parse, and verify SHA-256 checksum ONCE on selection; reuse parsed object for preview & import
         const validation = await backupService.validateBackupFile(file);
-        if (!validation.valid) {
+        if (!validation.valid || !validation.parsed) {
           toast.error(`❌ File không hợp lệ: ${validation.error}`, { duration: 7000 });
           return;
         }
 
         if (validation.header?.encrypted) {
-          setPendingEncryptedFile(file);
+          setPendingEncryptedBackup(validation.parsed);
           setShowPasswordPromptModal(true);
           return;
         }
 
-        await executeImportFile(file);
+        await executeImportBackup(validation.parsed);
       },
-      [executeImportFile]
+      [executeImportBackup]
     );
 
     return (
@@ -506,9 +507,14 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
             <Button
               variant="glass"
               size="sm"
-              onClick={() => {
-                excelService.downloadTemplate();
-                toast.success('Đã tải xuống file template mẫu Excel');
+              onClick={async () => {
+                try {
+                  const { excelService } = await import('@/services/excelService');
+                  await excelService.downloadTemplate();
+                  toast.success('Đã tải xuống file template mẫu Excel');
+                } catch {
+                  toast.error('Lỗi khi tải file mẫu Excel');
+                }
               }}
               icon={<SFTablecells size={15} className="text-[#0071e3] dark:text-[#2997ff]" />}
               title="Tải file template mẫu Excel (.xlsx)"
@@ -531,21 +537,35 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
             <span>Xuất nhanh từng sheet:</span>
             <button
               type="button"
-              onClick={() => excelService.exportDataset('LINK').catch(() => toast.error('Lỗi khi xuất Sheet LINK'))}
+              onClick={() =>
+                import('@/services/excelService')
+                  .then(({ excelService }) => excelService.exportDataset('LINK'))
+                  .catch(() => toast.error('Lỗi khi xuất Sheet LINK'))
+              }
               className="px-2.5 py-1 rounded-full bg-black/[0.04] dark:bg-white/[0.06] hover:bg-[#0071e3]/10 text-[#1d1d1f] dark:text-white font-medium transition-colors cursor-pointer"
             >
               Sheet LINK ({counts.links})
             </button>
             <button
               type="button"
-              onClick={() => excelService.exportDataset('ACCOUNT', { maskPasswords: maskPasswordInExport }).catch(() => toast.error('Lỗi khi xuất Sheet ACCOUNT'))}
+              onClick={() =>
+                import('@/services/excelService')
+                  .then(({ excelService }) =>
+                    excelService.exportDataset('ACCOUNT', { maskPasswords: maskPasswordInExport })
+                  )
+                  .catch(() => toast.error('Lỗi khi xuất Sheet ACCOUNT'))
+              }
               className="px-2.5 py-1 rounded-full bg-black/[0.04] dark:bg-white/[0.06] hover:bg-emerald-500/10 text-[#1d1d1f] dark:text-white font-medium transition-colors cursor-pointer"
             >
               Sheet ACCOUNT ({counts.accounts})
             </button>
             <button
               type="button"
-              onClick={() => excelService.exportDataset('STORE').catch(() => toast.error('Lỗi khi xuất Sheet DS CH'))}
+              onClick={() =>
+                import('@/services/excelService')
+                  .then(({ excelService }) => excelService.exportDataset('STORE'))
+                  .catch(() => toast.error('Lỗi khi xuất Sheet DS CH'))
+              }
               className="px-2.5 py-1 rounded-full bg-black/[0.04] dark:bg-white/[0.06] hover:bg-amber-500/10 text-[#1d1d1f] dark:text-white font-medium transition-colors cursor-pointer"
             >
               Sheet DS CH ({counts.stores})
@@ -604,7 +624,7 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
           isOpen={showPasswordPromptModal}
           onClose={() => {
             setShowPasswordPromptModal(false);
-            setPendingEncryptedFile(null);
+            setPendingEncryptedBackup(null);
             setImportPassword('');
           }}
           zIndex={10020}
@@ -632,8 +652,8 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
               value={importPassword}
               onChange={(e) => setImportPassword(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && importPassword.trim() && pendingEncryptedFile) {
-                  executeImportFile(pendingEncryptedFile, importPassword.trim());
+                if (e.key === 'Enter' && importPassword.trim() && pendingEncryptedBackup) {
+                  executeImportBackup(pendingEncryptedBackup, importPassword.trim());
                 }
               }}
               autoFocus
@@ -647,7 +667,7 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
               size="sm"
               onClick={() => {
                 setShowPasswordPromptModal(false);
-                setPendingEncryptedFile(null);
+                setPendingEncryptedBackup(null);
                 setImportPassword('');
               }}
               className="rounded-full px-4 text-xs"
@@ -660,8 +680,8 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
               size="sm"
               disabled={!importPassword.trim()}
               onClick={() => {
-                if (pendingEncryptedFile) {
-                  executeImportFile(pendingEncryptedFile, importPassword.trim());
+                if (pendingEncryptedBackup) {
+                  executeImportBackup(pendingEncryptedBackup, importPassword.trim());
                 }
               }}
               className="rounded-full px-5 text-xs font-medium"

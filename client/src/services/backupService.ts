@@ -13,11 +13,12 @@
  * - No passwords are ever logged to console or activity records
  */
 
-import { STORES, idbGetAll, idbPut } from './storage/indexedDb';
+import { STORES, idbGetAll, idbPut, idbBulkPut, idbClear } from './storage/indexedDb';
 import { noteService } from './noteService';
 import { cryptoService } from './cryptoService';
 import { sanitizeUrl } from '@/lib/utils';
 import { useNoteStore } from '@/stores/note-store';
+import { useUiStore, type Theme } from '@/stores/ui-store';
 import DOMPurify from 'dompurify';
 import {
   LinkItem,
@@ -44,7 +45,80 @@ const MAX_JSON_DEPTH = 20;
 const BACKUP_FILE_EXT = '.fmbackup';
 const BACKUP_MIME = 'application/json';
 const DANGEROUS_PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-const ALLOWED_THEMES = new Set(['light', 'dark', 'system']);
+const ALLOWED_THEMES = new Set<Theme>(['light', 'dark', 'auto_time', 'system']);
+
+/**
+ * Rewrite all `data-file-id="..."` (and single-quoted) references inside note HTML
+ * according to an `oldId -> newId` remap table so attachments never break after dedup or merge.
+ */
+export function rewriteAttachmentIdsInHtml(html: string, idMap: Map<string, string>): string {
+  if (!html || typeof html !== 'string' || idMap.size === 0) return html;
+  return html.replace(/\bdata-file-id=(["'])([^"']+)\1/gi, (match, quote: string, oldId: string) => {
+    const nextId = idMap.get(oldId);
+    return nextId ? `data-file-id=${quote}${nextId}${quote}` : match;
+  });
+}
+
+/**
+ * Rewrite `data-file-id` references in note HTML and matching image IDs across a list of notes.
+ */
+export function rewriteNotesAttachmentIds(notes: QuickNoteItem[], idMap: Map<string, string>): QuickNoteItem[] {
+  if (idMap.size === 0) return notes;
+  return notes.map((note) => {
+    const nextContent = rewriteAttachmentIdsInHtml(note.content, idMap);
+    let imagesChanged = false;
+    const nextImages = Array.isArray(note.images)
+      ? note.images.map((img) => {
+          const remapped = img?.id ? idMap.get(img.id) : undefined;
+          if (remapped && remapped !== img.id) {
+            imagesChanged = true;
+            return { ...img, id: remapped };
+          }
+          return img;
+        })
+      : note.images;
+
+    if (nextContent === note.content && !imagesChanged) return note;
+    return {
+      ...note,
+      content: nextContent,
+      ...(imagesChanged ? { images: nextImages } : {}),
+    };
+  });
+}
+
+function collectExportSettings(): FMBackupPayload['settings'] & Record<string, unknown> {
+  let theme: string = 'system';
+  const extraSettings: Record<string, unknown> = {};
+
+  try {
+    const liveTheme = useUiStore.getState()?.theme;
+    if (typeof liveTheme === 'string' && ALLOWED_THEMES.has(liveTheme as Theme)) {
+      theme = liveTheme;
+    }
+  } catch (_) {}
+
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const uiPref = localStorage.getItem('fm-ui-preferences');
+      if (uiPref) {
+        const parsed = safeJsonParse<any>(uiPref);
+        if (parsed?.state && typeof parsed.state === 'object' && !Array.isArray(parsed.state)) {
+          for (const [k, v] of Object.entries(parsed.state)) {
+            if (!DANGEROUS_PROTO_KEYS.has(k) && v !== undefined) {
+              extraSettings[k] = v;
+            }
+          }
+          if (typeof parsed.state.theme === 'string' && ALLOWED_THEMES.has(parsed.state.theme as Theme)) {
+            theme = parsed.state.theme;
+          }
+        }
+      }
+    }
+  } catch (_) {}
+
+  return { ...extraSettings, theme };
+}
 
 function assertSafeJsonDepth(value: unknown, depth = 0): void {
   if (depth > MAX_JSON_DEPTH) {
@@ -221,12 +295,21 @@ export function sanitizeNoteHTML(dirty: string): string {
 // BLOB ↔ BASE64 HELPERS
 // ──────────────────────────────────────────────
 async function blobToBase64(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve((reader.result as string).split(',')[1] ?? '');
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(blob);
-  });
+  if (typeof FileReader !== 'undefined') {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve((reader.result as string).split(',')[1] ?? '');
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(blob);
+    });
+  }
+  const buffer = await blob.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
 }
 
 function base64ToBlob(base64: string, mimeType: string): Blob {
@@ -255,9 +338,10 @@ async function exportFullBackup(options: BackupExportOptions = {}): Promise<void
   const textNotes = allNotes.filter((n) => n.noteType !== 'checklist');
   const todoNotes = allNotes.filter((n) => n.noteType === 'checklist');
 
-  // 2. Serialize attachments: Blob → base64 with BUG-012 SHA-256 deduplication
+  // 2. Serialize attachments: Blob → base64 with BUG-012 SHA-256 deduplication + oldId -> newId remap
   const attachments: SerializedAttachment[] = [];
-  const seenAttachmentHashes = new Set<string>();
+  const seenAttachmentHashes = new Map<string, string>(); // hash -> canonical attachment id
+  const exportAttachmentIdRemap = new Map<string, string>(); // dropped dup id -> canonical id
   for (const att of rawAttachments) {
     try {
       if (!att.blob && !att.dataUrl) continue;
@@ -272,10 +356,14 @@ async function exportFullBackup(options: BackupExportOptions = {}): Promise<void
       if (!dataBase64) continue;
 
       const hash = att.hash || (await sha256Hex(dataBase64));
-      if (seenAttachmentHashes.has(hash)) {
+      const existingCanonicalId = seenAttachmentHashes.get(hash);
+      if (existingCanonicalId) {
+        if (att.id && att.id !== existingCanonicalId) {
+          exportAttachmentIdRemap.set(att.id, existingCanonicalId);
+        }
         continue; // BUG-012: Avoid duplicate attachment storage
       }
-      seenAttachmentHashes.add(hash);
+      seenAttachmentHashes.set(hash, att.id);
 
       attachments.push({
         id: att.id,
@@ -291,25 +379,21 @@ async function exportFullBackup(options: BackupExportOptions = {}): Promise<void
     }
   }
 
-  // 3. Collect settings from localStorage (non-sensitive)
-  let theme = 'system';
-  try {
-    const uiPref = localStorage.getItem('fm-ui-preferences');
-    if (uiPref) {
-      const parsed = JSON.parse(uiPref);
-      theme = parsed?.state?.theme ?? 'system';
-    }
-  } catch (_) {}
+  // Rewrite any note HTML data-file-id references that pointed to deduplicated attachment IDs
+  const remappedNotes = rewriteNotesAttachmentIds(allNotes, exportAttachmentIdRemap);
+
+  // 3. Collect full settings (non-sensitive)
+  const settings = collectExportSettings();
 
   // 4. Build payload without PO Tracker data
   const payload: FMBackupPayload = {
     links,
     accounts, // passwords included — user's own data on their machine
     stores,
-    notes: allNotes,
+    notes: remappedNotes,
     attachments,
     activities: rawActivities,
-    settings: { theme },
+    settings,
   };
 
   const payloadStr = JSON.stringify(payload);
@@ -346,8 +430,8 @@ async function exportFullBackup(options: BackupExportOptions = {}): Promise<void
     payload: finalPayloadStr,
   };
 
-  // 7. Trigger download
-  const blob = new Blob([JSON.stringify(backupFile, null, 2)], { type: BACKUP_MIME });
+  // 7. Trigger download (compact JSON reduces .fmbackup size significantly)
+  const blob = new Blob([JSON.stringify(backupFile)], { type: BACKUP_MIME });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   const dateStr = new Date().toISOString().slice(0, 10);
@@ -368,6 +452,7 @@ async function exportFullBackup(options: BackupExportOptions = {}): Promise<void
 export interface BackupValidationResult {
   valid: boolean;
   header?: FMBackupFile['header'];
+  parsed?: FMBackupFile;
   error?: string;
 }
 
@@ -434,14 +519,59 @@ async function validateBackupFile(file: File): Promise<BackupValidationResult> {
     };
   }
 
-  return { valid: true, header: h };
+  return { valid: true, header: h, parsed };
+}
+
+interface WorkspaceRollbackSnapshot {
+  links: LinkItem[];
+  accounts: AccountItem[];
+  stores: StoreItem[];
+  notes: QuickNoteItem[];
+  activities: ActivityLogItem[];
+  attachments: StoredAttachment[];
+  uiPreferencesRaw: string | null;
+  theme: Theme;
+}
+
+async function restoreWorkspaceSnapshot(snapshot: WorkspaceRollbackSnapshot): Promise<void> {
+  const restoreStore = async <T>(storeName: (typeof STORES)[keyof typeof STORES], items: T[]) => {
+    await idbClear(storeName);
+    if (items.length > 0) {
+      await idbBulkPut<T>(storeName, items);
+    }
+  };
+
+  await restoreStore(STORES.LINKS, snapshot.links);
+  await restoreStore(STORES.ACCOUNTS, snapshot.accounts);
+  await restoreStore(STORES.STORES, snapshot.stores);
+  await restoreStore(STORES.NOTES, snapshot.notes);
+  await restoreStore(STORES.ACTIVITIES, snapshot.activities);
+  await restoreStore(STORES.ATTACHMENTS, snapshot.attachments);
+
+  try {
+    if (typeof localStorage !== 'undefined') {
+      if (snapshot.uiPreferencesRaw !== null) {
+        localStorage.setItem('fm-ui-preferences', snapshot.uiPreferencesRaw);
+      } else {
+        localStorage.removeItem('fm-ui-preferences');
+      }
+    }
+  } catch (_) {}
+
+  try {
+    useUiStore.getState().setTheme(snapshot.theme);
+  } catch (_) {}
+
+  try {
+    noteService.saveLocalStorageNotesDirect(snapshot.notes);
+  } catch (_) {}
 }
 
 // ──────────────────────────────────────────────
 // IMPORT
 // ──────────────────────────────────────────────
 async function importFullBackup(
-  file: File,
+  fileOrParsed: File | FMBackupFile,
   options: BackupImportOptions,
   onProgress?: (msg: string) => void
 ): Promise<BackupImportResult> {
@@ -461,21 +591,33 @@ async function importFullBackup(
     errors: [],
   };
 
-  // ── Step 1: Validate
-  progress('Đang xác thực file backup...');
-  const validation = await validateBackupFile(file);
-  if (!validation.valid) {
-    result.errors.push(validation.error ?? 'Lỗi xác thực không xác định');
-    return result;
+  // ── Step 1: Validate (single-pass: reuse already-validated FMBackupFile when provided)
+  let backupFile: FMBackupFile;
+  const isFileInput =
+    typeof fileOrParsed === 'object' &&
+    fileOrParsed !== null &&
+    typeof (fileOrParsed as File).text === 'function';
+
+  if (isFileInput) {
+    progress('Đang xác thực file backup...');
+    const validation = await validateBackupFile(fileOrParsed as File);
+    if (!validation.valid || !validation.parsed) {
+      result.errors.push(validation.error ?? 'Lỗi xác thực không xác định');
+      return result;
+    }
+    backupFile = validation.parsed;
+  } else {
+    const candidate = fileOrParsed as FMBackupFile;
+    if (!candidate?.header || typeof candidate.payload !== 'string') {
+      result.errors.push('Dữ liệu backup đã phân tích không hợp lệ.');
+      return result;
+    }
+    backupFile = candidate;
   }
 
-  // ── Step 2: Parse payload (prototype-pollution & depth protected)
+  // ── Step 2: Decrypt & parse payload (prototype-pollution & depth protected) BEFORE any writes
   let payload: FMBackupPayload;
   try {
-    const raw = await file.text();
-    const backupFile = safeJsonParse<FMBackupFile>(raw);
-
-    // Check if backup is encrypted
     if (backupFile.header.encrypted) {
       if (!options.passphrase || options.passphrase.trim().length === 0) {
         result.errors.push('File sao lưu này đã được mã hóa bảo vệ. Vui lòng nhập mật khẩu để giải mã.');
@@ -503,21 +645,46 @@ async function importFullBackup(
   const { conflictStrategy, restoreSettings = false } = options;
   const now = new Date().toISOString();
 
-  // ── Step 3: Read existing data for conflict detection
-  progress('Đang tải dữ liệu hiện tại để kiểm tra trùng lặp...');
+  // ── Step 3: Capture full pre-import rollback snapshot & conflict baseline
+  progress('Đang tạo bản chụp an toàn trước khi nhập...');
   const [
     existingLinks,
     existingAccounts,
     existingStores,
     existingNotes,
+    existingActivities,
     existingAttachments,
   ] = await Promise.all([
     idbGetAll<LinkItem>(STORES.LINKS),
     idbGetAll<AccountItem>(STORES.ACCOUNTS),
     idbGetAll<StoreItem>(STORES.STORES),
     noteService.getAllNotes(),
+    idbGetAll<ActivityLogItem>(STORES.ACTIVITIES),
     idbGetAll<StoredAttachment>(STORES.ATTACHMENTS),
   ]);
+
+  let uiPreferencesRaw: string | null = null;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      uiPreferencesRaw = localStorage.getItem('fm-ui-preferences');
+    }
+  } catch (_) {}
+
+  let previousTheme: Theme = 'system';
+  try {
+    previousTheme = useUiStore.getState().theme;
+  } catch (_) {}
+
+  const rollbackSnapshot: WorkspaceRollbackSnapshot = {
+    links: existingLinks.map((x) => ({ ...x })),
+    accounts: existingAccounts.map((x) => ({ ...x })),
+    stores: existingStores.map((x) => ({ ...x })),
+    notes: existingNotes.map((x) => ({ ...x })),
+    activities: existingActivities.map((x) => ({ ...x })),
+    attachments: existingAttachments.map((x) => ({ ...x })),
+    uiPreferencesRaw,
+    theme: previousTheme,
+  };
 
   const norm = (s: string) => (s || '').trim().toLowerCase();
   const mintId = (prefix?: string) => {
@@ -531,12 +698,13 @@ async function importFullBackup(
   const existingLinkIds = new Set(existingLinks.map((e) => e.id));
   const existingAccountIds = new Set(existingAccounts.map((e) => e.id));
   const existingStoreIds = new Set(existingStores.map((e) => e.id));
+  const existingActivityIds = new Set(existingActivities.map((e) => e.id));
 
-  // ── Step 4: Import Links
-  progress('Đang nhập Links...');
-  for (const link of Array.isArray(payload.links) ? payload.links : []) {
-    if (!link || typeof link !== 'object') continue;
-    try {
+  try {
+    // ── Step 4: Import Links
+    progress('Đang nhập Links...');
+    for (const link of Array.isArray(payload.links) ? payload.links : []) {
+      if (!link || typeof link !== 'object') continue;
       const safeLinkUrl = link.link ? sanitizeUrl(link.link) : '';
       const cleanLink: LinkItem = { ...link, link: safeLinkUrl };
       const dup = existingLinks.find(
@@ -550,21 +718,16 @@ async function importFullBackup(
           continue;
         }
       }
-      // merge = always add (mint fresh ID on collision to avoid overwriting existing record)
       const nextLinkId = !cleanLink.id || existingLinkIds.has(cleanLink.id) ? mintId() : cleanLink.id;
       existingLinkIds.add(nextLinkId);
       await idbPut<LinkItem>(STORES.LINKS, { ...cleanLink, id: nextLinkId, updatedAt: now });
       result.links++;
-    } catch (e) {
-      result.errors.push(`Link "${link.hangMuc}": ${(e as Error).message}`);
     }
-  }
 
-  // ── Step 5: Import Accounts
-  progress('Đang nhập Tài khoản...');
-  for (const acc of Array.isArray(payload.accounts) ? payload.accounts : []) {
-    if (!acc || typeof acc !== 'object') continue;
-    try {
+    // ── Step 5: Import Accounts
+    progress('Đang nhập Tài khoản...');
+    for (const acc of Array.isArray(payload.accounts) ? payload.accounts : []) {
+      if (!acc || typeof acc !== 'object') continue;
       const safeAccLink = acc.link ? sanitizeUrl(acc.link) : '';
       const cleanAcc: AccountItem = { ...acc, link: safeAccLink };
       const dup = existingAccounts.find(
@@ -586,16 +749,12 @@ async function importFullBackup(
       existingAccountIds.add(nextAccId);
       await idbPut<AccountItem>(STORES.ACCOUNTS, { ...cleanAcc, id: nextAccId, updatedAt: now });
       result.accounts++;
-    } catch (e) {
-      result.errors.push(`Tài khoản "${acc.software}/${acc.username}": ${(e as Error).message}`);
     }
-  }
 
-  // ── Step 6: Import Stores
-  progress('Đang nhập Cửa hàng...');
-  for (const store of Array.isArray(payload.stores) ? payload.stores : []) {
-    if (!store || typeof store !== 'object') continue;
-    try {
+    // ── Step 6: Import Stores
+    progress('Đang nhập Cửa hàng...');
+    for (const store of Array.isArray(payload.stores) ? payload.stores : []) {
+      if (!store || typeof store !== 'object') continue;
       const safeMapsUrl = store.googleMaps ? sanitizeUrl(store.googleMaps) : '';
       const cleanStore: StoreItem = { ...store, googleMaps: safeMapsUrl };
       const dup = existingStores.find((e) => norm(e.storeCode) === norm(cleanStore.storeCode));
@@ -611,20 +770,79 @@ async function importFullBackup(
       existingStoreIds.add(nextStoreId);
       await idbPut<StoreItem>(STORES.STORES, { ...cleanStore, id: nextStoreId, updatedAt: now });
       result.stores++;
-    } catch (e) {
-      result.errors.push(`Cửa hàng "${store.storeCode}": ${(e as Error).message}`);
     }
-  }
 
-  // ── Step 7: Import Notes & To-dos (Checklists)
-  progress('Đang nhập Ghi chú & Danh sách việc cần làm (To-do)...');
-  for (const note of Array.isArray(payload.notes) ? payload.notes : []) {
-    if (!note || typeof note !== 'object') continue;
-    try {
+    // ── Step 7: Import Attachments BEFORE Notes so we can build oldId -> newId remap for data-file-id
+    progress('Đang nhập Tệp đính kèm...');
+    const importedAttachmentHashes = new Map<string, string>(); // hash -> canonical targetAttachmentId
+    const importAttachmentIdRemap = new Map<string, string>(); // old att.id -> new targetAttachmentId
+    for (const att of Array.isArray(payload.attachments) ? payload.attachments : []) {
+      if (!att || typeof att !== 'object' || typeof att.dataBase64 !== 'string' || !att.dataBase64) continue;
+      // Always recompute SHA-256 from actual dataBase64 instead of trusting a potentially forged hash
+      const hash = await sha256Hex(att.dataBase64);
+      const batchCanonicalId = importedAttachmentHashes.get(hash);
+      if (batchCanonicalId) {
+        if (att.id && att.id !== batchCanonicalId) {
+          importAttachmentIdRemap.set(att.id, batchCanonicalId);
+        }
+        result.skipped++;
+        continue;
+      }
+
+      const dup = existingAttachments.find((e) => e.id === att.id || (e.hash && e.hash === hash));
+      let targetAttachmentId = att.id || mintId('att');
+      if (dup) {
+        if (conflictStrategy === 'skip') {
+          if (dup.hash && dup.hash === hash && att.id && att.id !== dup.id) {
+            importAttachmentIdRemap.set(att.id, dup.id);
+          }
+          importedAttachmentHashes.set(hash, dup.id);
+          result.skipped++;
+          continue;
+        }
+        if (conflictStrategy === 'overwrite' || (dup.hash && dup.hash === hash)) {
+          // Overwrite existing record (including hash-matched duplicates) instead of creating duplicate IDs
+          targetAttachmentId = dup.id;
+        } else {
+          // Merge mode with same ID but different content: mint a fresh ID
+          targetAttachmentId = mintId('att');
+        }
+      }
+
+      if (att.id && att.id !== targetAttachmentId) {
+        importAttachmentIdRemap.set(att.id, targetAttachmentId);
+      }
+      importedAttachmentHashes.set(hash, targetAttachmentId);
+
+      const blob = base64ToBlob(att.dataBase64, att.type);
+      const record: StoredAttachment = {
+        id: targetAttachmentId,
+        name: att.name,
+        type: att.type,
+        size: att.size,
+        blob,
+        hash,
+        createdAt: att.createdAt,
+      };
+      await idbPut<StoredAttachment>(STORES.ATTACHMENTS, record);
+      result.attachments++;
+    }
+
+    // ── Step 8: Import Notes & To-dos (Checklists) with remapped data-file-id references
+    progress('Đang nhập Ghi chú & Danh sách việc cần làm (To-do)...');
+    for (const note of Array.isArray(payload.notes) ? payload.notes : []) {
+      if (!note || typeof note !== 'object') continue;
       const isChecklist = note.noteType === 'checklist';
       // Always sanitize note HTML regardless of noteType to prevent checklist-mode XSS bypass
-      const cleanContent = sanitizeNoteHTML(note.content || (isChecklist ? '<p><br></p>' : '')) || (isChecklist ? '<p><br></p>' : '');
+      const sanitizedHtml = sanitizeNoteHTML(note.content || (isChecklist ? '<p><br></p>' : '')) || (isChecklist ? '<p><br></p>' : '');
+      const cleanContent = rewriteAttachmentIdsInHtml(sanitizedHtml, importAttachmentIdRemap);
       const cleanChecklist = typeof note.checklistContent === 'string' ? note.checklistContent : '';
+      const remappedImages = Array.isArray(note.images)
+        ? note.images.map((img) => {
+            const nextImgId = img?.id ? importAttachmentIdRemap.get(img.id) : undefined;
+            return nextImgId ? { ...img, id: nextImgId } : img;
+          })
+        : note.images;
 
       const dup = existingNotes.find((e) => e.id === note.id);
       if (dup) {
@@ -637,6 +855,7 @@ async function importFullBackup(
             ...note,
             content: cleanContent,
             checklistContent: cleanChecklist,
+            images: remappedImages,
             noteType: note.noteType || (cleanChecklist ? 'checklist' : 'note'),
             updatedAt: now,
           };
@@ -650,6 +869,7 @@ async function importFullBackup(
           id: 'note_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 7),
           content: cleanContent,
           checklistContent: cleanChecklist,
+          images: remappedImages,
           noteType: note.noteType || (cleanChecklist ? 'checklist' : 'note'),
           updatedAt: now,
         };
@@ -662,73 +882,97 @@ async function importFullBackup(
         ...note,
         content: cleanContent,
         checklistContent: cleanChecklist,
+        images: remappedImages,
         noteType: note.noteType || (cleanChecklist ? 'checklist' : 'note'),
       };
       await idbPut<QuickNoteItem>(STORES.NOTES, sanitized);
       if (isChecklist) result.todos++; else result.notes++;
-    } catch (e) {
-      result.errors.push(`Ghi chú/To-do "${note.title}": ${(e as Error).message}`);
     }
-  }
 
-  // ── Step 8: Import Attachments (base64 → Blob) with BUG-012 SHA-256 deduplication
-  progress('Đang nhập Tệp đính kèm...');
-  const importedAttachmentHashes = new Set<string>();
-  for (const att of Array.isArray(payload.attachments) ? payload.attachments : []) {
-    if (!att || typeof att !== 'object' || typeof att.dataBase64 !== 'string' || !att.dataBase64) continue;
-    try {
-      // Always recompute SHA-256 from actual dataBase64 instead of trusting a potentially forged hash
-      const hash = await sha256Hex(att.dataBase64);
-      if (importedAttachmentHashes.has(hash)) {
-        result.skipped++;
+    // ── Step 9: Restore full activities array
+    progress('Đang nhập Lịch sử hoạt động...');
+    for (const act of Array.isArray(payload.activities) ? payload.activities : []) {
+      if (!act || typeof act !== 'object') continue;
+      const dup = existingActivities.find((e) => e.id === act.id);
+      if (dup) {
+        if (conflictStrategy === 'skip') {
+          result.skipped++;
+          continue;
+        }
+        if (conflictStrategy === 'overwrite') {
+          await idbPut<ActivityLogItem>(STORES.ACTIVITIES, { ...act, id: dup.id });
+          continue;
+        }
+        const nextActId = mintId('act');
+        existingActivityIds.add(nextActId);
+        await idbPut<ActivityLogItem>(STORES.ACTIVITIES, { ...act, id: nextActId });
         continue;
       }
-      importedAttachmentHashes.add(hash);
+      const nextActId = !act.id || existingActivityIds.has(act.id) ? mintId('act') : act.id;
+      existingActivityIds.add(nextActId);
+      await idbPut<ActivityLogItem>(STORES.ACTIVITIES, { ...act, id: nextActId });
+    }
 
-      const dup = existingAttachments.find((e) => e.id === att.id || (e.hash && e.hash === hash));
-      let targetAttachmentId = att.id || mintId('att');
-      if (dup) {
-        if (conflictStrategy === 'skip') { result.skipped++; continue; }
-        if (conflictStrategy === 'overwrite' || (dup.hash && dup.hash === hash)) {
-          // Overwrite existing record (including hash-matched duplicates) instead of creating duplicate IDs
-          targetAttachmentId = dup.id;
-        } else {
-          // Merge mode with same ID but different content: mint a fresh ID
-          targetAttachmentId = mintId('att');
+    // Note: If an older backup has poOrders/poFolders, they are safely ignored
+
+    // ── Step 10: Restore full settings (opt-in only, allowlisted theme + live Zustand sync)
+    if (restoreSettings && payload.settings && typeof payload.settings === 'object' && !Array.isArray(payload.settings)) {
+      const safeSettings: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(payload.settings as Record<string, unknown>)) {
+        if (DANGEROUS_PROTO_KEYS.has(k) || v === undefined) continue;
+        if (k === 'theme') {
+          if (typeof v === 'string' && ALLOWED_THEMES.has(v as Theme)) {
+            safeSettings.theme = v;
+          }
+          continue;
+        }
+        safeSettings[k] = v;
+      }
+
+      if (Object.keys(safeSettings).length > 0) {
+        if (typeof localStorage !== 'undefined') {
+          const uiPref = localStorage.getItem('fm-ui-preferences');
+          const current = uiPref ? safeJsonParse<any>(uiPref) : { state: {}, version: 0 };
+          current.state = { ...(current.state || {}), ...safeSettings };
+          localStorage.setItem('fm-ui-preferences', JSON.stringify(current));
+        }
+
+        if (typeof safeSettings.theme === 'string' && ALLOWED_THEMES.has(safeSettings.theme as Theme)) {
+          useUiStore.getState().setTheme(safeSettings.theme as Theme);
         }
       }
-      const blob = base64ToBlob(att.dataBase64, att.type);
-      const record: StoredAttachment = {
-        id: targetAttachmentId,
-        name: att.name,
-        type: att.type,
-        size: att.size,
-        blob,
-        hash,
-        createdAt: att.createdAt,
-      };
-      await idbPut<StoredAttachment>(STORES.ATTACHMENTS, record);
-      result.attachments++;
-    } catch (e) {
-      result.errors.push(`Tệp đính kèm "${att.name}": ${(e as Error).message}`);
     }
-  }
-
-  // Note: If an older backup has poOrders/poFolders, they are safely ignored
-
-  // ── Step 9: Restore settings (opt-in only, allowlisted theme values)
-  if (restoreSettings && typeof payload.settings?.theme === 'string' && ALLOWED_THEMES.has(payload.settings.theme)) {
+  } catch (writeErr: any) {
+    // Automatic rollback on write error or QuotaExceededError so existing workspace data remains intact
+    progress('Phát hiện lỗi ghi dữ liệu — đang hoàn tác về trạng thái trước khi nhập...');
     try {
-      const uiPref = localStorage.getItem('fm-ui-preferences');
-      const current = uiPref ? safeJsonParse<any>(uiPref) : { state: {}, version: 0 };
-      current.state = { ...current.state, theme: payload.settings.theme };
-      localStorage.setItem('fm-ui-preferences', JSON.stringify(current));
-    } catch (_) {
-      result.errors.push('Không thể khôi phục cài đặt giao diện.');
+      await restoreWorkspaceSnapshot(rollbackSnapshot);
+    } catch (rollbackErr: any) {
+      console.error('Rollback failed after import error:', rollbackErr);
+      result.errors.push(`Lỗi hoàn tác dữ liệu: ${rollbackErr?.message || String(rollbackErr)}`);
     }
+
+    result.links = 0;
+    result.accounts = 0;
+    result.stores = 0;
+    result.notes = 0;
+    result.todos = 0;
+    result.attachments = 0;
+    result.skipped = 0;
+    result.success = false;
+
+    const isQuota =
+      writeErr?.name === 'QuotaExceededError' ||
+      String(writeErr?.message || '').toLowerCase().includes('quota');
+    result.errors.unshift(
+      isQuota
+        ? 'Bộ nhớ trình duyệt đã đầy (QuotaExceededError). Đã tự động hoàn tác giữ nguyên dữ liệu cũ.'
+        : `Lỗi ghi dữ liệu trong quá trình nhập (${writeErr?.message || 'không xác định'}). Đã tự động hoàn tác giữ nguyên dữ liệu cũ.`
+    );
+    return result;
   }
 
-  // ── Step 10: Sync notes cache to localStorage and refresh active UI store
+  // ── Step 11: Sync notes cache to localStorage and refresh active UI store
   try {
     const allNotesFromIdb = await idbGetAll<QuickNoteItem>(STORES.NOTES);
     noteService.saveLocalStorageNotesDirect(allNotesFromIdb);
@@ -762,7 +1006,8 @@ async function generateBackupPayload(): Promise<{ payloadStr: string; checksum: 
   const todoNotes = allNotes.filter((n) => n.noteType === 'checklist');
 
   const attachments: SerializedAttachment[] = [];
-  const seenAttachmentHashes = new Set<string>();
+  const seenAttachmentHashes = new Map<string, string>();
+  const exportAttachmentIdRemap = new Map<string, string>();
   for (const att of rawAttachments) {
     try {
       if (!att.blob && !att.dataUrl) continue;
@@ -775,8 +1020,14 @@ async function generateBackupPayload(): Promise<{ payloadStr: string; checksum: 
       }
       if (!dataBase64) continue;
       const hash = att.hash || (await sha256Hex(dataBase64));
-      if (seenAttachmentHashes.has(hash)) continue;
-      seenAttachmentHashes.add(hash);
+      const existingCanonicalId = seenAttachmentHashes.get(hash);
+      if (existingCanonicalId) {
+        if (att.id && att.id !== existingCanonicalId) {
+          exportAttachmentIdRemap.set(att.id, existingCanonicalId);
+        }
+        continue;
+      }
+      seenAttachmentHashes.set(hash, att.id);
       attachments.push({
         id: att.id,
         name: att.name,
@@ -789,23 +1040,17 @@ async function generateBackupPayload(): Promise<{ payloadStr: string; checksum: 
     } catch (_) {}
   }
 
-  let theme = 'system';
-  try {
-    const uiPref = localStorage.getItem('fm-ui-preferences');
-    if (uiPref) {
-      const parsed = JSON.parse(uiPref);
-      theme = parsed?.state?.theme ?? 'system';
-    }
-  } catch (_) {}
+  const remappedNotes = rewriteNotesAttachmentIds(allNotes, exportAttachmentIdRemap);
+  const settings = collectExportSettings();
 
   const payload: FMBackupPayload = {
     links,
     accounts,
     stores,
-    notes: allNotes,
+    notes: remappedNotes,
     attachments,
     activities: rawActivities,
-    settings: { theme },
+    settings,
   };
 
   const payloadStr = JSON.stringify(payload);
