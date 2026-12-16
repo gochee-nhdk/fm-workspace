@@ -1,6 +1,9 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import toast from 'react-hot-toast';
+import { SFSquareOnSquare } from '@/components/ui/AppleIcon';
 import {
+  getCachedLiveTextSync,
   isAbortError,
   recognizeImageLiveText,
   type LiveTextResult,
@@ -125,6 +128,26 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
   }
 }
 
+interface SelectionPillState {
+  text: string;
+  left: number;
+  top: number;
+  placement: 'above' | 'below';
+}
+
+const CUTOUT_PAD_PX = 2.5;
+
+function statusFromLiveTextResult(res: LiveTextResult): LiveTextStatus {
+  if (res.lines.length === 0) {
+    return { state: 'empty', fullText: '', lineCount: 0 };
+  }
+  return {
+    state: 'ready',
+    fullText: res.fullText,
+    lineCount: res.lines.length,
+  };
+}
+
 const LIVE_TEXT_SCOPED_STYLES = `
 .fm-live-text-layer {
   user-select: text;
@@ -133,13 +156,30 @@ const LIVE_TEXT_SCOPED_STYLES = `
 }
 
 .fm-live-text-layer ::selection {
-  background: rgba(0, 122, 255, 0.36);
+  background: rgba(10, 132, 255, 0.36);
   color: transparent;
 }
 
 .fm-live-text-layer ::-moz-selection {
-  background: rgba(0, 122, 255, 0.36);
+  background: rgba(10, 132, 255, 0.36);
   color: transparent;
+}
+
+.fm-live-text-line {
+  box-sizing: border-box;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.fm-live-text-layer[data-interactive="true"] .fm-live-text-line:hover {
+  background-color: rgba(10, 132, 255, 0.16);
+  border-color: rgba(10, 132, 255, 0.65);
+}
+
+.fm-live-text-layer[data-interactive="true"] .fm-live-text-line[data-copied="true"] {
+  background-color: rgba(48, 209, 88, 0.24);
+  border-color: rgba(48, 209, 88, 0.8);
 }
 `;
 
@@ -154,13 +194,27 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const onStatusChangeRef = useRef(onStatusChange);
   onStatusChangeRef.current = onStatusChange;
+  const lastDblClickAtRef = useRef(0);
+  const copiedFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const [result, setResult] = useState<LiveTextResult | null>(null);
-  const [status, setStatus] = useState<LiveTextStatus>({
-    state: 'idle',
-    fullText: '',
-    lineCount: 0,
+  const rawMaskId = useId();
+  const spotlightMaskId = useMemo(
+    () => `fm-live-text-spotlight-${rawMaskId.replace(/[^a-zA-Z0-9_-]/g, '')}`,
+    [rawMaskId]
+  );
+
+  // 0ms Instant Hydration from synchronous memory cache (zero "Đang đọc..." flash)
+  const [result, setResult] = useState<LiveTextResult | null>(() =>
+    imageUrl && retryToken === 0 ? getCachedLiveTextSync(imageId, imageUrl) : null
+  );
+  const [status, setStatus] = useState<LiveTextStatus>(() => {
+    if (!imageUrl) return { state: 'idle', fullText: '', lineCount: 0 };
+    const cached = retryToken === 0 ? getCachedLiveTextSync(imageId, imageUrl) : null;
+    if (cached) return statusFromLiveTextResult(cached);
+    return { state: 'scanning', fullText: '', lineCount: 0 };
   });
+  const [selectionPill, setSelectionPill] = useState<SelectionPillState | null>(null);
+  const [copiedLineKey, setCopiedLineKey] = useState<string | null>(null);
   const [imageRect, setImageRect] = useState<RenderedImageRect>({
     left: 0,
     top: 0,
@@ -168,10 +222,18 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
     height: 0,
   });
 
-  const emitStatus = (next: LiveTextStatus) => {
+  const emitStatus = useCallback((next: LiveTextStatus) => {
     setStatus(next);
     onStatusChangeRef.current?.(next);
-  };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (copiedFlashTimerRef.current) {
+        clearTimeout(copiedFlashTimerRef.current);
+      }
+    };
+  }, []);
 
   // Observe exact painted <img> pixel bounds (pre-transform, accounting for any object-contain letterboxing)
   useEffect(() => {
@@ -215,6 +277,9 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
 
   // Run Live Text OCR silently in the background whenever imageId, imageUrl, or retryToken changes
   useEffect(() => {
+    setSelectionPill(null);
+    setCopiedLineKey(null);
+
     if (!imageUrl) {
       setResult(null);
       emitStatus({ state: 'idle', fullText: '', lineCount: 0 });
@@ -222,10 +287,22 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
     }
 
     const controller = new AbortController();
-    let latestResult: LiveTextResult | null = null;
+    const syncCached = retryToken === 0 ? getCachedLiveTextSync(imageId, imageUrl) : null;
+    let latestResult: LiveTextResult | null = syncCached;
 
-    setResult(null);
-    emitStatus({ state: 'scanning', fullText: '', lineCount: 0 });
+    if (syncCached) {
+      // 0ms instant hydration — zero "Đang đọc..." flash
+      setResult(syncCached);
+      emitStatus(statusFromLiveTextResult(syncCached));
+      if (syncCached.refined) {
+        return () => {
+          controller.abort();
+        };
+      }
+    } else {
+      setResult(null);
+      emitStatus({ state: 'scanning', fullText: '', lineCount: 0 });
+    }
 
     void recognizeImageLiveText(imageId, imageUrl, {
       signal: controller.signal,
@@ -234,15 +311,7 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
         if (controller.signal.aborted) return;
         latestResult = raw;
         setResult(raw);
-        if (raw.lines.length === 0) {
-          emitStatus({ state: 'empty', fullText: '', lineCount: 0 });
-        } else {
-          emitStatus({
-            state: 'ready',
-            fullText: raw.fullText,
-            lineCount: raw.lines.length,
-          });
-        }
+        emitStatus(statusFromLiveTextResult(raw));
       },
       onRefiningStart: () => {
         if (controller.signal.aborted || !latestResult || latestResult.lines.length === 0) return;
@@ -256,22 +325,16 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
         if (controller.signal.aborted) return;
         latestResult = refined;
         setResult(refined);
-        emitStatus({
-          state: refined.lines.length > 0 ? 'ready' : 'empty',
-          fullText: refined.fullText,
-          lineCount: refined.lines.length,
-        });
+        emitStatus(statusFromLiveTextResult(refined));
       },
       onRefiningEnd: () => {
         if (controller.signal.aborted || !latestResult) return;
-        emitStatus({
-          state: latestResult.lines.length > 0 ? 'ready' : 'empty',
-          fullText: latestResult.fullText,
-          lineCount: latestResult.lines.length,
-        });
+        emitStatus(statusFromLiveTextResult(latestResult));
       },
     }).catch((err: unknown) => {
       if (controller.signal.aborted || isAbortError(err)) return;
+      // If we already have a synchronous cached result, keep showing it instead of erroring
+      if (latestResult) return;
       const message =
         err instanceof Error && err.message
           ? err.message
@@ -287,7 +350,7 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
     return () => {
       controller.abort();
     };
-  }, [imageId, imageUrl, retryToken]);
+  }, [imageId, imageUrl, retryToken, emitStatus]);
 
   // Keyboard shortcut: Ctrl+Shift+C / Cmd+Shift+C copies fullText
   useEffect(() => {
@@ -325,6 +388,16 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
       const lineWidthPct = lineWidthNorm * 100;
       const lineHeightPct = lineHeightNorm * 100;
 
+      const lineLeftPx = line.bbox.x0 * widthPx;
+      const lineTopPx = line.bbox.y0 * heightPx;
+      const lineTargetPx = lineWidthNorm * widthPx;
+      const lineHeightPx = lineHeightNorm * heightPx;
+
+      const cutoutX = Math.max(0, lineLeftPx - CUTOUT_PAD_PX);
+      const cutoutY = Math.max(0, lineTopPx - CUTOUT_PAD_PX);
+      const cutoutW = Math.min(widthPx - cutoutX, lineTargetPx + CUTOUT_PAD_PX * 2);
+      const cutoutH = Math.min(heightPx - cutoutY, lineHeightPx + CUTOUT_PAD_PX * 2);
+
       const fontSizePx = Math.max(6, lineHeightNorm * heightPx * 0.9);
 
       const words =
@@ -357,7 +430,6 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
             })
           : null;
 
-      const lineTargetPx = lineWidthNorm * widthPx;
       const lineMeasuredPx = words ? 0 : measureTextWidth(line.text, fontSizePx);
       const lineScaleX =
         !words && lineTargetPx > 0 && lineMeasuredPx > 0
@@ -371,6 +443,10 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
         topPct: lineTopPct,
         widthPct: lineWidthPct,
         heightPct: lineHeightPct,
+        cutoutX,
+        cutoutY,
+        cutoutW,
+        cutoutH,
         fontSizePx,
         lineScaleX,
         words,
@@ -381,113 +457,343 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
   const hasText = renderedLines.length > 0;
   const isInteractive = enabled && hasText;
 
-  return (
-    <div
-      ref={containerRef}
-      aria-label="Live Text selectable overlay"
-      data-live-text-state={status.state}
-      onMouseDown={(e) => {
-        if (isInteractive) e.stopPropagation();
-      }}
-      onClick={(e) => {
-        if (isInteractive) e.stopPropagation();
-      }}
-      onDoubleClick={(e) => {
-        if (isInteractive) e.stopPropagation();
-      }}
-      style={
-        imageRect.width > 0 && imageRect.height > 0
-          ? {
-              left: `${imageRect.left}px`,
-              top: `${imageRect.top}px`,
-              width: `${imageRect.width}px`,
-              height: `${imageRect.height}px`,
-            }
-          : undefined
-      }
-      className={
-        isInteractive
-          ? 'fm-live-text-layer absolute overflow-hidden pointer-events-auto cursor-text z-10'
-          : 'fm-live-text-layer absolute overflow-hidden pointer-events-none select-none z-10'
-      }
-    >
-      <style>{LIVE_TEXT_SCOPED_STYLES}</style>
+  // Detect drag-to-select inside .fm-live-text-layer and position Floating Copy Pill
+  const updateSelectionPill = useCallback(() => {
+    if (!isInteractive || !containerRef.current) {
+      setSelectionPill(null);
+      return;
+    }
+    // Suppress pill immediately after a double-click instant cell copy
+    if (Date.now() - lastDblClickAtRef.current < 260) {
+      setSelectionPill(null);
+      return;
+    }
 
-      {/* Transparent selectable text layer locked 1:1 to painted image pixels */}
-      {hasText &&
-        renderedLines.map((line) => (
-          <div
-            key={line.key}
-            style={{
-              position: 'absolute',
-              left: `${line.leftPct}%`,
-              top: `${line.topPct}%`,
-              width: `${line.widthPct}%`,
-              height: `${line.heightPct}%`,
-              fontSize: `${line.fontSizePx}px`,
-              lineHeight: 1,
-              color: 'transparent',
-              whiteSpace: 'pre',
-              pointerEvents: isInteractive ? 'auto' : 'none',
-            }}
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+      setSelectionPill(null);
+      return;
+    }
+
+    const range = sel.getRangeAt(0);
+    const container = containerRef.current;
+    const isInside =
+      container.contains(range.commonAncestorContainer) ||
+      (sel.anchorNode !== null && container.contains(sel.anchorNode)) ||
+      (sel.focusNode !== null && container.contains(sel.focusNode));
+
+    if (!isInside) {
+      setSelectionPill(null);
+      return;
+    }
+
+    const selectedText = sel.toString().replace(/[ \t]+\n/g, '\n').trim();
+    if (!selectedText) {
+      setSelectionPill(null);
+      return;
+    }
+
+    const rect = range.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) {
+      setSelectionPill(null);
+      return;
+    }
+
+    const viewportW = window.innerWidth;
+    const clampedLeft = Math.max(72, Math.min(viewportW - 72, rect.left + rect.width / 2));
+    const showBelow = rect.top < 76;
+    const top = showBelow ? rect.bottom + 10 : rect.top - 10;
+
+    setSelectionPill({
+      text: selectedText,
+      left: clampedLeft,
+      top,
+      placement: showBelow ? 'below' : 'above',
+    });
+  }, [isInteractive]);
+
+  useEffect(() => {
+    if (!isInteractive) {
+      setSelectionPill(null);
+      return;
+    }
+
+    const handlePointerUp = () => {
+      // Wait a microtask so browser finalizes selection range on mouseup/touchend
+      window.requestAnimationFrame(updateSelectionPill);
+    };
+
+    const handleSelectionChange = () => {
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed) {
+        setSelectionPill(null);
+        return;
+      }
+      updateSelectionPill();
+    };
+
+    const handleViewportShift = () => {
+      setSelectionPill(null);
+    };
+
+    document.addEventListener('mouseup', handlePointerUp);
+    document.addEventListener('touchend', handlePointerUp);
+    document.addEventListener('selectionchange', handleSelectionChange);
+    window.addEventListener('wheel', handleViewportShift, { passive: true });
+    window.addEventListener('resize', handleViewportShift);
+
+    return () => {
+      document.removeEventListener('mouseup', handlePointerUp);
+      document.removeEventListener('touchend', handlePointerUp);
+      document.removeEventListener('selectionchange', handleSelectionChange);
+      window.removeEventListener('wheel', handleViewportShift);
+      window.removeEventListener('resize', handleViewportShift);
+    };
+  }, [isInteractive, updateSelectionPill]);
+
+  const handleCopySelectionPill = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!selectionPill?.text) return;
+
+      const textToCopy = selectionPill.text;
+      void copyTextToClipboard(textToCopy).then((ok) => {
+        if (ok) {
+          toast.success('Đã sao chép văn bản', { id: 'live-text-copy' });
+          window.getSelection()?.removeAllRanges();
+          setSelectionPill(null);
+        } else {
+          toast.error('Không thể sao chép văn bản.');
+        }
+      });
+    },
+    [selectionPill]
+  );
+
+  const handleDoubleClickLine = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>, lineKey: string, lineText: string) => {
+      if (!isInteractive) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      const cellText = lineText.trim();
+      if (!cellText) return;
+
+      lastDblClickAtRef.current = Date.now();
+      window.getSelection()?.removeAllRanges();
+      setSelectionPill(null);
+
+      setCopiedLineKey(lineKey);
+      if (copiedFlashTimerRef.current) clearTimeout(copiedFlashTimerRef.current);
+      copiedFlashTimerRef.current = setTimeout(() => setCopiedLineKey(null), 320);
+
+      void copyTextToClipboard(cellText).then((ok) => {
+        if (ok) {
+          const preview = cellText.length > 36 ? `${cellText.slice(0, 36)}…` : cellText;
+          toast.success(`Đã sao chép: ${preview}`, { id: 'live-text-copy' });
+        } else {
+          toast.error('Không thể sao chép văn bản.');
+        }
+      });
+    },
+    [isInteractive]
+  );
+
+  return (
+    <>
+      <div
+        ref={containerRef}
+        aria-label="Live Text selectable overlay"
+        data-live-text-state={status.state}
+        data-interactive={isInteractive ? 'true' : 'false'}
+        onMouseDown={(e) => {
+          if (isInteractive) e.stopPropagation();
+        }}
+        onClick={(e) => {
+          if (isInteractive) e.stopPropagation();
+        }}
+        onDoubleClick={(e) => {
+          if (isInteractive) e.stopPropagation();
+        }}
+        style={
+          imageRect.width > 0 && imageRect.height > 0
+            ? {
+                left: `${imageRect.left}px`,
+                top: `${imageRect.top}px`,
+                width: `${imageRect.width}px`,
+                height: `${imageRect.height}px`,
+              }
+            : undefined
+        }
+        className={
+          isInteractive
+            ? 'fm-live-text-layer absolute overflow-hidden pointer-events-auto cursor-text z-10'
+            : 'fm-live-text-layer absolute overflow-hidden pointer-events-none select-none z-10'
+        }
+      >
+        <style>{LIVE_TEXT_SCOPED_STYLES}</style>
+
+        {/* Zalo-style GPU-composited SVG Spotlight Cutout Overlay */}
+        {isInteractive && imageRect.width > 0 && imageRect.height > 0 && (
+          <svg
+            aria-hidden="true"
+            width={imageRect.width}
+            height={imageRect.height}
+            viewBox={`0 0 ${imageRect.width} ${imageRect.height}`}
+            preserveAspectRatio="none"
+            className="absolute inset-0 w-full h-full pointer-events-none select-none will-change-transform"
+            style={{ transform: 'translateZ(0)' }}
           >
-            {line.words ? (
-              line.words.map((word) => (
-                <React.Fragment key={word.key}>
-                  <span
-                    style={{
-                      position: 'absolute',
-                      left: `${word.leftPct}%`,
-                      top: `${word.topPct}%`,
-                      height: `${word.heightPct}%`,
-                      fontSize: `${word.fontSizePx}px`,
-                      display: 'inline-block',
-                      color: 'transparent',
-                      whiteSpace: 'pre',
-                      transformOrigin: 'left top',
-                      transform: `scaleX(${word.scaleX})`,
-                      lineHeight: 1,
-                    }}
-                  >
-                    {word.text}
-                  </span>
-                  {word.trailingSpace && (
+            <defs>
+              <mask id={spotlightMaskId}>
+                <rect x="0" y="0" width={imageRect.width} height={imageRect.height} fill="white" />
+                {renderedLines.map((line) => (
+                  <rect
+                    key={line.key}
+                    x={line.cutoutX}
+                    y={line.cutoutY}
+                    width={line.cutoutW}
+                    height={line.cutoutH}
+                    rx="4"
+                    ry="4"
+                    fill="black"
+                  />
+                ))}
+              </mask>
+            </defs>
+            <rect
+              x="0"
+              y="0"
+              width={imageRect.width}
+              height={imageRect.height}
+              fill="rgba(0, 0, 0, 0.36)"
+              mask={`url(#${spotlightMaskId})`}
+            />
+          </svg>
+        )}
+
+        {/* Transparent selectable text layer locked 1:1 to painted image pixels */}
+        {hasText &&
+          renderedLines.map((line) => (
+            <div
+              key={line.key}
+              className="fm-live-text-line"
+              data-copied={copiedLineKey === line.key ? 'true' : undefined}
+              onDoubleClick={(e) => handleDoubleClickLine(e, line.key, line.text)}
+              title={isInteractive ? 'Nhấp đúp để sao chép nhanh' : undefined}
+              style={{
+                position: 'absolute',
+                left: `${line.leftPct}%`,
+                top: `${line.topPct}%`,
+                width: `${line.widthPct}%`,
+                height: `${line.heightPct}%`,
+                fontSize: `${line.fontSizePx}px`,
+                lineHeight: 1,
+                color: 'transparent',
+                whiteSpace: 'pre',
+                pointerEvents: isInteractive ? 'auto' : 'none',
+              }}
+            >
+              {line.words ? (
+                line.words.map((word) => (
+                  <React.Fragment key={word.key}>
                     <span
                       style={{
                         position: 'absolute',
                         left: `${word.leftPct}%`,
                         top: `${word.topPct}%`,
-                        fontSize: '1px',
-                        lineHeight: 1,
+                        height: `${word.heightPct}%`,
+                        fontSize: `${word.fontSizePx}px`,
+                        display: 'inline-block',
                         color: 'transparent',
-                        pointerEvents: 'none',
+                        whiteSpace: 'pre',
+                        transformOrigin: 'left top',
+                        transform: `scaleX(${word.scaleX})`,
+                        lineHeight: 1,
                       }}
                     >
-                      {' '}
+                      {word.text}
                     </span>
-                  )}
-                </React.Fragment>
-              ))
-            ) : (
-              <span
-                style={{
-                  position: 'absolute',
-                  left: 0,
-                  top: 0,
-                  height: '100%',
-                  display: 'inline-block',
-                  color: 'transparent',
-                  whiteSpace: 'pre',
-                  transformOrigin: 'left top',
-                  transform: `scaleX(${line.lineScaleX})`,
-                  lineHeight: 1,
-                }}
-              >
-                {line.text}
-              </span>
-            )}
-          </div>
-        ))}
-    </div>
+                    {word.trailingSpace && (
+                      <span
+                        style={{
+                          position: 'absolute',
+                          left: `${word.leftPct}%`,
+                          top: `${word.topPct}%`,
+                          fontSize: '1px',
+                          lineHeight: 1,
+                          color: 'transparent',
+                          pointerEvents: 'none',
+                        }}
+                      >
+                        {' '}
+                      </span>
+                    )}
+                  </React.Fragment>
+                ))
+              ) : (
+                <span
+                  style={{
+                    position: 'absolute',
+                    left: 0,
+                    top: 0,
+                    height: '100%',
+                    display: 'inline-block',
+                    color: 'transparent',
+                    whiteSpace: 'pre',
+                    transformOrigin: 'left top',
+                    transform: `scaleX(${line.lineScaleX})`,
+                    lineHeight: 1,
+                  }}
+                >
+                  {line.text}
+                </span>
+              )}
+            </div>
+          ))}
+      </div>
+
+      {/* Floating Apple Dark Glass Copy Pill on text selection */}
+      {isInteractive &&
+        selectionPill &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="toolbar"
+            aria-label="Sao chép văn bản đã chọn"
+            style={{
+              position: 'fixed',
+              left: `${selectionPill.left}px`,
+              top: `${selectionPill.top}px`,
+              transform:
+                selectionPill.placement === 'above'
+                  ? 'translate(-50%, -100%)'
+                  : 'translate(-50%, 0)',
+            }}
+            onMouseDown={(e) => {
+              // Preserve browser text selection while clicking the copy pill
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+            onClick={(e) => e.stopPropagation()}
+            className="z-[10010] pointer-events-auto select-none"
+          >
+            <button
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+              }}
+              onClick={handleCopySelectionPill}
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-[#16161b]/95 hover:bg-[#1f1f26] backdrop-blur-2xl border border-white/15 rounded-full shadow-2xl text-white text-[12px] font-medium tracking-[-0.01em] active:scale-95 transition-[transform,background-color] duration-150 cursor-pointer whitespace-nowrap"
+            >
+              <SFSquareOnSquare size={12.5} className="text-[#60A5FA] shrink-0" />
+              <span>Sao chép</span>
+            </button>
+          </div>,
+          document.body
+        )}
+    </>
   );
 };

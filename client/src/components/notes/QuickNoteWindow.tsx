@@ -69,7 +69,10 @@ import {
 import { SnippingToolOverlay } from '@/components/notes/SnippingToolOverlay';
 import { ImageEditorModal } from '@/components/notes/ImageEditorModal';
 import { LiveTextOverlay, type LiveTextStatus } from '@/components/notes/LiveTextOverlay';
-import { warmupLiveTextWorker } from '@/services/liveTextService';
+import {
+  getCachedLiveTextSync,
+  prefetchImagesLiveText,
+} from '@/services/liveTextService';
 import { tryCalculateInlineMath } from '@/services/mathNotesService';
 import {
   runWritingTool,
@@ -2143,8 +2146,17 @@ export const QuickNoteWindow: React.FC = () => {
     setLiveTextCopied(false);
     if (!lightboxImage) {
       setLiveTextStatus({ state: 'idle', fullText: '', lineCount: 0 });
+      return;
     }
-  }, [lightboxImage?.id, Boolean(lightboxImage)]);
+    const cached = getCachedLiveTextSync(lightboxImage.id, lightboxImage.url);
+    if (cached) {
+      setLiveTextStatus(
+        cached.lines.length > 0
+          ? { state: 'ready', fullText: cached.fullText, lineCount: cached.lines.length }
+          : { state: 'empty', fullText: '', lineCount: 0 }
+      );
+    }
+  }, [lightboxImage?.id, lightboxImage?.url, Boolean(lightboxImage)]);
 
   useEffect(() => {
     return () => {
@@ -2440,21 +2452,11 @@ export const QuickNoteWindow: React.FC = () => {
       .filter((img) => Boolean(img.url));
   }, [activeNote?.content, activeNote?.images, localContent]);
 
-  // Lazily pre-warm the singleton Tesseract OCR worker in the background when a note has images
+  // Proactively pre-OCR the active note's images in the background so Lightbox opens with 0ms instant Live Text
   useEffect(() => {
     if (!isOpen || isMinimized || noteImages.length === 0) return;
-    if (typeof window === 'undefined') return;
-    const win = window as Window & {
-      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
-      cancelIdleCallback?: (id: number) => void;
-    };
-    if (typeof win.requestIdleCallback === 'function') {
-      const idleId = win.requestIdleCallback(() => warmupLiveTextWorker(), { timeout: 2000 });
-      return () => win.cancelIdleCallback?.(idleId);
-    }
-    const timer = window.setTimeout(() => warmupLiveTextWorker(), 1200);
-    return () => window.clearTimeout(timer);
-  }, [isOpen, isMinimized, noteImages.length]);
+    prefetchImagesLiveText(noteImages.map((img) => ({ id: img.id, url: img.url })));
+  }, [isOpen, isMinimized, activeNote?.id, noteImages]);
 
   const currentImageIndex = lightboxImage
     ? noteImages.findIndex(

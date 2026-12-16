@@ -47,14 +47,15 @@ const IDB_NAME = 'fm_live_text_cache';
 const IDB_VERSION = 1;
 const IDB_STORE = 'entries';
 const IDB_LRU_LIMIT = 200;
-const CACHE_KEY_VERSION = 'v2';
-const MAX_IMAGE_EDGE = 1280;
+const CACHE_KEY_VERSION = 'v3';
+const MAX_IMAGE_EDGE = 1600;
 const MIN_UPSCALE_TRIGGER_EDGE = 480;
 const MAX_UPSCALE_EDGE = 960;
 const MAX_REFINE_LINES = 200;
+const MAX_PREFETCH_IMAGES = 4;
 const WORKER_INIT_TIMEOUT_MS = 20000;
 const RECOGNIZE_TIMEOUT_MS = 25000;
-const WORKER_IDLE_TIMEOUT_MS = 60_000;
+const WORKER_IDLE_TIMEOUT_MS = 180_000;
 
 const MIN_WORD_CONFIDENCE = 45;
 const MIN_LINE_CONFIDENCE = 45;
@@ -74,6 +75,8 @@ interface CacheRecord {
 
 // Fast in-memory LRU mirror on top of IndexedDB for instant (<1ms) repeat opens
 const memoryCache = new Map<string, LiveTextResult>();
+// Active OCR scan promises keyed by cacheKey for in-flight deduplication
+const inFlightScans = new Map<string, Promise<LiveTextResult>>();
 
 let workerPromise: Promise<TesseractWorker> | null = null;
 let workerQueue: Promise<unknown> = Promise.resolve();
@@ -179,6 +182,21 @@ function setMemoryCache(cacheKey: string, result: LiveTextResult): void {
     const oldestKey = memoryCache.keys().next().value;
     if (oldestKey !== undefined) memoryCache.delete(oldestKey);
   }
+}
+
+/**
+ * 0ms synchronous cache lookup from the in-memory LRU cache.
+ * Allows LiveTextOverlay to render text cutouts immediately with zero spinner flash
+ * when an image was already scanned or pre-scanned in the background.
+ */
+export function getCachedLiveTextSync(imageId: string, imageUrl: string): LiveTextResult | null {
+  if (!imageUrl || typeof imageUrl !== 'string') return null;
+  const cacheKey = buildLiveTextCacheKey(imageId, imageUrl);
+  const memHit = memoryCache.get(cacheKey);
+  if (!memHit) return null;
+  if (memHit.lines.length === 0 && memHit.fullText.trim().length === 0) return null;
+  setMemoryCache(cacheKey, memHit);
+  return memHit;
 }
 
 async function readCache(cacheKey: string): Promise<LiveTextResult | null> {
@@ -447,7 +465,7 @@ function enqueueWorkerTask<T>(task: () => Promise<T>, signal?: AbortSignal): Pro
 }
 
 // ---------------------------------------------------------------------------
-// Image Preprocessing (Offscreen/Detached Canvas, max edge <= 2000px)
+// Image Preprocessing (Offscreen/Detached Canvas, max edge <= 1600px)
 // ---------------------------------------------------------------------------
 
 function loadImageElement(imageUrl: string, signal?: AbortSignal): Promise<HTMLImageElement> {
@@ -893,14 +911,14 @@ function buildValidatedLineSegment(
   };
 }
 
-function splitWordsIntoLineSegments(words: LiveTextWord[]): LiveTextWord[][] {
+export function splitWordsIntoLineSegments(words: LiveTextWord[]): LiveTextWord[][] {
   if (words.length <= 1) return words.length === 1 ? [words] : [];
 
   const sorted = [...words].sort((a, b) => a.bbox.x0 - b.bbox.x0);
   const avgHeight =
     sorted.reduce((sum, w) => sum + (w.bbox.y1 - w.bbox.y0), 0) / sorted.length;
-  // Split across wide horizontal gaps (e.g. photo or blank column between text)
-  const maxGap = Math.max(avgHeight * 3.5, 0.12);
+  // Split across table/column gaps (e.g. Excel cells: SKU | Barcode | Product | Unit | Qty)
+  const maxGap = Math.max(avgHeight * 2.2, 0.045);
 
   const segments: LiveTextWord[][] = [[sorted[0]]];
   for (let i = 1; i < sorted.length; i++) {
@@ -917,37 +935,67 @@ function splitWordsIntoLineSegments(words: LiveTextWord[]): LiveTextWord[][] {
 }
 
 // ---------------------------------------------------------------------------
-// Main Live Text Recognition Entrypoint
+// Main Live Text Recognition & Background Prefetch
 // ---------------------------------------------------------------------------
 
-export async function recognizeImageLiveText(
-  imageId: string,
+function awaitWithAbortSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(createAbortError());
+
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      reject(createAbortError());
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+
+    promise.then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (err) => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      }
+    );
+  });
+}
+
+function isLowPowerModeEnabled(): boolean {
+  return typeof document !== 'undefined' && document.documentElement?.dataset?.lowPower === 'true';
+}
+
+function scheduleIdleTask(callback: () => void): void {
+  if (typeof window === 'undefined') return;
+  const win = window as Window & {
+    requestIdleCallback?: (cb: () => void, opts?: { timeout?: number }) => number;
+  };
+  if (typeof win.requestIdleCallback === 'function') {
+    win.requestIdleCallback(() => callback(), { timeout: 1500 });
+  } else {
+    window.setTimeout(callback, 350);
+  }
+}
+
+async function executeOcrPipeline(
+  cacheKey: string,
   imageUrl: string,
-  options?: RecognizeLiveTextOptions
+  options?: {
+    signal?: AbortSignal;
+    allowGeminiFallback?: boolean;
+  }
 ): Promise<LiveTextResult> {
   const signal = options?.signal;
   if (signal?.aborted) throw createAbortError();
 
-  if (!imageUrl || typeof imageUrl !== 'string') {
-    return { lines: [], fullText: '', refined: true, hasAccurateBBoxes: true, updatedAt: Date.now() };
-  }
-
-  const cacheKey = buildLiveTextCacheKey(imageId, imageUrl);
-
-  // 1. Fast cache hit (<10ms from IDB / <1ms from memory)
-  if (!options?.forceRefresh) {
-    const cached = await readCache(cacheKey);
-    if (signal?.aborted) throw createAbortError();
-    if (cached && (cached.lines.length > 0 || cached.fullText.trim().length > 0)) {
-      options?.onRawResult?.(cached);
-      if (!cached.refined && cached.lines.length > 0) {
-        void tryRefineLinesWithAi(cached, cacheKey, options);
-      }
-      return cached;
-    }
-  }
-
-  // 2. Preprocess image on detached canvas (downscaled <= 1280px, GPU grayscale + contrast)
+  // 1. Preprocess image on detached canvas (downscaled <= 1600px, GPU grayscale + contrast)
   const { canvas, width, height } = await preprocessImageToCanvas(imageUrl, signal);
   if (signal?.aborted) throw createAbortError();
 
@@ -955,7 +1003,7 @@ export async function recognizeImageLiveText(
   const ocrInput = await canvasToFastBlob(canvas);
   if (signal?.aborted) throw createAbortError();
 
-  // 3. Run queued Tesseract.js recognition with block/line/word bounding boxes
+  // 2. Run queued Tesseract.js recognition with block/line/word bounding boxes
   let tesseractResult: LiveTextResult | null = null;
   let tesseractError: unknown = null;
 
@@ -1002,7 +1050,7 @@ export async function recognizeImageLiveText(
 
             if (validWords.length === 0) continue;
 
-            // Split horizontally if a single Tesseract line spans across a photo or wide blank margin
+            // Split horizontally across table columns, photos, or wide blank margins
             const segments = splitWordsIntoLineSegments(validWords);
             for (const segment of segments) {
               const validated = buildValidatedLineSegment(segment, line.confidence);
@@ -1038,42 +1086,171 @@ export async function recognizeImageLiveText(
 
   if (signal?.aborted) throw createAbortError();
 
-  // 4. Fallback to Gemini Vision OCR if Tesseract returned empty or errored and a Gemini key is configured
+  // 3. Fallback to Gemini Vision OCR if Tesseract returned empty or errored and a Gemini key is configured
   if (!tesseractResult || tesseractResult.lines.length === 0) {
-    const visionResult = await tryGeminiVisionFallback(canvas, imageUrl, signal);
-    if (signal?.aborted) throw createAbortError();
+    if (options?.allowGeminiFallback) {
+      const visionResult = await tryGeminiVisionFallback(canvas, imageUrl, signal);
+      if (signal?.aborted) throw createAbortError();
 
-    if (visionResult) {
-      if (visionResult.fullText.trim().length > 0) {
-        await writeCache(cacheKey, visionResult);
+      if (visionResult) {
+        if (visionResult.fullText.trim().length > 0) {
+          await writeCache(cacheKey, visionResult);
+        }
+        return visionResult;
       }
-      options?.onRawResult?.(visionResult);
-      return visionResult;
     }
 
     if (tesseractError) {
       throw tesseractError;
     }
 
-    const emptyResult: LiveTextResult = tesseractResult ?? {
+    return tesseractResult ?? {
       lines: [],
       fullText: '',
       refined: true,
       hasAccurateBBoxes: true,
       updatedAt: Date.now(),
     };
-    options?.onRawResult?.(emptyResult);
-    return emptyResult;
   }
 
   // Persist non-empty Tesseract result so reopening is instant
   await writeCache(cacheKey, tesseractResult);
+  return tesseractResult;
+}
+
+function startInFlightScan(
+  cacheKey: string,
+  imageUrl: string,
+  options?: {
+    signal?: AbortSignal;
+    allowGeminiFallback?: boolean;
+  }
+): Promise<LiveTextResult> {
+  const scanPromise = executeOcrPipeline(cacheKey, imageUrl, options).finally(() => {
+    if (inFlightScans.get(cacheKey) === scanPromise) {
+      inFlightScans.delete(cacheKey);
+    }
+  });
+  inFlightScans.set(cacheKey, scanPromise);
+  return scanPromise;
+}
+
+/**
+ * Proactively pre-scans up to 4 uncached images in the background at idle priority
+ * so opening Live Text feels instant (0ms cache hit).
+ * Skips automatically in Low-Power Mode to protect weak PCs.
+ */
+export function prefetchImagesLiveText(images: Array<{ id: string; url: string }>): void {
+  if (typeof window === 'undefined' || typeof Worker === 'undefined') return;
+  if (isLowPowerModeEnabled()) return;
+  if (!Array.isArray(images) || images.length === 0) return;
+
+  const seenKeys = new Set<string>();
+  const targets: Array<{ url: string; cacheKey: string }> = [];
+
+  for (const img of images) {
+    if (targets.length >= MAX_PREFETCH_IMAGES) break;
+    if (!img?.id || !img?.url || typeof img.url !== 'string') continue;
+
+    const cacheKey = buildLiveTextCacheKey(img.id, img.url);
+    if (seenKeys.has(cacheKey)) continue;
+    seenKeys.add(cacheKey);
+
+    if (memoryCache.has(cacheKey) || inFlightScans.has(cacheKey)) continue;
+    targets.push({ url: img.url, cacheKey });
+  }
+
+  if (targets.length === 0) return;
+
+  // Pre-warm the shared Tesseract worker once before idle prefetch runs
+  warmupLiveTextWorker();
+
+  scheduleIdleTask(() => {
+    void (async () => {
+      for (const target of targets) {
+        if (isLowPowerModeEnabled()) break;
+        if (memoryCache.has(target.cacheKey) || inFlightScans.has(target.cacheKey)) {
+          continue;
+        }
+        try {
+          // Hydrate memoryCache from IndexedDB if already cached in a previous session
+          const idbHit = await readCache(target.cacheKey);
+          if (idbHit && (idbHit.lines.length > 0 || idbHit.fullText.trim().length > 0)) {
+            continue;
+          }
+          if (isLowPowerModeEnabled() || inFlightScans.has(target.cacheKey)) {
+            continue;
+          }
+          await startInFlightScan(target.cacheKey, target.url, {
+            allowGeminiFallback: false,
+          });
+        } catch {
+          // Swallow errors silently so background prefetch never disturbs the user
+        }
+      }
+    })();
+  });
+}
+
+export async function recognizeImageLiveText(
+  imageId: string,
+  imageUrl: string,
+  options?: RecognizeLiveTextOptions
+): Promise<LiveTextResult> {
+  const signal = options?.signal;
+  if (signal?.aborted) throw createAbortError();
+
+  if (!imageUrl || typeof imageUrl !== 'string') {
+    return { lines: [], fullText: '', refined: true, hasAccurateBBoxes: true, updatedAt: Date.now() };
+  }
+
+  const cacheKey = buildLiveTextCacheKey(imageId, imageUrl);
+
+  // 1. Fast cache hit (<10ms from IDB / <1ms from memory)
+  if (!options?.forceRefresh) {
+    const cached = await readCache(cacheKey);
+    if (signal?.aborted) throw createAbortError();
+    if (cached && (cached.lines.length > 0 || cached.fullText.trim().length > 0)) {
+      options?.onRawResult?.(cached);
+      if (!cached.refined && cached.lines.length > 0) {
+        void tryRefineLinesWithAi(cached, cacheKey, options);
+      }
+      return cached;
+    }
+
+    // 2. Attach to an already in-flight scan (e.g. background prefetch) instead of duplicating OCR
+    const existing = inFlightScans.get(cacheKey);
+    if (existing) {
+      try {
+        const sharedResult = await awaitWithAbortSignal(existing, signal);
+        if (signal?.aborted) throw createAbortError();
+        options?.onRawResult?.(sharedResult);
+        if (!sharedResult.refined && sharedResult.lines.length > 0) {
+          void tryRefineLinesWithAi(sharedResult, cacheKey, options);
+        }
+        return sharedResult;
+      } catch (err) {
+        if (signal?.aborted) throw createAbortError();
+        if (!isAbortError(err)) throw err;
+        // Previous caller aborted its own scan; fall through to start a fresh scan
+      }
+    }
+  }
+
+  // 3. Run OCR pipeline and track in inFlightScans for deduplication
+  const result = await startInFlightScan(cacheKey, imageUrl, {
+    signal,
+    allowGeminiFallback: true,
+  });
+  if (signal?.aborted) throw createAbortError();
 
   // Emit immediate raw result so user can select & copy text right away
-  options?.onRawResult?.(tesseractResult);
+  options?.onRawResult?.(result);
 
-  // 5. Fire non-blocking AI Vietnamese diacritic refinement if active keys exist
-  void tryRefineLinesWithAi(tesseractResult, cacheKey, options);
+  // 4. Fire non-blocking AI Vietnamese diacritic refinement if active keys exist
+  if (!result.refined && result.lines.length > 0) {
+    void tryRefineLinesWithAi(result, cacheKey, options);
+  }
 
-  return tesseractResult;
+  return result;
 }

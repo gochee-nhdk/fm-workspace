@@ -1,0 +1,102 @@
+import assert from 'assert';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+console.log('=== LIVE TEXT SERVICE OCR ENGINE TESTS ===');
+
+const {
+  buildLiveTextCacheKey,
+  getCachedLiveTextSync,
+  prefetchImagesLiveText,
+  splitWordsIntoLineSegments,
+} = await import('./liveTextService');
+
+// Minimal browser shims for testing runtime behavior in Node/tsx
+let idleCallbacksScheduled = 0;
+const fakeDocument: any = {
+  documentElement: {
+    dataset: {} as Record<string, string>,
+  },
+};
+const fakeWindow: any = {
+  location: { href: 'http://localhost/' },
+  setTimeout: globalThis.setTimeout.bind(globalThis),
+  clearTimeout: globalThis.clearTimeout.bind(globalThis),
+  requestIdleCallback: (_cb: () => void) => {
+    idleCallbacksScheduled += 1;
+    return idleCallbacksScheduled;
+  },
+};
+(globalThis as any).window = fakeWindow;
+(globalThis as any).document = fakeDocument;
+(globalThis as any).Worker = function FakeWorker() {};
+
+// 1. Verify CACHE_KEY_VERSION bumped to v3
+const key = buildLiveTextCacheKey('img-1', 'data:image/png;base64,abc123');
+assert.ok(key.startsWith('v3::img-1::'), `Expected cache key to start with "v3::img-1::", got "${key}"`);
+console.log('[PASS] 1. buildLiveTextCacheKey uses CACHE_KEY_VERSION v3');
+
+// 2. Verify getCachedLiveTextSync returns null on miss and empty URL
+assert.strictEqual(getCachedLiveTextSync('img-1', 'data:image/png;base64,abc123'), null);
+assert.strictEqual(getCachedLiveTextSync('img-1', ''), null);
+console.log('[PASS] 2. getCachedLiveTextSync returns null on miss and empty URL');
+
+// 3. Verify splitWordsIntoLineSegments splits dense Excel/table columns cleanly
+// Row height = 0.02 -> maxGap = Math.max(0.02 * 2.2, 0.045) = 0.045
+// Words inside a cell have small gaps (~0.01), columns have gaps (~0.06)
+const tableRowWords = [
+  { text: 'SKU001', bbox: { x0: 0.02, y0: 0.10, x1: 0.10, y1: 0.12 }, confidence: 95 },
+  // gap 0.06 (> 0.045) -> new column
+  { text: '8934567890123', bbox: { x0: 0.16, y0: 0.10, x1: 0.32, y1: 0.12 }, confidence: 96 },
+  // gap 0.06 (> 0.045) -> new column
+  { text: 'Sữa', bbox: { x0: 0.38, y0: 0.10, x1: 0.43, y1: 0.12 }, confidence: 94 },
+  // gap 0.01 (<= 0.045) -> same column ("Sữa tươi TH")
+  { text: 'tươi', bbox: { x0: 0.44, y0: 0.10, x1: 0.49, y1: 0.12 }, confidence: 93 },
+  // gap 0.01 (<= 0.045) -> same column
+  { text: 'TH', bbox: { x0: 0.50, y0: 0.10, x1: 0.54, y1: 0.12 }, confidence: 95 },
+  // gap 0.06 (> 0.045) -> new column
+  { text: 'Thùng', bbox: { x0: 0.60, y0: 0.10, x1: 0.67, y1: 0.12 }, confidence: 92 },
+  // gap 0.06 (> 0.045) -> new column
+  { text: '24', bbox: { x0: 0.73, y0: 0.10, x1: 0.76, y1: 0.12 }, confidence: 97 },
+];
+
+const segments = splitWordsIntoLineSegments(tableRowWords);
+assert.strictEqual(segments.length, 5, `Expected 5 table cell segments, got ${segments.length}`);
+assert.deepStrictEqual(
+  segments.map((seg) => seg.map((w) => w.text).join(' ')),
+  ['SKU001', '8934567890123', 'Sữa tươi TH', 'Thùng', '24']
+);
+console.log('[PASS] 3. splitWordsIntoLineSegments splits Excel columns cleanly while keeping cell phrases intact');
+
+// 4. Verify prefetchImagesLiveText respects Low-Power Mode
+fakeDocument.documentElement.dataset.lowPower = 'true';
+idleCallbacksScheduled = 0;
+prefetchImagesLiveText([
+  { id: 'img-a', url: 'https://example.com/a.png' },
+  { id: 'img-b', url: 'https://example.com/b.png' },
+]);
+assert.strictEqual(
+  idleCallbacksScheduled,
+  0,
+  'prefetchImagesLiveText must not schedule idle prefetch when data-low-power="true"'
+);
+console.log('[PASS] 4. prefetchImagesLiveText skips background prefetch in Low-Power Mode');
+
+// 5. Verify constants in liveTextService.ts source (MAX_IMAGE_EDGE=1600, WORKER_IDLE_TIMEOUT_MS=180_000, inFlightScans)
+const serviceSrc = fs.readFileSync(path.resolve(__dirname, './liveTextService.ts'), 'utf8');
+assert.ok(/const\s+MAX_IMAGE_EDGE\s*=\s*1600\s*;/.test(serviceSrc), 'MAX_IMAGE_EDGE must be 1600');
+assert.ok(
+  /const\s+WORKER_IDLE_TIMEOUT_MS\s*=\s*180_000\s*;/.test(serviceSrc),
+  'WORKER_IDLE_TIMEOUT_MS must be 180_000'
+);
+assert.ok(
+  /const\s+inFlightScans\s*=\s*new\s+Map<string,\s*Promise<LiveTextResult>>\(\)\s*;/.test(serviceSrc),
+  'inFlightScans map must be declared'
+);
+console.log('[PASS] 5. liveTextService.ts constants and inFlightScans map verified');
+
+console.log('ALL LIVE TEXT SERVICE TESTS PASSED!');
