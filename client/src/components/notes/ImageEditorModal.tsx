@@ -192,8 +192,11 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
   const [isInlineColorOpen, setIsInlineColorOpen] = useState<boolean>(false);
   const inlineColorRef = useRef<HTMLDivElement>(null);
   const inlineBoxContainerRef = useRef<HTMLDivElement>(null);
+  const inlineFrameRef = useRef<HTMLDivElement>(null);
   const inlineTextValueRef = useRef<string>('');
   const isInlineComposingRef = useRef<boolean>(false);
+  const liveDragAnnotationRef = useRef<Annotation | null>(null);
+  const canvasDragRafRef = useRef<number>(0);
 
   // Apple Liquid Glass popover spring enter/exit lifecycle
   const inlineColorPresence = useAnimatedPresence(
@@ -457,6 +460,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     let latestClientY = start.clientY;
     let finalCanvasX = start.canvasX;
     let finalCanvasY = start.canvasY;
+    let finalWidth = start.width;
+    let finalFontSize = start.fontSize;
     let hasMoved = false;
 
     const flushFrame = () => {
@@ -479,19 +484,26 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
           MIN_TEXT_BOX_WIDTH,
           Math.min(canvas.width - start.canvasX, Math.round(start.width + dxCanvas))
         );
-        setActiveInlineText((prev) =>
-          prev ? { ...prev, width: nextW, isFixedWidth: true } : null
-        );
+        finalWidth = nextW;
+        if (inlineFrameRef.current) {
+          inlineFrameRef.current.style.width = `${Math.max(MIN_TEXT_BOX_WIDTH * invScaleX, nextW * invScaleX) + 20}px`;
+        }
+        syncInlineTextareaHeight();
       } else if (inlineDragMode === 'resize-xy') {
         const nextW = Math.max(
           MIN_TEXT_BOX_WIDTH,
           Math.min(canvas.width - start.canvasX, Math.round(start.width + dxCanvas))
         );
         const nextFont = Math.min(80, Math.max(10, Math.round(start.fontSize + dyCanvas * 0.2)));
-        setActiveInlineText((prev) =>
-          prev ? { ...prev, width: nextW, isFixedWidth: true } : null
-        );
-        setSelectedFontSize(nextFont);
+        finalWidth = nextW;
+        finalFontSize = nextFont;
+        if (inlineFrameRef.current) {
+          inlineFrameRef.current.style.width = `${Math.max(MIN_TEXT_BOX_WIDTH * invScaleX, nextW * invScaleX) + 20}px`;
+        }
+        if (inlineTextareaRef.current) {
+          inlineTextareaRef.current.style.fontSize = `${Math.max(8, nextFont * invScaleX)}px`;
+        }
+        syncInlineTextareaHeight();
       }
     };
 
@@ -525,6 +537,18 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
             prev ? { ...prev, canvasX: committedX, canvasY: committedY } : null
           );
         }
+      } else if (inlineDragMode === 'resize-x' && hasMoved) {
+        const committedW = finalWidth;
+        setActiveInlineText((prev) =>
+          prev ? { ...prev, width: committedW, isFixedWidth: true } : null
+        );
+      } else if (inlineDragMode === 'resize-xy' && hasMoved) {
+        const committedW = finalWidth;
+        const committedFont = finalFontSize;
+        setActiveInlineText((prev) =>
+          prev ? { ...prev, width: committedW, isFixedWidth: true } : null
+        );
+        setSelectedFontSize(committedFont);
       }
       setInlineDragMode(null);
       inlineDragStartRef.current = null;
@@ -800,7 +824,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
   // Draw arrow helper
   // Redraw canvas with full resolution
   const renderCanvas = useCallback(
-    (extraAnnotation?: Annotation | null) => {
+    (extraAnnotation?: Annotation | null, overrideHiddenId?: string | null) => {
       const canvas = canvasRef.current;
       const img = imageElementRef.current;
       if (!canvas || !img || !imgLoaded) return;
@@ -812,7 +836,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
         rotation,
         annotations,
         selectedAnnotationId,
-        hiddenAnnotationId: activeInlineText?.id ?? null,
+        hiddenAnnotationId: overrideHiddenId ?? activeInlineText?.id ?? null,
         extraAnnotation,
       });
     },
@@ -1169,7 +1193,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     const pt = getCanvasCoords(e);
     if (!pt) return;
 
-    // ── RESIZE SELECTED TEXT (Expand box directly on image) ──
+    // ── RESIZE SELECTED TEXT (Zero-React-Render 120fps Canvas Resize) ──
     if (
       (activeTool === 'select' || activeTool === 'text') &&
       isResizingText &&
@@ -1183,23 +1207,25 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
         hasDraggedRef.current = true;
       }
       const newWidth = Math.max(MIN_TEXT_BOX_WIDTH, Math.round((orig.width || MIN_TEXT_BOX_WIDTH) + dx));
-      // Scale font size proportionally if dragging vertically
       const newFontSize = Math.min(80, Math.max(12, Math.round(orig.fontSize + dy * 0.15)));
 
-      setAnnotations((prev) =>
-        prev.map((item) => {
-          if (item.id !== orig.id) return item;
-          return {
-            ...item,
-            width: newWidth,
-            fontSize: newFontSize,
-          } as TextAnnotation;
-        })
-      );
+      liveDragAnnotationRef.current = {
+        ...orig,
+        width: newWidth,
+        fontSize: newFontSize,
+      };
+      if (!canvasDragRafRef.current) {
+        canvasDragRafRef.current = requestAnimationFrame(() => {
+          canvasDragRafRef.current = 0;
+          if (liveDragAnnotationRef.current) {
+            renderCanvas(liveDragAnnotationRef.current, orig.id);
+          }
+        });
+      }
       return;
     }
 
-    // ── MOVE SELECTED ANNOTATION ──
+    // ── MOVE SELECTED ANNOTATION (Zero-React-Render 120fps Canvas Drag) ──
     if (
       (activeTool === 'select' || activeTool === 'text') &&
       isDraggingSelected &&
@@ -1213,36 +1239,38 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
       }
       const orig = dragOriginalAnnotationRef.current;
 
-      setAnnotations((prev) =>
-        prev.map((item) => {
-          if (item.id !== orig.id) return item;
+      if (orig.type === 'pen' || orig.type === 'highlighter') {
+        const pOrig = orig as PathAnnotation;
+        liveDragAnnotationRef.current = {
+          ...pOrig,
+          points: pOrig.points.map((p) => ({ x: p.x + dx, y: p.y + dy })),
+        };
+      } else if (orig.type === 'rect' || orig.type === 'arrow') {
+        const sOrig = orig as ShapeAnnotation;
+        liveDragAnnotationRef.current = {
+          ...sOrig,
+          startX: sOrig.startX + dx,
+          startY: sOrig.startY + dy,
+          endX: sOrig.endX + dx,
+          endY: sOrig.endY + dy,
+        };
+      } else if (orig.type === 'text') {
+        const tOrig = orig as TextAnnotation;
+        liveDragAnnotationRef.current = {
+          ...tOrig,
+          x: tOrig.x + dx,
+          y: tOrig.y + dy,
+        };
+      }
 
-          if (orig.type === 'pen' || orig.type === 'highlighter') {
-            const pOrig = orig as PathAnnotation;
-            return {
-              ...pOrig,
-              points: pOrig.points.map((p) => ({ x: p.x + dx, y: p.y + dy })),
-            };
-          } else if (orig.type === 'rect' || orig.type === 'arrow') {
-            const sOrig = orig as ShapeAnnotation;
-            return {
-              ...sOrig,
-              startX: sOrig.startX + dx,
-              startY: sOrig.startY + dy,
-              endX: sOrig.endX + dx,
-              endY: sOrig.endY + dy,
-            };
-          } else if (orig.type === 'text') {
-            const tOrig = orig as TextAnnotation;
-            return {
-              ...tOrig,
-              x: tOrig.x + dx,
-              y: tOrig.y + dy,
-            };
+      if (!canvasDragRafRef.current) {
+        canvasDragRafRef.current = requestAnimationFrame(() => {
+          canvasDragRafRef.current = 0;
+          if (liveDragAnnotationRef.current) {
+            renderCanvas(liveDragAnnotationRef.current, orig.id);
           }
-          return item;
-        })
-      );
+        });
+      }
       return;
     }
 
@@ -1274,24 +1302,42 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     if (activeTool === 'crop') return;
     // ── FINISH RESIZING TEXT ──
     if (isResizingText) {
+      if (canvasDragRafRef.current) {
+        cancelAnimationFrame(canvasDragRafRef.current);
+        canvasDragRafRef.current = 0;
+      }
+      const committed = liveDragAnnotationRef.current;
+      liveDragAnnotationRef.current = null;
       setIsResizingText(false);
       dragStartPointRef.current = null;
       dragOriginalAnnotationRef.current = null;
-      if (hasDraggedRef.current) {
+      if (hasDraggedRef.current && committed) {
         hasDraggedRef.current = false;
-        pushState([...annotations]);
+        const next = annotations.map((item) => (item.id === committed.id ? committed : item));
+        pushState(next);
+      } else {
+        hasDraggedRef.current = false;
       }
       return;
     }
 
     // ── FINISH DRAGGING IN SELECT / TEXT MODE ──
     if (isDraggingSelected) {
+      if (canvasDragRafRef.current) {
+        cancelAnimationFrame(canvasDragRafRef.current);
+        canvasDragRafRef.current = 0;
+      }
+      const committed = liveDragAnnotationRef.current;
+      liveDragAnnotationRef.current = null;
       setIsDraggingSelected(false);
       dragStartPointRef.current = null;
       dragOriginalAnnotationRef.current = null;
-      if (hasDraggedRef.current) {
+      if (hasDraggedRef.current && committed) {
         hasDraggedRef.current = false;
-        pushState([...annotations]);
+        const next = annotations.map((item) => (item.id === committed.id ? committed : item));
+        pushState(next);
+      } else {
+        hasDraggedRef.current = false;
       }
       return;
     }
@@ -1877,7 +1923,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
             const toolbarEl = (
               <div
                 className={cn(
-                  'absolute z-30 flex items-center gap-1 px-1.5 py-1 rounded-full bg-[#16161b]/95 backdrop-blur-3xl border border-white/15 shadow-[0_18px_48px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.16)] text-white w-max antialiased',
+                  'absolute z-30 flex items-center gap-1 px-1.5 py-1 rounded-full bg-[#16161b]/95 backdrop-blur-2xl border border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] text-white w-max antialiased',
                   alignToolbarRight ? 'right-0' : 'left-0',
                   flipToolbarBelow ? 'top-full mt-2.5 apple-popover-tl' : 'bottom-full mb-2.5 apple-popover-bl'
                 )}
@@ -2105,6 +2151,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
 
                 {/* Crisp Elevated Double-Contrast Apple Keynote / Figma Frame — 1:1 identical to Canvas Selected Mode */}
                 <div
+                  ref={inlineFrameRef}
                   style={{ width: boxScreenWidth + 20 }}
                   onMouseDown={(e) => {
                     // Allow grabbing the frame border/padding directly to move smoothly
