@@ -416,3 +416,61 @@ export function transformAnnotationsForCrop(
 
   return result;
 }
+
+/**
+ * Rotate all annotations 90° clockwise in sync with the canvas rotation:
+ * (x, y) -> (oldH - y, x)
+ */
+export function rotateAnnotations90CW(
+  annotations: Annotation[],
+  oldH: number
+): Annotation[] {
+  return annotations.map((item) => {
+    if (item.type === 'pen' || item.type === 'highlighter') {
+      const path = item as PathAnnotation;
+      return {
+        ...path,
+        points: path.points.map((p) => ({
+          x: oldH - p.y,
+          y: p.x,
+        })),
+      };
+    }
+    if (item.type === 'rect' || item.type === 'arrow') {
+      const shape = item as ShapeAnnotation;
+      return {
+        ...shape,
+        startX: oldH - shape.startY,
+        startY: shape.startX,
+        endX: oldH - shape.endY,
+        endY: shape.endX,
+      };
+    }
+    const textItem = item as TextAnnotation;
+    return {
+      ...textItem,
+      x: oldH - textItem.y,
+      y: textItem.x,
+    };
+  });
+}
+
+/**
+ * Rotate a crop rectangle 90° clockwise from (oldW, oldH) into (oldH, oldW).
+ */
+export function rotateCropBox90CW(
+  box: CropRect,
+  oldW: number,
+  oldH: number
+): CropRect {
+  return clampCropBox(
+    {
+      x: oldH - (box.y + box.h),
+      y: box.x,
+      w: box.h,
+      h: box.w,
+    },
+    oldH,
+    oldW
+  );
+}

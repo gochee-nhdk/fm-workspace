@@ -42,6 +42,11 @@ import {
   FONT_FAMILIES,
 } from './image-editor/types';
 import {
+  MIN_TEXT_BOX_WIDTH,
+  buildTextFont,
+  measureTextBox,
+  measureInlineTextAutoWidth,
+  wrapTextLines,
   isHitResizeHandle as checkHitResizeHandle,
   isHitTextCloseBtn as checkHitTextCloseBtn,
   findAnnotationAt as locateAnnotationAt,
@@ -54,10 +59,13 @@ import {
   CROP_ASPECT_PRESETS,
   isSameAspectRatio,
   getRotatedCanvasSize,
+  clampCropBox,
   createInitialCropBox,
   applyAspectRatioToCropBox,
   cropBaseImageToDataUrl,
   transformAnnotationsForCrop,
+  rotateAnnotations90CW,
+  rotateCropBox90CW,
 } from './image-editor/cropHelpers';
 
 interface EditorSnapshot {
@@ -179,7 +187,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     type: 'text';
     canvasX: number;
     canvasY: number;
-    width: number;
+    width?: number;
+    isFixedWidth: boolean;
     text: string;
   } | null>(null);
   const [isInlineColorOpen, setIsInlineColorOpen] = useState<boolean>(false);
@@ -419,12 +428,22 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
         const nextY = Math.max(0, Math.min(canvas.height - 24, start.canvasY + dy));
         setActiveInlineText((prev) => (prev ? { ...prev, canvasX: nextX, canvasY: nextY } : null));
       } else if (inlineDragMode === 'resize-x') {
-        const nextW = Math.max(100, Math.min(canvas.width - start.canvasX, Math.round(start.width + dx)));
-        setActiveInlineText((prev) => (prev ? { ...prev, width: nextW } : null));
+        const nextW = Math.max(
+          MIN_TEXT_BOX_WIDTH,
+          Math.min(canvas.width - start.canvasX, Math.round(start.width + dx))
+        );
+        setActiveInlineText((prev) =>
+          prev ? { ...prev, width: nextW, isFixedWidth: true } : null
+        );
       } else if (inlineDragMode === 'resize-xy') {
-        const nextW = Math.max(100, Math.min(canvas.width - start.canvasX, Math.round(start.width + dx)));
+        const nextW = Math.max(
+          MIN_TEXT_BOX_WIDTH,
+          Math.min(canvas.width - start.canvasX, Math.round(start.width + dx))
+        );
         const nextFont = Math.min(80, Math.max(10, Math.round(start.fontSize + dy * 0.2)));
-        setActiveInlineText((prev) => (prev ? { ...prev, width: nextW } : null));
+        setActiveInlineText((prev) =>
+          prev ? { ...prev, width: nextW, isFixedWidth: true } : null
+        );
         setSelectedFontSize(nextFont);
       }
     };
@@ -532,15 +551,81 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
   }, [history, historyIndex, applySnapshot]);
 
   const handleRotate = useCallback(() => {
+    const { w: oldW, h: oldH } = getRotatedCanvasSize(naturalSize, rotation);
     const nextRot = ((rotation + 90) % 360) as 0 | 90 | 180 | 270;
+
+    // Commit any active inline text cleanly before rotating coordinates
+    let baseAnnotations = annotations;
+    if (activeInlineText) {
+      const trimmed = activeInlineText.text.trim();
+      if (trimmed) {
+        const committedText: TextAnnotation = {
+          id:
+            activeInlineText.id ||
+            'ann_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+          type: 'text',
+          color: selectedColor,
+          strokeWidth: 2,
+          x: activeInlineText.canvasX,
+          y: activeInlineText.canvasY,
+          width: activeInlineText.isFixedWidth ? activeInlineText.width : undefined,
+          text: trimmed,
+          fontSize: selectedFontSize,
+          fontFamily: selectedFontFamily,
+          textAlign: selectedTextAlign,
+          isBold,
+          isItalic,
+          effects: { ...textEffects },
+        };
+        const exists = activeInlineText.id
+          ? annotations.some((a) => a.id === activeInlineText.id)
+          : false;
+        baseAnnotations = exists
+          ? annotations.map((a) => (a.id === activeInlineText.id ? committedText : a))
+          : [...annotations, committedText];
+      } else if (activeInlineText.id) {
+        baseAnnotations = annotations.filter((a) => a.id !== activeInlineText.id);
+      }
+      setActiveInlineText(null);
+      setIsInlineColorOpen(false);
+    }
+
+    const rotatedAnnotations = rotateAnnotations90CW(baseAnnotations, oldH);
     setRotation(nextRot);
+    pushSnapshot({
+      annotations: rotatedAnnotations,
+      imageUrl: currentImageUrlRef.current || originalImageUrlRef.current,
+      naturalSize,
+      rotation: nextRot,
+      hasCropped,
+    });
+
     if (activeTool === 'crop') {
-      const { w, h } = getRotatedCanvasSize(naturalSize, nextRot);
-      const nextBox = createInitialCropBox(w, h, cropAspectRatio);
+      const activeBox = liveCropBoxRef.current || cropBox;
+      const nextBox = activeBox
+        ? rotateCropBox90CW(activeBox, oldW, oldH)
+        : createInitialCropBox(oldH, oldW, cropAspectRatio);
       liveCropBoxRef.current = nextBox;
       setCropBox(nextBox);
     }
-  }, [rotation, activeTool, naturalSize, cropAspectRatio]);
+  }, [
+    rotation,
+    activeTool,
+    naturalSize,
+    cropAspectRatio,
+    cropBox,
+    annotations,
+    activeInlineText,
+    selectedColor,
+    selectedFontSize,
+    selectedFontFamily,
+    selectedTextAlign,
+    isBold,
+    isItalic,
+    textEffects,
+    hasCropped,
+    pushSnapshot,
+  ]);
 
   const handleResetOriginal = useCallback(() => {
     if (!originalImageUrlRef.current) return;
@@ -650,10 +735,11 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
         rotation,
         annotations,
         selectedAnnotationId,
+        hiddenAnnotationId: activeInlineText?.id ?? null,
         extraAnnotation,
       });
     },
-    [annotations, naturalSize, rotation, imgLoaded, selectedAnnotationId]
+    [annotations, naturalSize, rotation, imgLoaded, selectedAnnotationId, activeInlineText?.id]
   );
 
   // Trigger render on changes
@@ -789,13 +875,29 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     if (!activeInlineText) return;
     const clientX = 'touches' in e ? e.touches[0]?.clientX ?? 0 : e.clientX;
     const clientY = 'touches' in e ? e.touches[0]?.clientY ?? 0 : e.clientY;
+    const { w: curCanvasW } = getRotatedCanvasSize(naturalSize, rotation);
+    const maxAvailW = Math.max(MIN_TEXT_BOX_WIDTH, curCanvasW - activeInlineText.canvasX - 12);
+    const currentWidth =
+      activeInlineText.isFixedWidth && activeInlineText.width
+        ? activeInlineText.width
+        : measureInlineTextAutoWidth(
+            canvasRef.current,
+            activeInlineText.text,
+            {
+              fontSize: selectedFontSize,
+              fontFamily: selectedFontFamily,
+              isBold,
+              isItalic,
+            },
+            maxAvailW
+          );
     setInlineDragMode(mode);
     inlineDragStartRef.current = {
       clientX,
       clientY,
       canvasX: activeInlineText.canvasX,
       canvasY: activeInlineText.canvasY,
-      width: activeInlineText.width,
+      width: currentWidth,
       fontSize: selectedFontSize,
     };
   };
@@ -878,10 +980,16 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
         }
 
         if (selected && selected.type === 'text' && isHitResizeHandle(pt, selected as TextAnnotation)) {
+          const textAnn = selected as TextAnnotation;
+          const ctx = canvasRef.current?.getContext('2d');
+          const measuredW = ctx ? measureTextBox(ctx, textAnn).textW : textAnn.width || MIN_TEXT_BOX_WIDTH;
           setIsResizingText(true);
           hasDraggedRef.current = false;
           dragStartPointRef.current = pt;
-          dragOriginalAnnotationRef.current = JSON.parse(JSON.stringify(selected));
+          dragOriginalAnnotationRef.current = {
+            ...JSON.parse(JSON.stringify(textAnn)),
+            width: textAnn.width ?? measuredW,
+          };
           return;
         }
       }
@@ -893,6 +1001,10 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
           setSelectedAnnotationId(hit.id);
           if (hit.type === 'text') {
             syncTextToolbarFromAnnotation(hit as TextAnnotation);
+          } else {
+            setSelectedColor(hit.color);
+            setCustomHexInput(hit.color);
+            setSelectedStrokeWidth(hit.strokeWidth);
           }
           setIsDraggingSelected(true);
           hasDraggedRef.current = false;
@@ -923,13 +1035,14 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
         return;
       }
 
-      // Otherwise create a new direct inline text box at clicked point
+      // Otherwise create a new direct inline text box at clicked point (auto-fit width)
       setIsInlineColorOpen(false);
       setActiveInlineText({
         type: 'text',
         canvasX: pt.x,
         canvasY: pt.y,
-        width: 240,
+        width: undefined,
+        isFixedWidth: false,
         text: '',
       });
       return;
@@ -992,7 +1105,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
       if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
         hasDraggedRef.current = true;
       }
-      const newWidth = Math.max(80, (orig.width || 120) + dx);
+      const newWidth = Math.max(MIN_TEXT_BOX_WIDTH, Math.round((orig.width || MIN_TEXT_BOX_WIDTH) + dx));
       // Scale font size proportionally if dragging vertically
       const newFontSize = Math.min(80, Math.max(12, Math.round(orig.fontSize + dy * 0.15)));
 
@@ -1133,6 +1246,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
   };
 
   // Double-click existing text annotation in select/text mode to re-open inline editing
+  // Keeps existing annotation in `annotations` (hidden during render) so cancel/errors never lose data
   const handleCanvasDoubleClick = (e: React.MouseEvent) => {
     if (activeTool !== 'select' && activeTool !== 'text') return;
     const pt = getCanvasCoords(e);
@@ -1148,18 +1262,23 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
         type: 'text',
         canvasX: t.x,
         canvasY: t.y,
-        width: t.width || 220,
+        width: t.width,
+        isFixedWidth: typeof t.width === 'number' && t.width > 0,
         text: t.text,
       });
-      setAnnotations((prev) => prev.filter((a) => a.id !== t.id));
     }
   };
 
-  // Commit typed text and immediately clear selection (Apple Markup behavior: no stuck selection frame)
-  const commitActiveInlineText = (): TextAnnotation | null => {
-    if (!activeInlineText) return null;
+  // Commit typed text in-place and immediately clear selection (Apple Markup behavior)
+  const commitActiveInlineText = (): {
+    created: TextAnnotation | null;
+    nextAnnotations: Annotation[];
+  } => {
+    if (!activeInlineText) return { created: null, nextAnnotations: annotations };
     const trimmed = activeInlineText.text.trim();
     let created: TextAnnotation | null = null;
+    let nextAnnotations = annotations;
+
     if (trimmed) {
       created = {
         id: activeInlineText.id || 'ann_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
@@ -1168,7 +1287,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
         strokeWidth: 2,
         x: activeInlineText.canvasX,
         y: activeInlineText.canvasY,
-        width: activeInlineText.width,
+        width: activeInlineText.isFixedWidth ? activeInlineText.width : undefined,
         text: trimmed,
         fontSize: selectedFontSize,
         fontFamily: selectedFontFamily,
@@ -1177,14 +1296,22 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
         isItalic,
         effects: { ...textEffects },
       };
-      pushState([...annotations, created]);
+      const exists = activeInlineText.id
+        ? annotations.some((a) => a.id === activeInlineText.id)
+        : false;
+      nextAnnotations = exists
+        ? annotations.map((a) => (a.id === activeInlineText.id ? created! : a))
+        : [...annotations, created];
+      pushState(nextAnnotations);
     } else if (activeInlineText.id) {
-      pushState([...annotations]);
+      nextAnnotations = annotations.filter((a) => a.id !== activeInlineText.id);
+      pushState(nextAnnotations);
     }
+
     setSelectedAnnotationId(null);
     setActiveInlineText(null);
     setIsInlineColorOpen(false);
-    return created;
+    return { created, nextAnnotations };
   };
 
   // Keyboard shortcuts
@@ -1306,34 +1433,78 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
   ]);
 
   // Export full-res dataURL from canvas asynchronously via canvas.toBlob (keeps main thread responsive)
+  // Automatically applies active crop box if user exports while still in crop mode
   const exportEditedImage = async (
-    extraAnnotation?: Annotation | null
+    exportAnnotations?: Annotation[],
+    overrideCropBox?: CropRect | null
   ): Promise<{ dataUrl: string; size: number } | null> => {
     const canvas = canvasRef.current;
     const img = imageElementRef.current;
     if (!canvas || !img) return null;
 
-    // Render final clean state without selection boxes or helper overlays
+    const finalAnnotations = exportAnnotations ?? annotations;
+
+    // Render final clean state without selection boxes or hidden annotations
     renderEditorCanvas({
       canvas,
       img,
       naturalSize,
       rotation,
-      annotations,
+      annotations: finalAnnotations,
       selectedAnnotationId: null,
-      extraAnnotation: extraAnnotation ?? null,
+      hiddenAnnotationId: null,
+      extraAnnotation: null,
     });
 
-    const blob = await new Promise<Blob | null>((resolve) => {
-      if (typeof canvas.toBlob === 'function') {
-        canvas.toBlob((result) => resolve(result), 'image/png', 0.95);
-      } else {
-        resolve(null);
+    const activeCrop =
+      overrideCropBox !== undefined
+        ? overrideCropBox
+        : activeTool === 'crop'
+        ? liveCropBoxRef.current || cropBox
+        : null;
+
+    let blob: Blob | null = null;
+
+    if (activeCrop && canvas.width > 0 && canvas.height > 0) {
+      const safeBox = clampCropBox(activeCrop, canvas.width, canvas.height);
+      const cropCanvas = document.createElement('canvas');
+      cropCanvas.width = safeBox.w;
+      cropCanvas.height = safeBox.h;
+      const cropCtx = cropCanvas.getContext('2d');
+      if (cropCtx) {
+        cropCtx.drawImage(
+          canvas,
+          safeBox.x,
+          safeBox.y,
+          safeBox.w,
+          safeBox.h,
+          0,
+          0,
+          safeBox.w,
+          safeBox.h
+        );
+        blob = await new Promise<Blob | null>((resolve) => {
+          if (typeof cropCanvas.toBlob === 'function') {
+            cropCanvas.toBlob((result) => resolve(result), 'image/png', 0.95);
+          } else {
+            resolve(null);
+          }
+        });
       }
-    });
+      cropCanvas.width = 0;
+      cropCanvas.height = 0;
+    } else {
+      blob = await new Promise<Blob | null>((resolve) => {
+        if (typeof canvas.toBlob === 'function') {
+          canvas.toBlob((result) => resolve(result), 'image/png', 0.95);
+        } else {
+          resolve(null);
+        }
+      });
+    }
 
     // Restore interactive canvas view immediately after canvas snapshot completes
-    renderCanvas(extraAnnotation ?? null);
+    renderCanvas(null);
 
     if (!blob) return null;
 
@@ -1357,9 +1528,10 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
   const handleSave = async () => {
     try {
       setIsSaving(true);
-      const committed = commitActiveInlineText();
+      const { nextAnnotations } = commitActiveInlineText();
+      const pendingCrop = activeTool === 'crop' ? liveCropBoxRef.current || cropBox : null;
 
-      const res = await exportEditedImage(committed);
+      const res = await exportEditedImage(nextAnnotations, pendingCrop);
       if (!res) {
         toast.error('Không thể xuất dữ liệu hình ảnh');
         setIsSaving(false);
@@ -1381,9 +1553,13 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
 
   // Action: Download
   const handleDownload = async () => {
-    const committed = commitActiveInlineText();
-    const res = await exportEditedImage(committed);
+    const { nextAnnotations } = commitActiveInlineText();
+    const pendingCrop = activeTool === 'crop' ? liveCropBoxRef.current || cropBox : null;
+    const res = await exportEditedImage(nextAnnotations, pendingCrop);
     if (!res) return;
+    if (pendingCrop) {
+      handleApplyCrop();
+    }
     const filename = (image.name ? image.name.replace(/\.[^/.]+$/, '') : 'note-image') + '_markup.png';
     downloadImage(res.dataUrl, filename);
     toast.success('Đã tải hình ảnh đã chỉnh sửa về máy!');
@@ -1391,9 +1567,13 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
 
   // Action: Copy to clipboard
   const handleCopy = async () => {
-    const committed = commitActiveInlineText();
-    const res = await exportEditedImage(committed);
+    const { nextAnnotations } = commitActiveInlineText();
+    const pendingCrop = activeTool === 'crop' ? liveCropBoxRef.current || cropBox : null;
+    const res = await exportEditedImage(nextAnnotations, pendingCrop);
     if (!res) return;
+    if (pendingCrop) {
+      handleApplyCrop();
+    }
     await copyImageToClipboard(res.dataUrl);
     toast.success('Đã sao chép ảnh vào clipboard!');
   };
@@ -1440,6 +1620,25 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
   const APPLE_SLIDER_CLASS =
     'appearance-none h-1 rounded-full cursor-pointer outline-none touch-manipulation [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-3.5 [&::-webkit-slider-thumb]:h-3.5 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow-[0_1px_4px_rgba(0,0,0,0.45)] [&::-webkit-slider-thumb]:transition-transform [&::-webkit-slider-thumb]:duration-150 [&::-webkit-slider-thumb]:ease-spring hover:[&::-webkit-slider-thumb]:scale-115 active:[&::-webkit-slider-thumb]:scale-95 [&::-moz-range-thumb]:w-3.5 [&::-moz-range-thumb]:h-3.5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-white [&::-moz-range-thumb]:shadow-[0_1px_4px_rgba(0,0,0,0.45)]';
 
+  // Contextual bottom dock inspector state
+  const selectedAnnotation = selectedAnnotationId
+    ? annotations.find((a) => a.id === selectedAnnotationId) ?? null
+    : null;
+  const isDrawingTool =
+    activeTool === 'pen' ||
+    activeTool === 'highlighter' ||
+    activeTool === 'rect' ||
+    activeTool === 'arrow';
+  const showTextControls =
+    activeTool === 'text' ||
+    (activeTool === 'select' && selectedAnnotation?.type === 'text');
+  const showStrokeControls =
+    isDrawingTool ||
+    (activeTool === 'select' && Boolean(selectedAnnotation && selectedAnnotation.type !== 'text'));
+  const showColorAndProps = showTextControls || showStrokeControls;
+  const showInspectorDivider =
+    activeTool === 'crop' || activeTool === 'eraser' || showColorAndProps;
+
   return createPortal(
     <div
       role="dialog"
@@ -1453,23 +1652,15 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
       <ImageEditorHeader
         imageName={image.name}
         imageSize={image.size}
-        naturalSize={naturalSize}
+        naturalSize={rotatedCanvasSize}
         annotationCount={annotations.length}
         canUndo={historyIndex > 0}
         canRedo={historyIndex < history.length - 1}
         canReset={annotations.length > 0 || rotation !== 0 || hasCropped}
-        hasSelectedAnnotation={Boolean(selectedAnnotationId)}
         isSaving={isSaving}
         onUndo={handleUndo}
         onRedo={handleRedo}
-        onRotate={handleRotate}
         onResetOriginal={handleResetOriginal}
-        onDeleteSelected={() => {
-          const remaining = annotations.filter((a) => a.id !== selectedAnnotationId);
-          pushState(remaining);
-          setSelectedAnnotationId(null);
-          toast.success('Đã xóa đối tượng được chọn');
-        }}
         onClearAll={handleClearAll}
         onCopy={handleCopy}
         onDownload={handleDownload}
@@ -1552,7 +1743,42 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
             const alignInlineColorRight =
               typeof window !== 'undefined' && inlineScreenPos.x + 260 > window.innerWidth;
             const computedFontSizePx = Math.max(8, selectedFontSize * canvasScale);
-            const boxScreenWidth = Math.max(140, (activeInlineText.width || 220) * canvasScale);
+            const maxAvailCanvasW = Math.max(
+              MIN_TEXT_BOX_WIDTH,
+              rotatedCanvasSize.w - activeInlineText.canvasX - 12
+            );
+            const effectiveCanvasW =
+              activeInlineText.isFixedWidth && activeInlineText.width
+                ? Math.max(MIN_TEXT_BOX_WIDTH, activeInlineText.width)
+                : measureInlineTextAutoWidth(
+                    canvasRef.current,
+                    activeInlineText.text,
+                    {
+                      fontSize: selectedFontSize,
+                      fontFamily: selectedFontFamily,
+                      isBold,
+                      isItalic,
+                    },
+                    maxAvailCanvasW
+                  );
+            const boxScreenWidth = Math.max(
+              MIN_TEXT_BOX_WIDTH * canvasScale,
+              effectiveCanvasW * canvasScale
+            );
+            const wrappedRowCount = (() => {
+              const ctx = canvasRef.current?.getContext('2d');
+              if (!ctx || !activeInlineText.text) return 1;
+              ctx.save();
+              ctx.font = buildTextFont({
+                fontSize: selectedFontSize,
+                fontFamily: selectedFontFamily,
+                isBold,
+                isItalic,
+              });
+              const lines = wrapTextLines(ctx, activeInlineText.text, effectiveCanvasW);
+              ctx.restore();
+              return Math.max(1, lines.length);
+            })();
             const shadowStyle = textEffects.shadowEnabled
               ? (() => {
                   const rad = ((textEffects.shadowAngle || 45) * Math.PI) / 180;
@@ -1763,7 +1989,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                   type="button"
                   onClick={() => {
                     if (activeInlineText.id) {
-                      pushState([...annotations]);
+                      const remaining = annotations.filter((a) => a.id !== activeInlineText.id);
+                      pushState(remaining);
                     }
                     setSelectedAnnotationId(null);
                     setActiveInlineText(null);
@@ -1829,7 +2056,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                       setActiveInlineText({ ...activeInlineText, text: e.target.value })
                     }
                     placeholder="Nhập văn bản..."
-                    rows={Math.max(1, activeInlineText.text.split('\n').length)}
+                    rows={wrappedRowCount}
                     style={{
                       color: selectedColor,
                       fontSize: `${computedFontSizePx}px`,
@@ -1838,6 +2065,9 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                       fontWeight: isBold ? 700 : 500,
                       fontStyle: isItalic ? 'italic' : 'normal',
                       lineHeight: 1.35,
+                      whiteSpace: 'pre-wrap',
+                      overflowWrap: 'break-word',
+                      wordBreak: 'break-word',
                       textShadow: shadowStyle,
                       WebkitTextStroke:
                         textEffects.strokeEnabled && (textEffects.strokeWidth || 0) > 0
@@ -2137,7 +2367,12 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
             >
               <SFEraser size={15} />
             </button>
+          </div>
 
+          <span className="w-px h-5 bg-white/15 mx-1 shrink-0" />
+
+          {/* Image Transform Group: Crop & Single Rotate 90° */}
+          <div className="flex items-center gap-0.5">
             {/* Tool 8: Cắt xén ảnh (Crop) */}
             <button
               type="button"
@@ -2166,7 +2401,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
               </svg>
             </button>
 
-            {/* Tool 9: Xoay ảnh 90° (Rotate) */}
+            {/* Tool 9: Xoay ảnh 90° (Single Rotate control in the entire editor) */}
             <button
               type="button"
               onClick={handleRotate}
@@ -2181,9 +2416,9 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
             </button>
           </div>
 
-          <span className="w-px h-5 bg-white/15 mx-1 shrink-0" />
+          {showInspectorDivider && <span className="w-px h-5 bg-white/15 mx-1 shrink-0" />}
 
-          {/* Inspector Panel: Crop Controls OR Color Picker & Tool Controls (All Uniform h-8 Pill/Circle Geometry) */}
+          {/* Contextual Inspector Panel: Crop / Eraser Hint / Color & Tool Properties */}
           {activeTool === 'crop' ? (
             <div className="flex items-center gap-1.5">
               <div className="h-8 p-0.5 rounded-full bg-white/[0.08] flex items-center gap-0.5">
@@ -2237,7 +2472,11 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                 <SFCheckmark size={14} />
               </button>
             </div>
-          ) : (
+          ) : activeTool === 'eraser' ? (
+            <span className="h-8 px-3 rounded-full bg-white/[0.06] text-[12px] text-white/75 inline-flex items-center whitespace-nowrap select-none">
+              Nhấp hoặc rê qua nét vẽ để xóa
+            </span>
+          ) : showColorAndProps ? (
             <>
               {/* Advanced Compact Color Trigger — Uniform h-8 w-8 Circle */}
               <div className="relative" ref={colorPickerRef}>
@@ -2417,7 +2656,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
               <span className="w-px h-5 bg-white/15 mx-1 shrink-0" />
 
               {/* Brush Thickness Compact Liquid Glass Pill OR Typography Controls */}
-              {activeTool !== 'text' ? (
+              {showStrokeControls ? (
                 <div className="h-8 px-2.5 rounded-full bg-white/[0.08] flex items-center gap-2">
                   <div
                     className="w-4 h-4 flex items-center justify-center shrink-0"
@@ -2802,8 +3041,32 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                   </div>
                 </div>
               )}
+
+              {/* Contextual Delete Button when an annotation is selected in Select mode */}
+              {activeTool === 'select' && selectedAnnotation && (
+                <>
+                  <span className="w-px h-5 bg-white/15 mx-0.5 shrink-0" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const remaining = annotations.filter((a) => a.id !== selectedAnnotation.id);
+                      pushState(remaining);
+                      setSelectedAnnotationId(null);
+                      toast.success('Đã xóa đối tượng được chọn');
+                    }}
+                    aria-label="Xóa đối tượng đang chọn"
+                    className={cn(
+                      "w-8 h-8 rounded-full flex items-center justify-center text-red-400 hover:text-red-300 hover:bg-red-500/20",
+                      SPRING_ICON_BTN
+                    )}
+                    title="Xóa đối tượng đang chọn (Phím Del)"
+                  >
+                    <SFTrash size={14} />
+                  </button>
+                </>
+              )}
             </>
-          )}
+          ) : null}
         </div>
       </footer>
 

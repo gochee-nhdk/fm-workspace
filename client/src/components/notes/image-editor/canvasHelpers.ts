@@ -59,23 +59,155 @@ export function distToSegment(p: Point, v: Point, w: Point): number {
   return Math.hypot(p.x - (v.x + t * (w.x - v.x)), p.y - (v.y + t * (w.y - v.y)));
 }
 
-function measureTextBox(
+export const MIN_TEXT_BOX_WIDTH = 48;
+const DEFAULT_FONT_FAMILY =
+  '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+
+export function getCanvasInvScale(canvas: HTMLCanvasElement | null): number {
+  if (!canvas || canvas.width <= 0) return 1;
+  const rect = canvas.getBoundingClientRect();
+  if (!rect || rect.width <= 0) return 1;
+  return canvas.width / rect.width;
+}
+
+export function buildTextFont(style: {
+  fontSize?: number;
+  fontFamily?: string;
+  isBold?: boolean;
+  isItalic?: boolean;
+}): string {
+  const fontSize = style.fontSize || 24;
+  const weight = style.isBold ? '700' : '500';
+  const fontStyle = style.isItalic ? 'italic' : 'normal';
+  const family = style.fontFamily || DEFAULT_FONT_FAMILY;
+  return `${fontStyle} ${weight} ${fontSize}px ${family}`;
+}
+
+export function wrapTextLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth?: number
+): string[] {
+  const paragraphs = text.split('\n');
+  if (maxWidth == null || maxWidth <= 0) {
+    return paragraphs;
+  }
+
+  const wrapped: string[] = [];
+
+  const breakLongWord = (word: string) => {
+    let chunk = '';
+    for (const ch of word) {
+      if (chunk && ctx.measureText(chunk + ch).width > maxWidth) {
+        wrapped.push(chunk);
+        chunk = ch;
+      } else {
+        chunk += ch;
+      }
+    }
+    return chunk;
+  };
+
+  for (const para of paragraphs) {
+    if (para === '') {
+      wrapped.push('');
+      continue;
+    }
+    if (ctx.measureText(para).width <= maxWidth) {
+      wrapped.push(para);
+      continue;
+    }
+
+    const tokens = para.match(/\S+\s*|\s+/g) || [para];
+    let currentLine = '';
+
+    for (const token of tokens) {
+      const candidate = currentLine + token;
+      if (ctx.measureText(candidate).width <= maxWidth) {
+        currentLine = candidate;
+      } else if (!currentLine) {
+        currentLine = breakLongWord(token);
+      } else {
+        wrapped.push(currentLine.replace(/\s+$/, ''));
+        const trimmedToken = token.replace(/^\s+/, '');
+        if (!trimmedToken) {
+          currentLine = '';
+        } else if (ctx.measureText(trimmedToken).width <= maxWidth) {
+          currentLine = trimmedToken;
+        } else {
+          currentLine = breakLongWord(trimmedToken);
+        }
+      }
+    }
+
+    if (currentLine !== '' || wrapped.length === 0) {
+      wrapped.push(currentLine);
+    }
+  }
+
+  return wrapped;
+}
+
+export function measureTextBox(
   ctx: CanvasRenderingContext2D,
   t: TextAnnotation
-): { textW: number; textH: number } {
-  ctx.font = `${t.isItalic ? 'italic' : 'normal'} ${t.isBold ? '700' : '500'} ${t.fontSize}px ${
-    t.fontFamily || 'sans-serif'
-  }`;
-  const lines = t.text.split('\n');
+): { textW: number; textH: number; lines: string[]; lineHeight: number } {
+  const fontSize = t.fontSize || 24;
+  const lineHeight = fontSize * 1.35;
+  ctx.font = buildTextFont(t);
+
+  if (t.width != null && t.width > 0) {
+    const boxW = Math.max(MIN_TEXT_BOX_WIDTH, t.width);
+    const lines = wrapTextLines(ctx, t.text, boxW);
+    return {
+      textW: boxW,
+      textH: Math.max(1, lines.length) * lineHeight,
+      lines,
+      lineHeight,
+    };
+  }
+
+  const lines = wrapTextLines(ctx, t.text);
   let maxW = 0;
-  lines.forEach((l) => {
+  for (const l of lines) {
     const w = ctx.measureText(l).width;
     if (w > maxW) maxW = w;
-  });
+  }
   return {
-    textW: Math.max(maxW, t.width || 100),
-    textH: lines.length * (t.fontSize * 1.35),
+    textW: Math.max(MIN_TEXT_BOX_WIDTH, Math.ceil(maxW)),
+    textH: Math.max(1, lines.length) * lineHeight,
+    lines,
+    lineHeight,
   };
+}
+
+export function measureInlineTextAutoWidth(
+  canvas: HTMLCanvasElement | null,
+  text: string,
+  style: {
+    fontSize: number;
+    fontFamily: string;
+    isBold: boolean;
+    isItalic: boolean;
+  },
+  maxAvailableWidth: number
+): number {
+  const safeMax = Math.max(MIN_TEXT_BOX_WIDTH, Math.floor(maxAvailableWidth));
+  const ctx = canvas?.getContext('2d');
+  if (!ctx) return Math.min(safeMax, Math.max(MIN_TEXT_BOX_WIDTH, 120));
+
+  ctx.save();
+  ctx.font = buildTextFont(style);
+  const sample = text.length > 0 ? text : 'Nhập văn bản...';
+  let maxW = 0;
+  for (const line of sample.split('\n')) {
+    const w = ctx.measureText(line).width;
+    if (w > maxW) maxW = w;
+  }
+  ctx.restore();
+
+  // Add small caret breathing room so single-line typing doesn't prematurely wrap
+  return Math.min(safeMax, Math.max(MIN_TEXT_BOX_WIDTH, Math.ceil(maxW) + 8));
 }
 
 export function isHitResizeHandle(
@@ -85,10 +217,12 @@ export function isHitResizeHandle(
 ): boolean {
   const ctx = canvas?.getContext('2d');
   if (!ctx) return false;
+  const invScale = getCanvasInvScale(canvas);
+  const pad = 6 * invScale;
   const { textW, textH } = measureTextBox(ctx, t);
-  const handleX = t.x + textW + 6;
-  const handleY = t.y + textH + 6;
-  return Math.hypot(pt.x - handleX, pt.y - handleY) <= 16;
+  const handleX = t.x + textW + pad;
+  const handleY = t.y + textH + pad;
+  return Math.hypot(pt.x - handleX, pt.y - handleY) <= 14 * invScale;
 }
 
 export function isHitTextCloseBtn(
@@ -98,10 +232,12 @@ export function isHitTextCloseBtn(
 ): boolean {
   const ctx = canvas?.getContext('2d');
   if (!ctx) return false;
+  const invScale = getCanvasInvScale(canvas);
+  const pad = 6 * invScale;
   const { textW } = measureTextBox(ctx, t);
-  const closeX = t.x + textW + 6;
-  const closeY = t.y - 6;
-  return Math.hypot(pt.x - closeX, pt.y - closeY) <= 16;
+  const closeX = t.x + textW + pad;
+  const closeY = t.y - pad;
+  return Math.hypot(pt.x - closeX, pt.y - closeY) <= 14 * invScale;
 }
 
 export function findAnnotationAt(
@@ -109,7 +245,8 @@ export function findAnnotationAt(
   annotations: Annotation[],
   pt: Point
 ): Annotation | null {
-  const threshold = 18;
+  const invScale = getCanvasInvScale(canvas);
+  const threshold = 12 * invScale;
   for (let i = annotations.length - 1; i >= 0; i--) {
     const a = annotations[i];
     if (a.type === 'pen' || a.type === 'highlighter') {
@@ -146,11 +283,12 @@ export function findAnnotationAt(
       const ctx = canvas?.getContext('2d');
       if (ctx) {
         const { textW, textH } = measureTextBox(ctx, t);
+        const pad = 8 * invScale;
         if (
-          pt.x >= t.x - 8 &&
-          pt.x <= t.x + textW + 16 &&
-          pt.y >= t.y - 8 &&
-          pt.y <= t.y + textH + 16
+          pt.x >= t.x - pad &&
+          pt.x <= t.x + textW + pad &&
+          pt.y >= t.y - pad &&
+          pt.y <= t.y + textH + pad
         ) {
           return a;
         }
@@ -167,10 +305,19 @@ export function renderEditorCanvas(params: {
   rotation: number;
   annotations: Annotation[];
   selectedAnnotationId: string | null;
+  hiddenAnnotationId?: string | null;
   extraAnnotation?: Annotation | null;
 }): void {
-  const { canvas, img, naturalSize, rotation, annotations, selectedAnnotationId, extraAnnotation } =
-    params;
+  const {
+    canvas,
+    img,
+    naturalSize,
+    rotation,
+    annotations,
+    selectedAnnotationId,
+    hiddenAnnotationId,
+    extraAnnotation,
+  } = params;
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
@@ -191,9 +338,12 @@ export function renderEditorCanvas(params: {
   ctx.drawImage(img, -naturalSize.w / 2, -naturalSize.h / 2, naturalSize.w, naturalSize.h);
   ctx.restore();
 
+  const invScale = getCanvasInvScale(canvas);
   const allToDraw = extraAnnotation ? [...annotations, extraAnnotation] : annotations;
 
   for (const item of allToDraw) {
+    if (hiddenAnnotationId && item.id === hiddenAnnotationId) continue;
+
     if (item.type === 'pen') {
       const path = item as PathAnnotation;
       if (path.points.length < 2) continue;
@@ -286,30 +436,16 @@ export function renderEditorCanvas(params: {
       if (!textItem.text.trim()) continue;
 
       ctx.save();
-      const fontSize = textItem.fontSize || 24;
-      const weight = textItem.isBold ? '700' : '500';
-      const style = textItem.isItalic ? 'italic' : 'normal';
-      const family =
-        textItem.fontFamily || '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-      ctx.font = `${style} ${weight} ${fontSize}px ${family}`;
-
-      const lines = textItem.text.split('\n');
-      const lineHeight = fontSize * 1.35;
+      const { textW: boxW, lines, lineHeight } = measureTextBox(ctx, textItem);
       const align = textItem.textAlign || 'left';
       ctx.textAlign = align;
 
-      let maxLineW = 0;
-      lines.forEach((l) => {
-        const w = ctx.measureText(l).width;
-        if (w > maxLineW) maxLineW = w;
-      });
-      const boxW = Math.max(maxLineW, textItem.width || 100);
-
-      const getLineX = () => {
-        if (align === 'center') return textItem.x + boxW / 2;
-        if (align === 'right') return textItem.x + boxW;
-        return textItem.x;
-      };
+      const lineX =
+        align === 'center'
+          ? textItem.x + boxW / 2
+          : align === 'right'
+          ? textItem.x + boxW
+          : textItem.x;
 
       const eff = textItem.effects;
       if (eff?.blurEnabled && (eff.blurRadius || 0) > 0) {
@@ -338,67 +474,77 @@ export function renderEditorCanvas(params: {
         ctx.lineJoin = 'round';
         ctx.textBaseline = 'top';
         lines.forEach((line, index) => {
-          ctx.strokeText(line, getLineX(), textItem.y + index * lineHeight);
+          ctx.strokeText(line, lineX, textItem.y + index * lineHeight);
         });
       }
 
       ctx.fillStyle = textItem.color;
       ctx.textBaseline = 'top';
       lines.forEach((line, index) => {
-        ctx.fillText(line, getLineX(), textItem.y + index * lineHeight);
+        ctx.fillText(line, lineX, textItem.y + index * lineHeight);
       });
       ctx.restore();
     }
 
     if (selectedAnnotationId === item.id) {
       ctx.save();
+      const pad = 6 * invScale;
       ctx.strokeStyle = '#007AFF';
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 1.5 * invScale;
 
       if (item.type === 'rect') {
-        ctx.setLineDash([5, 5]);
+        ctx.setLineDash([5 * invScale, 5 * invScale]);
         const s = item as ShapeAnnotation;
         ctx.strokeRect(
-          Math.min(s.startX, s.endX) - 6,
-          Math.min(s.startY, s.endY) - 6,
-          Math.abs(s.endX - s.startX) + 12,
-          Math.abs(s.endY - s.startY) + 12
+          Math.min(s.startX, s.endX) - pad,
+          Math.min(s.startY, s.endY) - pad,
+          Math.abs(s.endX - s.startX) + pad * 2,
+          Math.abs(s.endY - s.startY) + pad * 2
         );
       } else if (item.type === 'text') {
         const t = item as TextAnnotation;
         const { textW, textH } = measureTextBox(ctx, t);
         ctx.beginPath();
-        ctx.roundRect(t.x - 6, t.y - 6, textW + 12, textH + 12, 8);
+        ctx.roundRect(
+          t.x - pad,
+          t.y - pad,
+          textW + pad * 2,
+          textH + pad * 2,
+          8 * invScale
+        );
         ctx.stroke();
 
-        // Bottom-right circular resize handle (Apple style: white fill, #007AFF border)
+        // Bottom-right circular resize handle (12px screen diameter, Apple style)
+        const handleRadius = 6 * invScale;
         ctx.fillStyle = '#FFFFFF';
         ctx.beginPath();
-        ctx.arc(t.x + textW + 6, t.y + textH + 6, 6.5, 0, Math.PI * 2);
+        ctx.arc(t.x + textW + pad, t.y + textH + pad, handleRadius, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = '#007AFF';
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 1.5 * invScale;
         ctx.stroke();
 
-        // Top-right close/delete badge
-        const closeX = t.x + textW + 6;
-        const closeY = t.y - 6;
+        // Top-right close/delete badge (18px screen diameter)
+        const closeX = t.x + textW + pad;
+        const closeY = t.y - pad;
+        const closeRadius = 9 * invScale;
         ctx.fillStyle = '#FF3B30';
         ctx.beginPath();
-        ctx.arc(closeX, closeY, 8, 0, Math.PI * 2);
+        ctx.arc(closeX, closeY, closeRadius, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = '#FFFFFF';
-        ctx.lineWidth = 1.5;
+        ctx.lineWidth = 1.5 * invScale;
         ctx.stroke();
 
+        const crossHalf = 3.2 * invScale;
         ctx.strokeStyle = '#FFFFFF';
-        ctx.lineWidth = 1.8;
+        ctx.lineWidth = 1.8 * invScale;
         ctx.lineCap = 'round';
         ctx.beginPath();
-        ctx.moveTo(closeX - 3, closeY - 3);
-        ctx.lineTo(closeX + 3, closeY + 3);
-        ctx.moveTo(closeX + 3, closeY - 3);
-        ctx.lineTo(closeX - 3, closeY + 3);
+        ctx.moveTo(closeX - crossHalf, closeY - crossHalf);
+        ctx.lineTo(closeX + crossHalf, closeY + crossHalf);
+        ctx.moveTo(closeX + crossHalf, closeY - crossHalf);
+        ctx.lineTo(closeX - crossHalf, closeY + crossHalf);
         ctx.stroke();
       }
       ctx.restore();

@@ -3,16 +3,36 @@ import { cn } from '@/lib/utils';
 import {
   SFArrowUturnBackward,
   SFArrowUturnForward,
-  SFArrowClockwise,
-  SFArrowCounterclockwise,
   SFCheckmark,
   SFArrowDownToLine,
   SFSquareOnSquare,
   SFTrash,
   SFPhoto,
+  SFXmark,
 } from '@/components/ui/AppleIcon';
 import { formatFileSize } from '@/services/noteImageService';
-import { CloseButton } from '@/components/ui/close-button';
+
+const UUID_REGEX =
+  /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+const HEX_HASH_REGEX = /^[0-9a-f_-]{16,}$/i;
+const AUTO_GENERATED_NAME_REGEX =
+  /^(?:img|image|photo|note[-_]?img|attachment|upload|paste)[-_]?\d{8,}[a-z0-9_-]*$/i;
+
+function formatEditorTitle(imageName?: string): string {
+  const trimmed = imageName?.trim();
+  if (!trimmed) return 'Ảnh ghi chú';
+  const stem = trimmed.replace(/\.[^/.]+$/, '');
+  if (
+    !stem ||
+    UUID_REGEX.test(stem) ||
+    HEX_HASH_REGEX.test(stem) ||
+    AUTO_GENERATED_NAME_REGEX.test(stem) ||
+    (stem.length >= 24 && !/\s/.test(stem) && /^[a-z0-9_-]+$/i.test(stem) && /\d/.test(stem))
+  ) {
+    return 'Ảnh ghi chú';
+  }
+  return trimmed;
+}
 
 interface ImageEditorHeaderProps {
   imageName?: string;
@@ -22,13 +42,10 @@ interface ImageEditorHeaderProps {
   canUndo: boolean;
   canRedo: boolean;
   canReset: boolean;
-  hasSelectedAnnotation: boolean;
   isSaving: boolean;
   onUndo: () => void;
   onRedo: () => void;
-  onRotate: () => void;
   onResetOriginal: () => void;
-  onDeleteSelected: () => void;
   onClearAll: () => void;
   onCopy: () => void;
   onDownload: () => void;
@@ -39,6 +56,9 @@ interface ImageEditorHeaderProps {
 const SPRING_HEADER_BTN =
   'touch-manipulation transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-200 ease-spring hover:scale-[1.06] active:scale-[0.90] cursor-pointer';
 
+const HEADER_ACTION_BTN_CLASS =
+  'w-9 h-9 rounded-full items-center justify-center bg-white/10 hover:bg-white/20 text-white/90 hover:text-white border border-white/15 shadow-xs hover:shadow-[0_4px_14px_rgba(255,255,255,0.12)]';
+
 export const ImageEditorHeader: React.FC<ImageEditorHeaderProps> = React.memo(
   ({
     imageName,
@@ -48,19 +68,18 @@ export const ImageEditorHeader: React.FC<ImageEditorHeaderProps> = React.memo(
     canUndo,
     canRedo,
     canReset,
-    hasSelectedAnnotation,
     isSaving,
     onUndo,
     onRedo,
-    onRotate,
     onResetOriginal,
-    onDeleteSelected,
     onClearAll,
     onCopy,
     onDownload,
     onSave,
     onClose,
   }) => {
+    const displayTitle = formatEditorTitle(imageName);
+
     return (
       <header className="h-14 sm:h-16 grid grid-cols-3 items-center px-4 sm:px-6 border-b border-white/10 shrink-0 z-30">
         <div className="flex items-center gap-2.5 min-w-0 justify-self-start">
@@ -69,7 +88,7 @@ export const ImageEditorHeader: React.FC<ImageEditorHeaderProps> = React.memo(
           </div>
           <div className="min-w-0">
             <h3 className="text-[13.5px] font-semibold text-white truncate max-w-[180px] sm:max-w-xs">
-              Chỉnh sửa: {imageName || 'Hình ảnh'}
+              {displayTitle}
             </h3>
             <p className="text-[11px] text-white/60">
               {naturalSize.w} × {naturalSize.h}px • {imageSize ? formatFileSize(imageSize) : 'Ảnh ghi chú'} • {annotationCount} chú thích
@@ -108,20 +127,7 @@ export const ImageEditorHeader: React.FC<ImageEditorHeaderProps> = React.memo(
             <SFArrowUturnForward size={14} />
           </button>
 
-          <span className="w-[1px] h-4 bg-white/20 mx-0.5" />
-
-          <button
-            type="button"
-            onClick={onRotate}
-            aria-label="Xoay ảnh 90 độ"
-            className={cn(
-              'w-8 h-8 rounded-full flex items-center justify-center text-white/90 hover:text-white hover:bg-white/15',
-              SPRING_HEADER_BTN
-            )}
-            title="Xoay ảnh 90° (Phím R)"
-          >
-            <SFArrowClockwise size={14} />
-          </button>
+          <span className="w-px h-4 bg-white/20 mx-0.5" />
 
           <button
             type="button"
@@ -129,29 +135,14 @@ export const ImageEditorHeader: React.FC<ImageEditorHeaderProps> = React.memo(
             disabled={!canReset}
             aria-label="Khôi phục ảnh gốc"
             className={cn(
-              'w-8 h-8 rounded-full flex items-center justify-center text-white/90 hover:text-white hover:bg-white/15',
+              'h-8 px-2.5 rounded-full flex items-center justify-center text-[12px] font-medium text-white/90 hover:text-white hover:bg-white/15 whitespace-nowrap',
               SPRING_HEADER_BTN,
               !canReset && 'opacity-35 pointer-events-none'
             )}
             title="Khôi phục ảnh gốc ban đầu"
           >
-            <SFArrowCounterclockwise size={14} />
+            Ảnh gốc
           </button>
-
-          {hasSelectedAnnotation && (
-            <button
-              type="button"
-              onClick={onDeleteSelected}
-              aria-label="Xóa đối tượng đang chọn"
-              className={cn(
-                'w-8 h-8 rounded-full flex items-center justify-center text-red-400 hover:text-red-300 hover:bg-red-500/20',
-                SPRING_HEADER_BTN
-              )}
-              title="Xóa đối tượng đang chọn (Phím Del)"
-            >
-              <SFTrash size={14} />
-            </button>
-          )}
 
           <button
             type="button"
@@ -174,10 +165,7 @@ export const ImageEditorHeader: React.FC<ImageEditorHeaderProps> = React.memo(
             type="button"
             onClick={onCopy}
             aria-label="Sao chép ảnh đã chỉnh sửa"
-            className={cn(
-              'w-9 h-9 rounded-full hidden sm:flex items-center justify-center bg-white/10 hover:bg-white/20 text-white/90 hover:text-white border border-white/15 shadow-xs hover:shadow-[0_4px_14px_rgba(255,255,255,0.12)]',
-              SPRING_HEADER_BTN
-            )}
+            className={cn('hidden sm:flex', HEADER_ACTION_BTN_CLASS, SPRING_HEADER_BTN)}
             title="Sao chép ảnh đã chỉnh sửa (Clipboard)"
           >
             <SFSquareOnSquare size={15} />
@@ -187,10 +175,7 @@ export const ImageEditorHeader: React.FC<ImageEditorHeaderProps> = React.memo(
             type="button"
             onClick={onDownload}
             aria-label="Tải ảnh về máy"
-            className={cn(
-              'w-9 h-9 rounded-full hidden sm:flex items-center justify-center bg-white/10 hover:bg-white/20 text-white/90 hover:text-white border border-white/15 shadow-xs hover:shadow-[0_4px_14px_rgba(255,255,255,0.12)]',
-              SPRING_HEADER_BTN
-            )}
+            className={cn('hidden sm:flex', HEADER_ACTION_BTN_CLASS, SPRING_HEADER_BTN)}
             title="Tải ảnh về máy"
           >
             <SFArrowDownToLine size={15} />
@@ -202,7 +187,7 @@ export const ImageEditorHeader: React.FC<ImageEditorHeaderProps> = React.memo(
             disabled={isSaving}
             aria-label={isSaving ? 'Đang lưu ảnh' : 'Lưu ảnh đã chỉnh sửa'}
             className={cn(
-              'w-9 h-9 rounded-full flex items-center justify-center text-white bg-[#007AFF] hover:bg-[#0066D6] shadow-[0_4px_16px_rgba(0,122,255,0.42),inset_0_1px_0.5px_rgba(255,255,255,0.35)] hover:shadow-[0_6px_20px_rgba(0,122,255,0.55),inset_0_1px_0.5px_rgba(255,255,255,0.4)] disabled:opacity-50 disabled:pointer-events-none',
+              'w-9 h-9 rounded-full flex items-center justify-center text-white bg-[#007AFF] hover:bg-[#0066D6] border border-white/15 shadow-[0_4px_16px_rgba(0,122,255,0.42),inset_0_1px_0.5px_rgba(255,255,255,0.35)] hover:shadow-[0_6px_20px_rgba(0,122,255,0.55),inset_0_1px_0.5px_rgba(255,255,255,0.4)] disabled:opacity-50 disabled:pointer-events-none',
               SPRING_HEADER_BTN
             )}
             title={isSaving ? 'Đang lưu...' : 'Lưu ảnh (Ctrl+S)'}
@@ -214,12 +199,15 @@ export const ImageEditorHeader: React.FC<ImageEditorHeaderProps> = React.memo(
             )}
           </button>
 
-          <CloseButton
+          <button
+            type="button"
             onClick={onClose}
-            size="md"
-            className="bg-white/10 hover:bg-white/20 active:bg-white/30 text-white/80 hover:text-white touch-manipulation transition-[transform,background-color,color] duration-200 ease-spring hover:scale-[1.06] active:scale-[0.90]"
+            aria-label="Đóng trình sửa ảnh"
+            className={cn('flex', HEADER_ACTION_BTN_CLASS, SPRING_HEADER_BTN)}
             title="Đóng trình sửa ảnh (Esc)"
-          />
+          >
+            <SFXmark size={14} />
+          </button>
         </div>
       </header>
     );
