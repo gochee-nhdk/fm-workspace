@@ -16,7 +16,6 @@
 import { STORES, idbGetAll, idbPut } from './storage/indexedDb';
 import { noteService } from './noteService';
 import { cryptoService } from './cryptoService';
-import { api } from '@/lib/api';
 import { sanitizeUrl } from '@/lib/utils';
 import { useNoteStore } from '@/stores/note-store';
 import DOMPurify from 'dompurify';
@@ -41,27 +40,46 @@ import type { StoredAttachment } from './attachmentService';
 // CONSTANTS
 // ──────────────────────────────────────────────
 const MAX_IMPORT_BYTES = 50 * 1024 * 1024; // 50 MB
-const MAX_CLOUD_SYNC_BYTES = 4.2 * 1024 * 1024; // Safe ceiling below Vercel Hobby 4.5 MB limit
+const MAX_JSON_DEPTH = 20;
 const BACKUP_FILE_EXT = '.fmbackup';
 const BACKUP_MIME = 'application/json';
+const DANGEROUS_PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const ALLOWED_THEMES = new Set(['light', 'dark', 'system']);
 
-async function compressPayloadGzipBase64(text: string): Promise<string | null> {
-  if (typeof CompressionStream === 'undefined') return null;
-  try {
-    const stream = new Blob([text], { type: 'text/plain' })
-      .stream()
-      .pipeThrough(new CompressionStream('gzip'));
-    const buf = await new Response(stream).arrayBuffer();
-    const bytes = new Uint8Array(buf);
-    let binary = '';
-    const chunkSize = 0x8000;
-    for (let i = 0; i < bytes.length; i += chunkSize) {
-      binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
-    }
-    return btoa(binary);
-  } catch (_) {
-    return null;
+function assertSafeJsonDepth(value: unknown, depth = 0): void {
+  if (depth > MAX_JSON_DEPTH) {
+    throw new Error('Cấu trúc dữ liệu JSON quá sâu hoặc không hợp lệ.');
   }
+  if (!value || typeof value !== 'object') return;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      assertSafeJsonDepth(item, depth + 1);
+    }
+    return;
+  }
+  for (const key of Object.keys(value as Record<string, unknown>)) {
+    assertSafeJsonDepth((value as Record<string, unknown>)[key], depth + 1);
+  }
+}
+
+export function safeJsonParse<T = unknown>(raw: string): T {
+  const parsed = JSON.parse(raw, (key, value) => {
+    if (DANGEROUS_PROTO_KEYS.has(key)) return undefined;
+    return value;
+  });
+  assertSafeJsonDepth(parsed);
+  return parsed as T;
+}
+
+function constantTimeEqual(a: string, b: string): boolean {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) {
+    return false;
+  }
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
 }
 
 // ──────────────────────────────────────────────
@@ -73,6 +91,38 @@ async function sha256Hex(text: string): Promise<string> {
   const hashBuffer = await crypto.subtle.digest('SHA-256', data);
   const hashArray = Array.from(new Uint8Array(hashBuffer));
   return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function decodeHtmlEntitiesForSchemeCheck(raw: string): string {
+  return raw
+    .replace(/&#x([0-9a-f]+);?/gi, (_, hex) => {
+      const code = parseInt(hex, 16);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&#(\d+);?/g, (_, dec) => {
+      const code = parseInt(dec, 10);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+    })
+    .replace(/[\u0000-\u0020\u007F-\u009F\u200B-\u200D\uFEFF]+/g, '')
+    .toLowerCase();
+}
+
+function isDangerousUriValue(rawVal: string): boolean {
+  const normalized = decodeHtmlEntitiesForSchemeCheck(rawVal);
+  if (!normalized) return false;
+  if (
+    normalized.startsWith('javascript:') ||
+    normalized.startsWith('vbscript:') ||
+    normalized.startsWith('file:') ||
+    normalized.startsWith('blob:')
+  ) {
+    return true;
+  }
+  if (normalized.startsWith('data:')) {
+    // Only allow safe raster image data URIs (explicitly disallow data:image/svg+xml and data:text/html)
+    return !/^data:image\/(?:png|jpeg|jpg|gif|webp);base64,/i.test(normalized);
+  }
+  return false;
 }
 
 // ──────────────────────────────────────────────
@@ -104,44 +154,65 @@ export function sanitizeNoteHTML(dirty: string): string {
           ALLOWED_ATTR: [
             'href', 'target', 'rel', 'src', 'alt', 'title', 'class', 'style', 'width', 'height',
             'contenteditable', 'data-media-type', 'data-checked', 'data-id', 'data-url', 'data-name', 'data-size',
-            'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'fill', 'viewBox', 'type'
+            'data-file-id', 'data-file-url', 'data-file-name', 'data-file-ext', 'data-file-size', 'download',
+            'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'fill', 'viewBox', 'type',
+            'x1', 'y1', 'x2', 'y2', 'd', 'cx', 'cy', 'r', 'x', 'y', 'rx', 'ry', 'points'
           ],
           ALLOW_DATA_ATTR: true,
-          FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'form', 'input', 'base', 'meta', 'link'],
-          FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover', 'onfocus', 'onblur', 'formaction'],
+          FORBID_TAGS: [
+            'script', 'style', 'iframe', 'object', 'embed', 'form', 'input', 'select', 'textarea',
+            'base', 'meta', 'link', 'frame', 'frameset', 'applet', 'template', 'noscript', 'marquee',
+            'math', 'mtext', 'mglyph', 'malignmark', 'annotation-xml',
+            'foreignobject', 'animate', 'animatetransform', 'animatemotion', 'set', 'use', 'handler', 'discard', 'feimage'
+          ],
+          FORBID_ATTR: [
+            'onerror', 'onload', 'onclick', 'onmouseover', 'onfocus', 'onblur', 'onbegin', 'onend',
+            'onanimationstart', 'ontoggle', 'formaction', 'srcdoc', 'xlink:href', 'dynsrc', 'lowsrc'
+          ],
         });
       }
     } catch (_) {}
   }
 
-  // 2. Headless/Server regex sanitizer pass to guarantee 100% defense even without DOM
-  // Strip <script> and <style>
-  clean = clean.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
-  clean = clean.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
+  // 2. Headless/Defense-in-depth sanitizer pass to guarantee 100% defense even without DOM
+  // Strip dangerous block tags including their inner contents
+  clean = clean.replace(/<(script|style|math|foreignobject|noscript|template|iframe|object|applet)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
 
-  // Strip dangerous tags
+  // Strip any remaining dangerous opening/closing/self-closing tags (HTML, SVG animation/use, MathML)
   clean = clean.replace(
-    /<\/?(?:script|style|iframe|object|embed|form|input|select|textarea|base|meta|link|frame|frameset|applet)\b[^>]*>/gi,
+    /<\/?(?:script|style|iframe|object|embed|form|input|select|textarea|base|meta|link|frame|frameset|applet|template|noscript|marquee|math|mtext|mglyph|malignmark|annotation-xml|foreignobject|animate|animatetransform|animatemotion|set|use|handler|discard|feimage)\b[^>]*>/gi,
     ''
   );
 
-  // Strip all on* attributes
-  clean = clean.replace(/\s+on\w+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*)/gi, '');
-
-  // Strip javascript: and vbscript: in href/src
+  // Strip all on* event handler attributes and dangerous attributes (srcdoc, xlink:href, formaction, dynsrc, lowsrc)
   clean = clean.replace(
-    /(href|src|action|formaction|xlink:href)\s*=\s*["']?\s*(?:javascript|vbscript|data(?!:image\/[a-z0-9+.-]+;base64))[^"'\s>]*/gi,
-    '$1=""'
+    /\s+(?:on[a-z0-9_-]+|srcdoc|xlink:href|formaction|dynsrc|lowsrc)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*)/gi,
+    ''
   );
 
-  // Strip non-image data: URIs
+  // Inspect and neutralize dangerous URI schemes in href/src/action (handles entity encoding, whitespace, data:image/svg+xml)
   clean = clean.replace(
-    /src\s*=\s*["']data:(?!image\/(?:png|jpeg|jpg|gif|webp|svg\+xml))[^"']*["']/gi,
-    'src=""'
+    /\b(href|src|action)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi,
+    (fullMatch, attrName: string, dq?: string, sq?: string, uq?: string) => {
+      const rawVal = dq ?? sq ?? uq ?? '';
+      if (isDangerousUriValue(rawVal)) {
+        return `${attrName}=""`;
+      }
+      return fullMatch;
+    }
   );
 
-  // Strip CSS expression()
-  clean = clean.replace(/style\s*=\s*["'][^"']*expression\s*\([^"']*/gi, 'style=""');
+  // Strip dangerous CSS constructs inside style attributes (expression, url(), -moz-binding, behavior, @import, javascript:)
+  clean = clean.replace(
+    /\bstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/gi,
+    (fullMatch, dq?: string, sq?: string) => {
+      const styleVal = dq ?? sq ?? '';
+      if (/(?:expression\s*\(|url\s*\(|-moz-binding|behavior\s*:|@import|javascript\s*:)/i.test(styleVal)) {
+        return 'style=""';
+      }
+      return fullMatch;
+    }
+  );
 
   return clean;
 }
@@ -322,14 +393,22 @@ async function validateBackupFile(file: File): Promise<BackupValidationResult> {
 
   let parsed: FMBackupFile;
   try {
-    parsed = JSON.parse(raw) as FMBackupFile;
+    parsed = safeJsonParse<FMBackupFile>(raw);
   } catch (_) {
     return { valid: false, error: 'File JSON bị lỗi hoặc không hoàn chỉnh.' };
   }
 
   // Guard 4: check required header fields
   const h = parsed?.header;
-  if (!h || h.appName !== FM_BACKUP_APP_NAME || !h.version || !h.checksum || !h.exportedAt) {
+  if (
+    !h ||
+    typeof h !== 'object' ||
+    h.appName !== FM_BACKUP_APP_NAME ||
+    !h.version ||
+    typeof h.checksum !== 'string' ||
+    !/^[a-f0-9]{64}$/i.test(h.checksum) ||
+    !h.exportedAt
+  ) {
     return { valid: false, error: 'File không phải backup hợp lệ của FM Workspace.' };
   }
 
@@ -342,13 +421,13 @@ async function validateBackupFile(file: File): Promise<BackupValidationResult> {
     };
   }
 
-  // Guard 6: checksum integrity
+  // Guard 6: checksum integrity (constant-time SHA-256 comparison)
   if (!parsed.payload || typeof parsed.payload !== 'string') {
     return { valid: false, error: 'File backup không có dữ liệu payload.' };
   }
 
   const computedChecksum = await sha256Hex(parsed.payload);
-  if (computedChecksum !== h.checksum) {
+  if (!constantTimeEqual(computedChecksum.toLowerCase(), h.checksum.toLowerCase())) {
     return {
       valid: false,
       error: 'Checksum không khớp — file có thể đã bị chỉnh sửa hoặc hỏng. Import bị từ chối để bảo vệ dữ liệu.',
@@ -390,11 +469,11 @@ async function importFullBackup(
     return result;
   }
 
-  // ── Step 2: Parse payload
+  // ── Step 2: Parse payload (prototype-pollution & depth protected)
   let payload: FMBackupPayload;
   try {
     const raw = await file.text();
-    const backupFile = JSON.parse(raw) as FMBackupFile;
+    const backupFile = safeJsonParse<FMBackupFile>(raw);
 
     // Check if backup is encrypted
     if (backupFile.header.encrypted) {
@@ -403,15 +482,18 @@ async function importFullBackup(
         return result;
       }
       try {
-        const encPackage = JSON.parse(backupFile.payload);
+        const encPackage = safeJsonParse<any>(backupFile.payload);
         const decryptedStr = await cryptoService.decrypt(encPackage, options.passphrase.trim());
-        payload = JSON.parse(decryptedStr) as FMBackupPayload;
+        payload = safeJsonParse<FMBackupPayload>(decryptedStr);
       } catch (decErr: any) {
         result.errors.push(decErr.message || 'Mật khẩu giải mã không chính xác.');
         return result;
       }
     } else {
-      payload = JSON.parse(backupFile.payload) as FMBackupPayload;
+      payload = safeJsonParse<FMBackupPayload>(backupFile.payload);
+    }
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      throw new Error('Invalid backup payload structure');
     }
   } catch (_) {
     result.errors.push('Không thể giải mã payload từ file backup.');
@@ -452,7 +534,8 @@ async function importFullBackup(
 
   // ── Step 4: Import Links
   progress('Đang nhập Links...');
-  for (const link of payload.links ?? []) {
+  for (const link of Array.isArray(payload.links) ? payload.links : []) {
+    if (!link || typeof link !== 'object') continue;
     try {
       const safeLinkUrl = link.link ? sanitizeUrl(link.link) : '';
       const cleanLink: LinkItem = { ...link, link: safeLinkUrl };
@@ -479,7 +562,8 @@ async function importFullBackup(
 
   // ── Step 5: Import Accounts
   progress('Đang nhập Tài khoản...');
-  for (const acc of payload.accounts ?? []) {
+  for (const acc of Array.isArray(payload.accounts) ? payload.accounts : []) {
+    if (!acc || typeof acc !== 'object') continue;
     try {
       const safeAccLink = acc.link ? sanitizeUrl(acc.link) : '';
       const cleanAcc: AccountItem = { ...acc, link: safeAccLink };
@@ -509,7 +593,8 @@ async function importFullBackup(
 
   // ── Step 6: Import Stores
   progress('Đang nhập Cửa hàng...');
-  for (const store of payload.stores ?? []) {
+  for (const store of Array.isArray(payload.stores) ? payload.stores : []) {
+    if (!store || typeof store !== 'object') continue;
     try {
       const safeMapsUrl = store.googleMaps ? sanitizeUrl(store.googleMaps) : '';
       const cleanStore: StoreItem = { ...store, googleMaps: safeMapsUrl };
@@ -533,11 +618,13 @@ async function importFullBackup(
 
   // ── Step 7: Import Notes & To-dos (Checklists)
   progress('Đang nhập Ghi chú & Danh sách việc cần làm (To-do)...');
-  for (const note of payload.notes ?? []) {
+  for (const note of Array.isArray(payload.notes) ? payload.notes : []) {
+    if (!note || typeof note !== 'object') continue;
     try {
       const isChecklist = note.noteType === 'checklist';
-      const cleanContent = isChecklist ? (note.content || '<p><br></p>') : sanitizeNoteHTML(note.content || '');
-      const cleanChecklist = note.checklistContent || '';
+      // Always sanitize note HTML regardless of noteType to prevent checklist-mode XSS bypass
+      const cleanContent = sanitizeNoteHTML(note.content || (isChecklist ? '<p><br></p>' : '')) || (isChecklist ? '<p><br></p>' : '');
+      const cleanChecklist = typeof note.checklistContent === 'string' ? note.checklistContent : '';
 
       const dup = existingNotes.find((e) => e.id === note.id);
       if (dup) {
@@ -587,9 +674,11 @@ async function importFullBackup(
   // ── Step 8: Import Attachments (base64 → Blob) with BUG-012 SHA-256 deduplication
   progress('Đang nhập Tệp đính kèm...');
   const importedAttachmentHashes = new Set<string>();
-  for (const att of payload.attachments ?? []) {
+  for (const att of Array.isArray(payload.attachments) ? payload.attachments : []) {
+    if (!att || typeof att !== 'object' || typeof att.dataBase64 !== 'string' || !att.dataBase64) continue;
     try {
-      const hash = att.hash || (await sha256Hex(att.dataBase64));
+      // Always recompute SHA-256 from actual dataBase64 instead of trusting a potentially forged hash
+      const hash = await sha256Hex(att.dataBase64);
       if (importedAttachmentHashes.has(hash)) {
         result.skipped++;
         continue;
@@ -627,11 +716,11 @@ async function importFullBackup(
 
   // Note: If an older backup has poOrders/poFolders, they are safely ignored
 
-  // ── Step 9: Restore settings (opt-in only)
-  if (restoreSettings && payload.settings?.theme) {
+  // ── Step 9: Restore settings (opt-in only, allowlisted theme values)
+  if (restoreSettings && typeof payload.settings?.theme === 'string' && ALLOWED_THEMES.has(payload.settings.theme)) {
     try {
       const uiPref = localStorage.getItem('fm-ui-preferences');
-      const current = uiPref ? JSON.parse(uiPref) : { state: {}, version: 0 };
+      const current = uiPref ? safeJsonParse<any>(uiPref) : { state: {}, version: 0 };
       current.state = { ...current.state, theme: payload.settings.theme };
       localStorage.setItem('fm-ui-preferences', JSON.stringify(current));
     } catch (_) {

@@ -316,38 +316,18 @@ export const AppShell: React.FC = () => {
         </nav>
 
         {/* Sidebar Bottom Controls */}
-        <div className="p-3 border-t border-black/[0.06] dark:border-white/10 space-y-2 shrink-0 bg-white/40 dark:bg-[#1E1E1E]/40 backdrop-blur-xl">
+        <div className="p-3 border-t border-black/[0.06] dark:border-white/10 shrink-0 bg-white/45 dark:bg-[#1E1E1E]/45">
           <button
+            type="button"
             onClick={() => setImportModalOpen(true)}
             title={isSidebarCollapsed ? 'Import / Export Excel' : undefined}
             className={`flex items-center ${
               isSidebarCollapsed ? 'justify-center w-11 h-11 aspect-square shrink-0 mx-auto px-0' : 'w-full gap-3 px-4 py-2.5'
-            } rounded-full text-[13px] font-medium text-[#0088FF] dark:text-[#0091FF] liquid-lens-pill hover:!bg-white/80 dark:hover:!bg-white/[0.14] transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-200 active:scale-[0.98] cursor-pointer`}
+            } rounded-full text-[13px] font-medium text-[#0088FF] dark:text-[#0091FF] liquid-lens-pill hover:!bg-white/80 dark:hover:!bg-white/[0.14] transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-180 ease-spring active:scale-[0.97] touch-manipulation cursor-pointer`}
           >
             <SFTablecells size={16} className="shrink-0 text-[#0088FF] dark:text-[#0091FF]" />
             {!isSidebarCollapsed && <span>Import / Export Excel</span>}
           </button>
-
-          {/* Privacy status pill */}
-          <div
-            className={`pt-1 px-2 flex items-center ${
-              isSidebarCollapsed ? 'justify-center' : 'justify-between'
-            } text-[11px] text-[#7a7a7a]`}
-          >
-            <button
-              type="button"
-              onClick={() => navigate('/settings')}
-              className="flex items-center gap-1.5 cursor-pointer hover:opacity-80 transition-opacity text-left"
-              title="Chế độ Local-First (Lưu cục bộ & Xuất/Nhập .fmbackup) — Nhấp để sao lưu"
-            >
-              <span className="w-2 rounded-full aspect-square shadow-xs shrink-0 bg-emerald-500 shadow-emerald-500/40" />
-              {!isSidebarCollapsed && (
-                <span className="text-[11px] font-medium text-[#7a7a7a] dark:text-[#a1a1a6] truncate">
-                  Local-First (Cục bộ)
-                </span>
-              )}
-            </button>
-          </div>
         </div>
       </aside>
 
@@ -358,8 +338,8 @@ export const AppShell: React.FC = () => {
           className={cn(
             "min-h-[calc(3.75rem+env(safe-area-inset-top,0px))] pt-[env(safe-area-inset-top,0px)] shrink-0 px-3 sm:px-6 border-b flex items-center justify-between z-20 transition-[background-color,border-color,box-shadow] duration-200 ease-out",
             isScrolled
-              ? "bg-white/85 dark:bg-[#16161c]/85 backdrop-blur-2xl border-black/[0.08] dark:border-white/10 shadow-[0_4px_20px_-2px_rgba(0,0,0,0.06),inset_0_-0.5px_0_rgba(255,255,255,0.1)] dark:shadow-[0_4px_20px_-2px_rgba(0,0,0,0.35),inset_0_-0.5px_0_rgba(255,255,255,0.05)]"
-              : "bg-white/60 dark:bg-[#16161c]/60 backdrop-blur-xl border-black/[0.04] dark:border-white/[0.06]"
+              ? "bg-white/88 dark:bg-[#16161c]/88 backdrop-blur-xl border-black/[0.08] dark:border-white/10 shadow-[0_4px_20px_-2px_rgba(0,0,0,0.06),inset_0_-0.5px_0_rgba(255,255,255,0.1)] dark:shadow-[0_4px_20px_-2px_rgba(0,0,0,0.35),inset_0_-0.5px_0_rgba(255,255,255,0.05)]"
+              : "bg-white/65 dark:bg-[#16161c]/65 backdrop-blur-lg border-black/[0.04] dark:border-white/[0.06]"
           )}
         >
           <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
@@ -387,15 +367,6 @@ export const AppShell: React.FC = () => {
               <h2 className="text-[14px] sm:text-[16px] font-bold text-[#1d1d1f] dark:text-white tracking-tight truncate">
                 {pageTitle}
               </h2>
-              <button
-                type="button"
-                onClick={() => navigate('/settings')}
-                className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border transition-[transform,opacity,background-color,border-color] duration-150 active:scale-95 cursor-pointer shrink-0 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/25 hover:bg-emerald-500/15"
-                title="Chế độ Local-First — Nhấp để xuất / nhập dữ liệu sao lưu"
-              >
-                <span className="w-1.5 h-1.5 rounded-full shrink-0 bg-emerald-500" />
-                <span>Local-First</span>
-              </button>
             </div>
           </div>
 
@@ -501,7 +472,7 @@ export const AppShell: React.FC = () => {
             />
             <div
               className={cn(
-                "fixed inset-y-0 left-0 w-[285px] max-w-[85vw] pt-[max(1rem,env(safe-area-inset-top,0px))] pb-[max(1rem,env(safe-area-inset-bottom,0px))] pl-[max(0.75rem,env(safe-area-inset-left,0px))] vision-glass-sidebar !bg-white/95 dark:!bg-[#16161c]/95 backdrop-blur-2xl shadow-2xl flex flex-col z-10 border-r border-black/[0.08] dark:border-white/10 select-none will-change-[transform] [transform:translateZ(0)]",
+                "fixed inset-y-0 left-0 w-[285px] max-w-[85vw] pt-[max(1rem,env(safe-area-inset-top,0px))] pb-[max(1rem,env(safe-area-inset-bottom,0px))] pl-[max(0.75rem,env(safe-area-inset-left,0px))] bg-white/96 dark:bg-[#16161c]/96 shadow-2xl flex flex-col z-10 border-r border-black/[0.08] dark:border-white/10 select-none will-change-[transform] [transform:translateZ(0)]",
                 isMobileMenuClosing ? "apple-drawer-exit pointer-events-none" : "apple-drawer-enter pointer-events-auto"
               )}
             >
@@ -578,34 +549,18 @@ export const AppShell: React.FC = () => {
               </nav>
 
               {/* Sidebar Bottom Controls - Exact 1:1 Desktop Match */}
-              <div className="p-3 border-t border-black/[0.06] dark:border-white/10 space-y-2 shrink-0 bg-white/40 dark:bg-[#1E1E1E]/40 backdrop-blur-xl">
+              <div className="p-3 border-t border-black/[0.06] dark:border-white/10 shrink-0 bg-white/45 dark:bg-[#1E1E1E]/45">
                 <button
+                  type="button"
                   onClick={() => {
                     handleCloseMobileMenu();
                     setImportModalOpen(true);
                   }}
-                  className="w-full flex items-center gap-3 px-4 py-2.5 rounded-full text-[13px] font-medium text-[#0088FF] dark:text-[#0091FF] liquid-lens-pill hover:!bg-white/80 dark:hover:!bg-white/[0.14] transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-200 active:scale-[0.98] cursor-pointer"
+                  className="w-full flex items-center gap-3 px-4 py-2.5 rounded-full text-[13px] font-medium text-[#0088FF] dark:text-[#0091FF] liquid-lens-pill hover:!bg-white/80 dark:hover:!bg-white/[0.14] transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-180 ease-spring active:scale-[0.97] touch-manipulation cursor-pointer"
                 >
                   <SFTablecells size={16} className="shrink-0 text-[#0088FF] dark:text-[#0091FF]" />
                   <span>Import / Export Excel</span>
                 </button>
-
-                <div className="pt-1 px-2 flex items-center justify-between text-[11px] text-[#555558] dark:text-[#a1a1a6]">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      handleCloseMobileMenu();
-                      navigate('/settings');
-                    }}
-                    className="flex items-center gap-1.5 cursor-pointer hover:opacity-80 transition-opacity text-left min-w-0"
-                    title="Chế độ Local-First (Lưu cục bộ & Xuất/Nhập .fmbackup) — Nhấp để sao lưu"
-                  >
-                    <span className="w-2 rounded-full aspect-square shadow-xs shrink-0 bg-emerald-500 shadow-emerald-500/40" />
-                    <span className="text-[11px] font-medium text-[#555558] dark:text-[#a1a1a6] truncate">
-                      Local-First (Cục bộ)
-                    </span>
-                  </button>
-                </div>
               </div>
             </div>
           </div>,

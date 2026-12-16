@@ -17,6 +17,7 @@ export interface LiveTextOverlayProps {
   imageId: string;
   imageUrl: string;
   enabled: boolean; // true = selectable text layer active; false = pointer-events-none (for pan/zoom)
+  retryToken?: number;
   onStatusChange?: (status: LiveTextStatus) => void;
 }
 
@@ -42,6 +43,36 @@ function clampScaleX(scale: number): number {
   return Math.min(2.5, Math.max(0.35, scale));
 }
 
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (!text) return false;
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fallback to execCommand below
+    }
+  }
+  if (typeof document === 'undefined') return false;
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.top = '-9999px';
+    textarea.style.left = '-9999px';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.focus();
+    textarea.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 const LIVE_TEXT_SCOPED_STYLES = `
 .fm-live-text-layer {
   user-select: text;
@@ -58,54 +89,13 @@ const LIVE_TEXT_SCOPED_STYLES = `
   background: rgba(0, 122, 255, 0.36);
   color: transparent;
 }
-
-@keyframes fmLiveTextScanSweep {
-  0% {
-    opacity: 0;
-    transform: translate3d(0, -18%, 0);
-  }
-  12% {
-    opacity: 1;
-  }
-  88% {
-    opacity: 0.9;
-  }
-  100% {
-    opacity: 0;
-    transform: translate3d(0, 118%, 0);
-  }
-}
-
-@keyframes fmLiveTextReadyPulse {
-  0% {
-    opacity: 0;
-    box-shadow: inset 0 0 0 1.5px rgba(0, 122, 255, 0), inset 0 0 24px rgba(0, 122, 255, 0);
-  }
-  35% {
-    opacity: 1;
-    box-shadow: inset 0 0 0 1.5px rgba(0, 122, 255, 0.55), inset 0 0 28px rgba(0, 122, 255, 0.16);
-  }
-  100% {
-    opacity: 0;
-    box-shadow: inset 0 0 0 1.5px rgba(0, 122, 255, 0), inset 0 0 24px rgba(0, 122, 255, 0);
-  }
-}
-
-.fm-live-text-scan-beam {
-  animation: fmLiveTextScanSweep 1.35s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-  will-change: transform, opacity;
-}
-
-.fm-live-text-ready-pulse {
-  animation: fmLiveTextReadyPulse 520ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
-  will-change: opacity;
-}
 `;
 
 export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
   imageId,
   imageUrl,
   enabled,
+  retryToken = 0,
   onStatusChange,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -118,7 +108,6 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
     fullText: '',
     lineCount: 0,
   });
-  const [showReadyPulse, setShowReadyPulse] = useState(false);
   const [overlaySize, setOverlaySize] = useState<{ width: number; height: number }>({
     width: 0,
     height: 0,
@@ -150,33 +139,23 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
     return () => observer.disconnect();
   }, []);
 
-  // Run Live Text OCR automatically whenever imageId or imageUrl changes
+  // Run Live Text OCR silently in the background whenever imageId, imageUrl, or retryToken changes
   useEffect(() => {
     if (!imageUrl) {
       setResult(null);
-      setShowReadyPulse(false);
       emitStatus({ state: 'idle', fullText: '', lineCount: 0 });
       return;
     }
 
     const controller = new AbortController();
     let latestResult: LiveTextResult | null = null;
-    let pulseTimer: number | null = null;
 
     setResult(null);
-    setShowReadyPulse(false);
     emitStatus({ state: 'scanning', fullText: '', lineCount: 0 });
-
-    const triggerReadyPulse = () => {
-      setShowReadyPulse(true);
-      if (pulseTimer !== null) window.clearTimeout(pulseTimer);
-      pulseTimer = window.setTimeout(() => {
-        setShowReadyPulse(false);
-      }, 560);
-    };
 
     void recognizeImageLiveText(imageId, imageUrl, {
       signal: controller.signal,
+      forceRefresh: retryToken > 0,
       onRawResult: (raw) => {
         if (controller.signal.aborted) return;
         latestResult = raw;
@@ -189,7 +168,6 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
             fullText: raw.fullText,
             lineCount: raw.lines.length,
           });
-          triggerReadyPulse();
         }
       },
       onRefiningStart: () => {
@@ -234,9 +212,8 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
 
     return () => {
       controller.abort();
-      if (pulseTimer !== null) window.clearTimeout(pulseTimer);
     };
-  }, [imageId, imageUrl]);
+  }, [imageId, imageUrl, retryToken]);
 
   // Keyboard shortcut: Ctrl+Shift+C / Cmd+Shift+C copies fullText
   useEffect(() => {
@@ -246,16 +223,13 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
         if (!text) return;
         e.preventDefault();
         e.stopPropagation();
-        if (navigator.clipboard?.writeText) {
-          void navigator.clipboard
-            .writeText(text)
-            .then(() => {
-              toast.success('Đã sao chép toàn bộ chữ từ ảnh');
-            })
-            .catch(() => {
-              toast.error('Không thể sao chép văn bản.');
-            });
-        }
+        void copyTextToClipboard(text).then((ok) => {
+          if (ok) {
+            toast.success('Đã sao chép toàn bộ chữ từ ảnh', { id: 'live-text-copy' });
+          } else {
+            toast.error('Không thể sao chép văn bản.');
+          }
+        });
       }
     };
 
@@ -338,6 +312,9 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
       onClick={(e) => {
         if (isInteractive) e.stopPropagation();
       }}
+      onDoubleClick={(e) => {
+        if (isInteractive) e.stopPropagation();
+      }}
       className={
         isInteractive
           ? 'fm-live-text-layer absolute inset-0 overflow-hidden pointer-events-auto cursor-text z-10'
@@ -345,31 +322,6 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
       }
     >
       <style>{LIVE_TEXT_SCOPED_STYLES}</style>
-
-      {/* One-shot GPU scan shimmer while OCR is scanning */}
-      {status.state === 'scanning' && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 overflow-hidden"
-        >
-          <div
-            className="fm-live-text-scan-beam absolute inset-x-0 top-0 h-[28%]"
-            style={{
-              background:
-                'linear-gradient(180deg, rgba(0, 122, 255, 0) 0%, rgba(0, 122, 255, 0.16) 55%, rgba(120, 195, 255, 0.36) 92%, rgba(255, 255, 255, 0.65) 100%)',
-              borderBottom: '1.5px solid rgba(120, 195, 255, 0.75)',
-            }}
-          />
-        </div>
-      )}
-
-      {/* Subtle ready pulse when text becomes selectable */}
-      {showReadyPulse && (
-        <div
-          aria-hidden="true"
-          className="fm-live-text-ready-pulse pointer-events-none absolute inset-0 rounded-[inherit]"
-        />
-      )}
 
       {/* Transparent selectable text layer */}
       {hasText &&

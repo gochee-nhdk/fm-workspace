@@ -6,11 +6,21 @@ const {
   sendError,
   parseZodError,
   escapeHtml,
+  containsHeaderInjection,
   sanitizeHeaderValue,
   checkRateLimit,
 } = require('../lib/http');
 
 const ALLOWED_SMTP_PORTS = new Set([25, 465, 587, 2525]);
+
+const noHeaderInjectionString = (maxLen, label) =>
+  z
+    .string()
+    .max(maxLen)
+    .refine(
+      (val) => !containsHeaderInjection(val),
+      `${label} chứa ký tự điều khiển dòng không hợp lệ`
+    );
 
 const smtpPortSchema = z.coerce
   .number()
@@ -22,64 +32,165 @@ const smtpHostSchema = z
   .trim()
   .max(254)
   .refine(
-    (h) => !h || /^[a-zA-Z0-9.-]+$/.test(h),
+    (h) => !h || (/^[a-zA-Z0-9.-]+$/.test(h) && !h.includes('..') && !h.startsWith('-') && !h.endsWith('-')),
     'Tên máy chủ SMTP chứa ký tự không hợp lệ'
   );
 
 const verifySmtpSchema = z.object({
-  user: z.string().trim().email('Email SMTP không hợp lệ').max(254),
+  user: noHeaderInjectionString(254, 'Email SMTP').pipe(z.string().trim().email('Email SMTP không hợp lệ')),
   pass: z.string().min(1, 'Vui lòng cung cấp Mật khẩu ứng dụng (Google App Password).').max(200),
   host: smtpHostSchema.optional(),
   port: smtpPortSchema.optional(),
-  senderName: z.string().trim().max(150).optional(),
+  senderName: noHeaderInjectionString(150, 'Tên người gửi').transform((s) => s.trim()).optional(),
 });
 
 const sendEmailSchema = z.object({
-  to: z.string().trim().email('Địa chỉ email người nhận không hợp lệ').max(254),
-  subject: z.string().trim().max(500).optional(),
+  to: noHeaderInjectionString(254, 'Email người nhận').pipe(z.string().trim().email('Địa chỉ email người nhận không hợp lệ')),
+  subject: noHeaderInjectionString(500, 'Tiêu đề email').transform((s) => s.trim()).optional(),
   content: z.string().max(50000).optional(),
   noteTitle: z.string().max(500).optional(),
   taskText: z.string().max(5000).optional(),
   smtpConfig: z
     .object({
-      user: z.string().trim().email().max(254),
+      user: noHeaderInjectionString(254, 'Email SMTP').pipe(z.string().trim().email()),
       pass: z.string().min(1).max(200),
       host: smtpHostSchema.optional(),
       port: smtpPortSchema.optional(),
-      senderName: z.string().trim().max(150).optional(),
+      senderName: noHeaderInjectionString(150, 'Tên người gửi').transform((s) => s.trim()).optional(),
     })
     .optional(),
 });
 
+function isPrivateOrReservedIPv4Octets(a, b, c, d) {
+  if (
+    !Number.isInteger(a) || !Number.isInteger(b) || !Number.isInteger(c) || !Number.isInteger(d) ||
+    a < 0 || a > 255 || b < 0 || b > 255 || c < 0 || c > 255 || d < 0 || d > 255
+  ) {
+    return true;
+  }
+  if (a === 0) return true; // 0.0.0.0/8 (This network)
+  if (a === 10) return true; // 10.0.0.0/8 (RFC 1918)
+  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 (CGNAT)
+  if (a === 127) return true; // 127.0.0.0/8 (Loopback)
+  if (a === 169 && b === 254) return true; // 169.254.0.0/16 (Link-local / Cloud Metadata)
+  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12 (RFC 1918)
+  if (a === 192 && b === 0 && c === 0) return true; // 192.0.0.0/24 (IETF Protocol)
+  if (a === 192 && b === 0 && c === 2) return true; // 192.0.2.0/24 (TEST-NET-1)
+  if (a === 192 && b === 88 && c === 99) return true; // 192.88.99.0/24 (6to4 Relay)
+  if (a === 192 && b === 168) return true; // 192.168.0.0/16 (RFC 1918)
+  if (a === 198 && (b === 18 || b === 19)) return true; // 198.18.0.0/15 (Benchmarking)
+  if (a === 198 && b === 51 && c === 100) return true; // 198.51.100.0/24 (TEST-NET-2)
+  if (a === 203 && b === 0 && c === 113) return true; // 203.0.113.0/24 (TEST-NET-3)
+  if (a >= 224) return true; // 224.0.0.0/4 Multicast & 240.0.0.0/4 Reserved & Broadcast
+  return false;
+}
+
+function expandIPv6(ip) {
+  const withoutZone = ip.split('%')[0].toLowerCase();
+  if (!withoutZone || !withoutZone.includes(':')) return null;
+
+  // Handle embedded IPv4 suffix (e.g., ::ffff:127.0.0.1 or 0:0:0:0:0:ffff:127.0.0.1)
+  let working = withoutZone;
+  const lastColon = working.lastIndexOf(':');
+  const tail = working.slice(lastColon + 1);
+  if (tail.includes('.')) {
+    if (!net.isIPv4(tail)) return null;
+    const octets = tail.split('.').map(Number);
+    const high = ((octets[0] << 8) | octets[1]).toString(16);
+    const low = ((octets[2] << 8) | octets[3]).toString(16);
+    working = `${working.slice(0, lastColon)}:${high}:${low}`;
+  }
+
+  const doubleColonParts = working.split('::');
+  if (doubleColonParts.length > 2) return null;
+
+  const left = doubleColonParts[0] ? doubleColonParts[0].split(':') : [];
+  const right = doubleColonParts.length === 2 && doubleColonParts[1] ? doubleColonParts[1].split(':') : [];
+
+  let groups;
+  if (doubleColonParts.length === 2) {
+    const missing = 8 - (left.length + right.length);
+    if (missing < 1) return null;
+    groups = [...left, ...Array(missing).fill('0'), ...right];
+  } else {
+    if (left.length !== 8) return null;
+    groups = left;
+  }
+
+  const nums = [];
+  for (const g of groups) {
+    if (!/^[0-9a-f]{1,4}$/.test(g)) return null;
+    nums.push(parseInt(g, 16));
+  }
+  return nums;
+}
+
+function isAlternativeIpNotation(host) {
+  const clean = String(host || '').trim().toLowerCase().replace(/\.+$/, '');
+  if (!clean) return false;
+  // Pure decimal or hex integer IP (e.g., 2130706433, 0x7f000001, 017700000001)
+  if (/^(0x[0-9a-f]+|\d+)$/.test(clean)) return true;
+  // Dotted numeric notation with octal, hex, or shorthand (< 4 parts) e.g., 0177.0.0.1, 127.1, 0x7f.1
+  const parts = clean.split('.');
+  if (parts.length >= 2 && parts.length <= 4 && parts.every((p) => /^(0x[0-9a-f]+|\d+)$/.test(p))) {
+    // Standard dotted-decimal IPv4 (4 parts, no leading zeros like 0177) is NOT an alternative notation
+    const isStandardDecimalIPv4 =
+      parts.length === 4 && parts.every((p) => /^(0|[1-9]\d{0,2})$/.test(p) && Number(p) <= 255);
+    if (!isStandardDecimalIPv4) return true;
+  }
+  return false;
+}
+
 function isPrivateOrReservedIp(ip) {
   if (!ip || typeof ip !== 'string') return true;
-  const cleaned = ip.trim().toLowerCase();
-
-  if (cleaned.startsWith('::ffff:')) {
-    return isPrivateOrReservedIp(cleaned.slice(7));
-  }
+  const cleaned = ip.trim().toLowerCase().replace(/^\[|\]$/g, '');
 
   if (net.isIPv4(cleaned)) {
-    const parts = cleaned.split('.').map(Number);
-    const [a, b] = parts;
-    if (a === 0) return true;
-    if (a === 10) return true;
-    if (a === 127) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true;
-    if (a >= 224) return true;
-    return false;
+    const [a, b, c, d] = cleaned.split('.').map(Number);
+    return isPrivateOrReservedIPv4Octets(a, b, c, d);
   }
 
-  if (net.isIPv6(cleaned)) {
-    if (cleaned === '::' || cleaned === '::1') return true;
-    if (cleaned.startsWith('fc') || cleaned.startsWith('fd')) return true;
-    if (cleaned.startsWith('fe8') || cleaned.startsWith('fe9') || cleaned.startsWith('fea') || cleaned.startsWith('feb')) {
-      return true;
+  const withoutZone = cleaned.split('%')[0];
+  if (net.isIPv6(withoutZone)) {
+    const g = expandIPv6(withoutZone);
+    if (!g) return true;
+
+    const allZeroFirst5 = g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0;
+    // Unspecified ::
+    if (allZeroFirst5 && g[5] === 0 && g[6] === 0 && g[7] === 0) return true;
+    // Loopback ::1
+    if (allZeroFirst5 && g[5] === 0 && g[6] === 0 && g[7] === 1) return true;
+    // IPv4-mapped ::ffff:0:0/96 (catches ::ffff:127.0.0.1, 0:0:0:0:0:ffff:7f00:0001, etc.)
+    if (allZeroFirst5 && g[5] === 0xffff) {
+      return isPrivateOrReservedIPv4Octets(g[6] >> 8, g[6] & 0xff, g[7] >> 8, g[7] & 0xff);
     }
-    if (cleaned.startsWith('ff')) return true;
+    // IPv4-compatible ::/96 (deprecated, e.g., ::127.0.0.1)
+    if (allZeroFirst5 && g[5] === 0) {
+      return isPrivateOrReservedIPv4Octets(g[6] >> 8, g[6] & 0xff, g[7] >> 8, g[7] & 0xff);
+    }
+    // NAT64 well-known prefix 64:ff9b::/96 & local-use 64:ff9b:1::/48
+    if (g[0] === 0x0064 && g[1] === 0xff9b) {
+      if (g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0) {
+        return isPrivateOrReservedIPv4Octets(g[6] >> 8, g[6] & 0xff, g[7] >> 8, g[7] & 0xff);
+      }
+      if (g[2] === 0x0001) return true;
+    }
+    // 6to4 2002::/16 — check embedded IPv4
+    if (g[0] === 0x2002) {
+      if (isPrivateOrReservedIPv4Octets(g[1] >> 8, g[1] & 0xff, g[2] >> 8, g[2] & 0xff)) {
+        return true;
+      }
+    }
+    // Unique Local fc00::/7
+    if ((g[0] & 0xfe00) === 0xfc00) return true;
+    // Link-Local fe80::/10 & deprecated Site-Local fec0::/10
+    if ((g[0] & 0xffc0) === 0xfe80 || (g[0] & 0xffc0) === 0xfec0) return true;
+    // Multicast ff00::/8
+    if ((g[0] & 0xff00) === 0xff00) return true;
+    // Discard-Only 100::/64
+    if (g[0] === 0x0100 && g[1] === 0 && g[2] === 0 && g[3] === 0) return true;
+    // Documentation 2001:db8::/32
+    if (g[0] === 0x2001 && g[1] === 0x0db8) return true;
     return false;
   }
 
@@ -87,22 +198,29 @@ function isPrivateOrReservedIp(ip) {
 }
 
 async function assertSafeSmtpHost(host) {
-  const normalized = String(host || '').trim().toLowerCase();
+  const normalized = String(host || '').trim().toLowerCase().replace(/\.+$/, '');
   if (
     !normalized ||
     normalized === 'localhost' ||
+    normalized === 'metadata' ||
+    normalized === 'instance-data' ||
     normalized.endsWith('.localhost') ||
     normalized.endsWith('.local') ||
-    normalized.endsWith('.internal')
+    normalized.endsWith('.internal') ||
+    normalized.endsWith('.arpa')
   ) {
     return { safe: false, reason: 'Máy chủ SMTP không hợp lệ hoặc thuộc mạng nội bộ.' };
+  }
+
+  if (isAlternativeIpNotation(normalized)) {
+    return { safe: false, reason: 'Không cho phép định dạng địa chỉ IP rút gọn/bát phân/thập lục phân.' };
   }
 
   if (net.isIP(normalized)) {
     if (isPrivateOrReservedIp(normalized)) {
       return { safe: false, reason: 'Không cho phép kết nối tới địa chỉ IP nội bộ.' };
     }
-    return { safe: true };
+    return { safe: true, resolvedAddress: normalized, host: normalized };
   }
 
   try {
@@ -115,30 +233,30 @@ async function assertSafeSmtpHost(host) {
         return { safe: false, reason: 'Máy chủ SMTP trỏ tới địa chỉ mạng nội bộ không được phép.' };
       }
     }
-    return { safe: true };
+    return { safe: true, resolvedAddress: records[0].address, host: normalized };
   } catch (_) {
     return { safe: false, reason: 'Không thể phân giải tên miền máy chủ SMTP.' };
   }
 }
 
-function buildTransporter(host, port, secure, user, pass, timeoutMs = 8000) {
+function buildTransporter(host, port, secure, user, pass, timeoutMs = 8000, resolvedAddress) {
   return nodemailer.createTransport({
-    host,
+    host: resolvedAddress || host,
     port,
     secure,
     auth: { user, pass },
-    tls: { rejectUnauthorized: true, minVersion: 'TLSv1.2' },
+    tls: { servername: host, rejectUnauthorized: true, minVersion: 'TLSv1.2' },
     connectionTimeout: timeoutMs,
     greetingTimeout: Math.min(timeoutMs, 6000),
     socketTimeout: timeoutMs + 2000,
   });
 }
 
-async function verifySmtpConnection(host, primaryPort, user, pass) {
+async function verifySmtpConnection(host, primaryPort, user, pass, resolvedAddress) {
   let lastErr = null;
   const ports = [primaryPort, primaryPort === 465 ? 587 : 465];
   for (const p of ports) {
-    const t = buildTransporter(host, p, p === 465, user, pass, 8000);
+    const t = buildTransporter(host, p, p === 465, user, pass, 8000, resolvedAddress);
     try {
       await t.verify();
       return { ok: true, port: p };
@@ -151,6 +269,27 @@ async function verifySmtpConnection(host, primaryPort, user, pass) {
     }
   }
   return { ok: false, error: lastErr };
+}
+
+function buildReminderEmailHtml({ content = '', taskText = '', noteTitle = '' }) {
+  const safeContent = escapeHtml(content || '');
+  const safeTaskText = escapeHtml(taskText || '');
+  const safeNoteTitle = escapeHtml(noteTitle || '');
+  return `
+      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e5e5ea; border-radius: 16px; background-color: #ffffff;">
+        <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 20px; border-bottom: 1px solid #f2f2f7; padding-bottom: 16px;">
+          <h2 style="margin: 0; color: #1d1d1f; font-size: 18px; font-weight: 700;">FM WORKSPACE</h2>
+        </div>
+        <div style="color: #1d1d1f; font-size: 14px; line-height: 1.6;">
+          ${safeContent ? `<p>${safeContent}</p>` : ''}
+          ${safeTaskText ? `<div style="background-color: #f5f5f7; padding: 14px 18px; border-radius: 12px; margin: 16px 0; border-left: 4px solid #0071e3;"><strong style="color: #0071e3;">Nội dung việc cần làm:</strong><p style="margin: 6px 0 0 0; font-size: 15px;">${safeTaskText}</p></div>` : ''}
+          ${safeNoteTitle ? `<p style="color: #86868b; font-size: 12px; margin-top: 20px;">Ghi chú liên quan: <strong>${safeNoteTitle}</strong></p>` : ''}
+        </div>
+        <div style="margin-top: 24px; padding-top: 16px; border-top: 1px solid #f2f2f7; color: #86868b; font-size: 11px; text-align: center;">
+          Farmers Market Vietnam • Trợ Lý Thu Mua Workspace
+        </div>
+      </div>
+    `;
 }
 
 function mapSmtpErrorMessage(err) {
@@ -231,7 +370,7 @@ async function handleNotificationsRoute(req, res, pathname) {
     const isGmail = smtpHost.includes('gmail') || cleanUser.includes('@gmail.com');
     const primaryPort = parsed.data.port || (isGmail ? 465 : 587);
 
-    const check = await verifySmtpConnection(smtpHost, primaryPort, cleanUser, cleanPass);
+    const check = await verifySmtpConnection(smtpHost, primaryPort, cleanUser, cleanPass, hostCheck.resolvedAddress);
     if (check.ok) {
       return res.status(200).json({
         success: true,
@@ -298,33 +437,24 @@ async function handleNotificationsRoute(req, res, pathname) {
     }
     const senderName = sanitizeHeaderValue(activeConfig.senderName || 'Trợ Lý Thu Mua • Farmers Market');
 
-    const safeContent = escapeHtml(content || '');
-    const safeTaskText = escapeHtml(taskText || '');
-    const safeNoteTitle = escapeHtml(noteTitle || '');
     const mailSubject = sanitizeHeaderValue(
       subject || `[FM Workspace] Nhắc việc: ${taskText || noteTitle || 'Thông báo từ hệ thống'}`
     );
 
-    const mailHtml = `
-      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e5e5ea; border-radius: 16px; background-color: #ffffff;">
-        <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 20px; border-bottom: 1px solid #f2f2f7; padding-bottom: 16px;">
-          <h2 style="margin: 0; color: #1d1d1f; font-size: 18px; font-weight: 700;">FM WORKSPACE</h2>
-        </div>
-        <div style="color: #1d1d1f; font-size: 14px; line-height: 1.6;">
-          ${safeContent ? `<p>${safeContent}</p>` : ''}
-          ${safeTaskText ? `<div style="background-color: #f5f5f7; padding: 14px 18px; border-radius: 12px; margin: 16px 0; border-left: 4px solid #0071e3;"><strong style="color: #0071e3;">Nội dung việc cần làm:</strong><p style="margin: 6px 0 0 0; font-size: 15px;">${safeTaskText}</p></div>` : ''}
-          ${safeNoteTitle ? `<p style="color: #86868b; font-size: 12px; margin-top: 20px;">Ghi chú liên quan: <strong>${safeNoteTitle}</strong></p>` : ''}
-        </div>
-        <div style="margin-top: 24px; padding-top: 16px; border-top: 1px solid #f2f2f7; color: #86868b; font-size: 11px; text-align: center;">
-          Farmers Market Vietnam • Trợ Lý Thu Mua Workspace
-        </div>
-      </div>
-    `;
+    const mailHtml = buildReminderEmailHtml({ content, taskText, noteTitle });
 
     let lastSendErr = null;
     const ports = [primaryPort, primaryPort === 465 ? 587 : 465];
     for (const p of ports) {
-      const transporter = buildTransporter(smtpHost, p, p === 465, cleanUser, cleanPass, 10000);
+      const transporter = buildTransporter(
+        smtpHost,
+        p,
+        p === 465,
+        cleanUser,
+        cleanPass,
+        10000,
+        hostCheck.resolvedAddress
+      );
       try {
         await transporter.sendMail({
           from: { name: senderName, address: cleanUser },
@@ -355,4 +485,10 @@ async function handleNotificationsRoute(req, res, pathname) {
   return sendError(res, 404, 'NotFound', `Endpoint ${pathname} không tồn tại`);
 }
 
-module.exports = { handleNotificationsRoute };
+module.exports = {
+  handleNotificationsRoute,
+  isPrivateOrReservedIp,
+  isAlternativeIpNotation,
+  assertSafeSmtpHost,
+  buildReminderEmailHtml,
+};

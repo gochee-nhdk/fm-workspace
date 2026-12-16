@@ -2,6 +2,9 @@ require('dotenv/config');
 const http = require('http');
 const { URL } = require('url');
 const { handleApiRequest, getMaxBodyBytesForPath } = require('./app');
+const { DANGEROUS_PROTO_KEYS, applyCorsAndSecurityHeaders } = require('./lib/http');
+
+const MAX_QUERY_PARAMS = 100;
 
 function enhanceResponse(res) {
   res.status = function status(code) {
@@ -30,10 +33,14 @@ function enhanceResponse(res) {
 }
 
 function parseQuery(rawUrl) {
-  const query = {};
+  const query = Object.create(null);
   try {
     const parsed = new URL(rawUrl || '/', 'http://localhost');
+    let count = 0;
     for (const [key, value] of parsed.searchParams.entries()) {
+      if (DANGEROUS_PROTO_KEYS.has(key)) continue;
+      count += 1;
+      if (count > MAX_QUERY_PARAMS) break;
       if (Object.prototype.hasOwnProperty.call(query, key)) {
         if (Array.isArray(query[key])) {
           query[key].push(value);
@@ -54,6 +61,14 @@ function readRawBody(req, maxBytes) {
     if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
       return resolve('');
     }
+    const contentLength = Number(req.headers['content-length']);
+    if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+      const err = new Error('Payload too large');
+      err.code = 'PAYLOAD_TOO_LARGE';
+      req.resume();
+      return reject(err);
+    }
+
     const chunks = [];
     let totalBytes = 0;
     let aborted = false;
@@ -85,7 +100,7 @@ function readRawBody(req, maxBytes) {
 }
 
 function createServer() {
-  return http.createServer(async (req, res) => {
+  const server = http.createServer(async (req, res) => {
     enhanceResponse(res);
     req.query = parseQuery(req.url);
 
@@ -94,6 +109,7 @@ function createServer() {
       const rawBody = await readRawBody(req, maxBytes);
       req.body = rawBody || undefined;
     } catch (err) {
+      applyCorsAndSecurityHeaders(req, res);
       if (err && err.code === 'PAYLOAD_TOO_LARGE') {
         res.status(413).json({
           success: false,
@@ -112,6 +128,12 @@ function createServer() {
 
     await handleApiRequest(req, res);
   });
+
+  // Mitigate Slowloris / hanging connections
+  server.headersTimeout = 15000;
+  server.requestTimeout = 30000;
+  server.keepAliveTimeout = 10000;
+  return server;
 }
 
 if (require.main === module) {

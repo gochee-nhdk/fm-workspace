@@ -157,7 +157,7 @@ export const SmtpTab: React.FC = React.memo(() => {
               placeholder="vd: thumua.farmers@gmail.com"
               value={smtpEmail}
               onChange={(e) => setSmtpEmail(e.target.value)}
-              className="w-full px-3.5 py-2 rounded-xl text-[13px] bg-white dark:bg-white/10 border border-black/15 dark:border-white/15 outline-none focus:border-[#0071e3] text-[#1d1d1f] dark:text-white"
+              className="w-full px-3.5 py-2 rounded-xl text-[13px] bg-white/90 dark:bg-white/10 border border-black/12 dark:border-white/15 outline-none focus:border-[#0088FF] dark:focus:border-[#0091FF] focus:ring-2 focus:ring-[#0088FF]/25 text-[#1d1d1f] dark:text-white transition-[border-color,box-shadow] duration-180 ease-spring"
             />
           </div>
 
@@ -181,7 +181,7 @@ export const SmtpTab: React.FC = React.memo(() => {
                 placeholder="16 ký tự (vd: abcd efgh ijkl mnop)"
                 value={smtpPassword}
                 onChange={(e) => setSmtpPassword(e.target.value)}
-                className="w-full px-3.5 py-2 pr-10 rounded-xl text-[13px] bg-white dark:bg-white/10 border border-black/15 dark:border-white/15 outline-none focus:border-[#0071e3] text-[#1d1d1f] dark:text-white font-mono tracking-wider"
+                className="w-full px-3.5 py-2 pr-10 rounded-xl text-[13px] bg-white/90 dark:bg-white/10 border border-black/12 dark:border-white/15 outline-none focus:border-[#0088FF] dark:focus:border-[#0091FF] focus:ring-2 focus:ring-[#0088FF]/25 text-[#1d1d1f] dark:text-white font-mono tracking-wider transition-[border-color,box-shadow] duration-180 ease-spring"
               />
               <button
                 type="button"
@@ -204,7 +204,7 @@ export const SmtpTab: React.FC = React.memo(() => {
               placeholder="Trợ Lý Thu Mua • Farmers Market"
               value={smtpSenderName}
               onChange={(e) => setSmtpSenderName(e.target.value)}
-              className="w-full px-3.5 py-2 rounded-xl text-[13px] bg-white dark:bg-white/10 border border-black/15 dark:border-white/15 outline-none focus:border-[#0071e3] text-[#1d1d1f] dark:text-white"
+              className="w-full px-3.5 py-2 rounded-xl text-[13px] bg-white/90 dark:bg-white/10 border border-black/12 dark:border-white/15 outline-none focus:border-[#0088FF] dark:focus:border-[#0091FF] focus:ring-2 focus:ring-[#0088FF]/25 text-[#1d1d1f] dark:text-white transition-[border-color,box-shadow] duration-180 ease-spring"
             />
           </div>
 
@@ -225,7 +225,7 @@ export const SmtpTab: React.FC = React.memo(() => {
               placeholder="Nhập email nhận thử (vd: nguoinhan@example.com)"
               value={testRecipient}
               onChange={(e) => setTestRecipient(e.target.value)}
-              className="flex-1 px-3 py-1.5 rounded-xl text-[12px] bg-white dark:bg-white/10 border border-black/15 dark:border-white/15 outline-none focus:border-[#0071e3] text-[#1d1d1f] dark:text-white"
+              className="flex-1 px-3 py-1.5 rounded-xl text-[12px] bg-white/90 dark:bg-white/10 border border-black/12 dark:border-white/15 outline-none focus:border-[#0088FF] dark:focus:border-[#0091FF] focus:ring-2 focus:ring-[#0088FF]/25 text-[#1d1d1f] dark:text-white transition-[border-color,box-shadow] duration-180 ease-spring"
             />
             <Button
               variant="glass"
@@ -235,7 +235,7 @@ export const SmtpTab: React.FC = React.memo(() => {
               icon={<SFPaperplaneFill size={14} />}
               className="shrink-0 text-xs"
             >
-              {isSendingTest ? 'Đang gửi...' : 'Gửi thử nghiệm'}
+              {isSendingTest ? 'Đang gửi…' : 'Gửi thử'}
             </Button>
           </div>
 
@@ -246,9 +246,9 @@ export const SmtpTab: React.FC = React.memo(() => {
                 size="sm"
                 onClick={() => setConfirmDisconnectSmtpOpen(true)}
                 disabled={isDisconnectingSmtp}
-                className="rounded-full px-4 py-2 text-red-600 dark:text-red-400 hover:bg-red-500/10 border-red-500/20 active:scale-95 text-xs font-medium cursor-pointer"
+                className="text-red-600 dark:text-red-400 hover:bg-red-500/10 border-red-500/20 text-xs font-medium"
               >
-                {isDisconnectingSmtp ? 'Đang gỡ...' : 'Gỡ Tài Khoản'}
+                {isDisconnectingSmtp ? 'Đang gỡ…' : 'Gỡ tài khoản'}
               </Button>
             )}
 
@@ -257,9 +257,9 @@ export const SmtpTab: React.FC = React.memo(() => {
               size="sm"
               onClick={handleSaveSmtp}
               disabled={isSavingSmtp}
-              className="rounded-full px-5 py-2 active:scale-95 font-medium shrink-0"
+              className="font-medium shrink-0"
             >
-              {isSavingSmtp ? 'Đang kiểm tra...' : smtpStatus.configured ? 'Cập Nhật Tài Khoản' : 'Lưu & Kiểm Tra Kết Nối'}
+              {isSavingSmtp ? 'Đang kiểm tra…' : smtpStatus.configured ? 'Cập nhật' : 'Lưu & Kiểm tra'}
             </Button>
           </div>
         </div>

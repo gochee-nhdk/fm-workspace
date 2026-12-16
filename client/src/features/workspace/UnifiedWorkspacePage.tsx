@@ -404,7 +404,7 @@ export const UnifiedWorkspacePage: React.FC = () => {
   return (
     <div className="w-full pb-[calc(env(safe-area-inset-bottom,0px)+5.5rem)]">
       {/* Top Bar: Sheet Tabs & Action Bar */}
-      <div className="sticky-liquid-header -mx-4 sm:-mx-5 lg:-mx-6 px-4 sm:px-5 lg:px-6 pt-4 sm:pt-5 lg:pt-6 pb-3.5 transition-[transform,opacity,background-color,border-color,color,box-shadow]">
+      <div className="sticky-liquid-header -mx-4 sm:-mx-5 lg:-mx-6 px-4 sm:px-5 lg:px-6 pt-4 sm:pt-5 lg:pt-6 pb-3.5">
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
           <div className="max-w-full overflow-x-auto pb-1 scrollbar-none flex-shrink-0">
             <SegmentedNavigation
@@ -444,9 +444,9 @@ export const UnifiedWorkspacePage: React.FC = () => {
 
             <Button
               variant="primary"
-              className="h-10 px-4 rounded-full text-[13px] leading-none font-semibold shadow-sm flex-1 sm:flex-initial justify-center"
+              className="h-[38px] px-4 rounded-full text-[13px] leading-none font-semibold shadow-sm flex-1 sm:flex-initial justify-center"
               onClick={handleOpenAdd}
-              icon={<SFPlus size={16} />}
+              icon={<SFPlus size={15} />}
             >
               {activeTab === 'accounts' && 'Thêm Tài khoản'}
               {activeTab === 'links' && 'Thêm Link'}

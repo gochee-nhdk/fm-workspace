@@ -1,6 +1,23 @@
 const assert = require('assert');
 const { createServer } = require('../index');
-const { getClientIp } = require('../lib/http');
+const {
+  getClientIp,
+  sanitizeObject,
+  safeJsonParse,
+  sanitizeHeaderValue,
+  containsHeaderInjection,
+} = require('../lib/http');
+const {
+  isPrivateOrReservedIp,
+  isAlternativeIpNotation,
+  assertSafeSmtpHost,
+  buildReminderEmailHtml,
+} = require('../routes/notifications');
+const {
+  isSafeApiKey,
+  redactSecrets,
+  parseSafeImageDataUrl,
+} = require('../routes/ai');
 
 async function runTests() {
   process.env.LOCAL_DEV = 'true';
@@ -12,9 +29,15 @@ async function runTests() {
   const baseUrl = `http://127.0.0.1:${port}`;
 
   try {
-    // 1. Render healthcheck path (/health)
+    // 1. Render healthcheck path (/health) + Hardened Security Headers
     const healthRes = await fetch(`${baseUrl}/health`);
     assert.strictEqual(healthRes.status, 200, 'GET /health should return 200');
+    assert.strictEqual(healthRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.strictEqual(healthRes.headers.get('x-frame-options'), 'DENY');
+    assert.strictEqual(healthRes.headers.get('x-dns-prefetch-control'), 'off');
+    assert.strictEqual(healthRes.headers.get('cross-origin-opener-policy'), 'same-origin');
+    assert.strictEqual(healthRes.headers.get('cache-control'), 'no-store');
+    assert.strictEqual(healthRes.headers.get('x-powered-by'), null, 'Must not leak X-Powered-By');
     const healthJson = await healthRes.json();
     assert.strictEqual(healthJson.status, 'ok', 'GET /health status should be ok');
     assert.strictEqual(healthJson.mode, 'local-first-stateless', 'Server should run in local-first-stateless mode');
@@ -24,7 +47,13 @@ async function runTests() {
     assert.strictEqual(apiHealthRes.status, 200, 'GET /api/health should return 200');
 
     // 3. Account & Cloud Sync routes completely removed (404)
-    for (const removedRoute of ['/api/auth/register', '/api/auth/login', '/api/auth/google', '/api/sync/backup']) {
+    for (const removedRoute of [
+      '/api/auth/register',
+      '/api/auth/login',
+      '/api/auth/google',
+      '/api/sync/backup',
+      '/api/sync/restore',
+    ]) {
       const res = await fetch(`${baseUrl}${removedRoute}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -32,6 +61,10 @@ async function runTests() {
       });
       assert.strictEqual(res.status, 404, `${removedRoute} must return 404 (account mechanism removed)`);
     }
+
+    // 3b. Disallowed HTTP methods return 405
+    const delRes = await fetch(`${baseUrl}/api/health`, { method: 'DELETE' });
+    assert.strictEqual(delRes.status, 405, 'DELETE method must be rejected with 405');
 
     // 4. CORS preflight for Vercel frontend origin
     const corsRes = await fetch(`${baseUrl}/api/ai/verify-key`, {
@@ -48,13 +81,20 @@ async function runTests() {
       'CORS header should allow Vercel origin'
     );
 
-    // 5. Reject untrusted origin
+    // 5. Reject untrusted origin (GET and OPTIONS preflight)
     const badCorsRes = await fetch(`${baseUrl}/api/health`, {
       headers: { Origin: 'https://evil.example.com' },
     });
     assert.strictEqual(badCorsRes.status, 403, 'Untrusted origin should be rejected with 403');
+    assert.strictEqual(badCorsRes.headers.get('access-control-allow-origin'), null);
 
-    // 6. Per-route body size guard (> 1MB rejected with 413 on non-OCR route)
+    const badPreflightRes = await fetch(`${baseUrl}/api/ai/verify-key`, {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://evil.example.com' },
+    });
+    assert.strictEqual(badPreflightRes.status, 403, 'Untrusted OPTIONS preflight should return 403');
+
+    // 6. Per-route body size guard (> 1MB rejected with 413 + security headers)
     const oversizedPayload = JSON.stringify({ apiKey: 'a'.repeat(1_200_000) });
     const bigRes = await fetch(`${baseUrl}/api/ai/verify-key`, {
       method: 'POST',
@@ -62,23 +102,174 @@ async function runTests() {
       body: oversizedPayload,
     });
     assert.strictEqual(bigRes.status, 413, 'Payload > 1MB on /ai/verify-key must return 413');
+    assert.strictEqual(bigRes.headers.get('x-content-type-options'), 'nosniff', '413 must include security headers');
 
-    // 7. X-Forwarded-For IP spoofing protection (takes last hop added by Render proxy)
+    // 7. Deeply nested JSON DoS guard (depth > 12 rejected with 400, no prototype pollution bypass)
+    let deepObj = { __proto__: { pollutedDeep: true } };
+    for (let i = 0; i < 15; i++) deepObj = { nested: deepObj };
+    const deepRes = await fetch(`${baseUrl}/api/ai/verify-key`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(deepObj),
+    });
+    assert.strictEqual(deepRes.status, 400, 'Deeply nested JSON (> 12 levels) must return 400');
+    assert.strictEqual(({}).pollutedDeep, undefined, 'Object.prototype must remain unpolluted');
+
+    // 8. Prototype Pollution defense (JSON body + query params + unit check)
+    const pollutedJson = '{"__proto__":{"isAdmin":true},"constructor":{"prototype":{"pwned":true}},"safe":"ok"}';
+    const parsedSafe = safeJsonParse(pollutedJson);
+    assert.strictEqual(parsedSafe.safe, 'ok');
+    assert.strictEqual(Object.prototype.hasOwnProperty.call(parsedSafe, '__proto__'), false);
+    assert.strictEqual(Object.prototype.hasOwnProperty.call(parsedSafe, 'constructor'), false);
+    assert.strictEqual(({}).isAdmin, undefined);
+    assert.strictEqual(({}).pwned, undefined);
+
+    const protoQueryRes = await fetch(`${baseUrl}/api/health?__proto__=polluted&constructor=bad&prototype=evil`);
+    assert.strictEqual(protoQueryRes.status, 200);
+    assert.strictEqual(({}).polluted, undefined, 'Query string must not pollute Object.prototype');
+
+    // 9. X-Forwarded-For IP spoofing protection (takes last hop added by Render proxy)
     const ip = getClientIp({
       headers: { 'x-forwarded-for': '1.2.3.4, 203.0.113.99' },
       socket: { remoteAddress: '10.0.0.1' },
     });
     assert.strictEqual(ip, '203.0.113.99', 'getClientIp must use the rightmost X-Forwarded-For hop');
 
-    // 8. Stateless SMTP verify rejects private/internal host (SSRF protection)
-    const ssrfRes = await fetch(`${baseUrl}/api/notifications/verify-smtp`, {
+    // 10. Comprehensive SSRF Protection (IPv4, IPv6, IPv4-mapped IPv6, NAT64, 6to4, decimal/octal/hex, internal hostnames)
+    const blockedIps = [
+      '127.0.0.1',
+      '10.0.0.1',
+      '169.254.169.254',
+      '172.16.0.1',
+      '192.168.1.1',
+      '100.64.0.1',
+      '0.0.0.0',
+      '224.0.0.1',
+      '255.255.255.255',
+      '::1',
+      '::',
+      '0:0:0:0:0:0:0:1',
+      '0000:0000:0000:0000:0000:0000:0000:0001',
+      '::ffff:127.0.0.1',
+      '0:0:0:0:0:ffff:127.0.0.1',
+      '0:0:0:0:0:ffff:7f00:0001',
+      '::ffff:169.254.169.254',
+      '::127.0.0.1',
+      '64:ff9b::10.0.0.1',
+      '2002:7f00:0001::1',
+      'fc00::1',
+      'fd12:3456::1',
+      'fe80::1',
+      'fe80::1%eth0',
+      'ff02::1',
+      '2001:db8::1',
+      '100::1',
+    ];
+    for (const badIp of blockedIps) {
+      assert.strictEqual(isPrivateOrReservedIp(badIp), true, `SSRF must block private/reserved IP: ${badIp}`);
+    }
+    for (const publicIp of ['8.8.8.8', '1.1.1.1', '2606:4700:4700::1111']) {
+      assert.strictEqual(isPrivateOrReservedIp(publicIp), false, `Public IP should be allowed: ${publicIp}`);
+    }
+
+    // Alternative IP notations (decimal, octal, hex, shorthand)
+    for (const altIp of ['2130706433', '0x7f000001', '0177.0.0.1', '127.1', '017700000001', '0x7f.0.0.1']) {
+      assert.strictEqual(isAlternativeIpNotation(altIp), true, `Alternative IP notation must be detected: ${altIp}`);
+      const check = await assertSafeSmtpHost(altIp);
+      assert.strictEqual(check.safe, false, `assertSafeSmtpHost must reject alternative IP notation: ${altIp}`);
+    }
+
+    // Internal / trailing-dot hostnames
+    for (const internalHost of [
+      'localhost',
+      'localhost.',
+      'sub.localhost',
+      'metadata.google.internal',
+      'printer.local',
+      'db.internal',
+      '1.0.0.127.in-addr.arpa',
+    ]) {
+      const check = await assertSafeSmtpHost(internalHost);
+      assert.strictEqual(check.safe, false, `assertSafeSmtpHost must reject internal host: ${internalHost}`);
+    }
+
+    // HTTP-level SMTP SSRF & disallowed port rejection
+    for (const badHost of ['127.0.0.1', '169.254.169.254', '2130706433', '0177.0.0.1', 'localhost.']) {
+      const ssrfRes = await fetch(`${baseUrl}/api/notifications/verify-smtp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user: 'test@gmail.com', pass: 'abcd1234', host: badHost, port: 587 }),
+      });
+      assert.strictEqual(ssrfRes.status, 400, `SMTP SSRF to ${badHost} must be blocked with 400`);
+    }
+
+    const badPortRes = await fetch(`${baseUrl}/api/notifications/verify-smtp`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ user: 'test@gmail.com', pass: 'abcd1234', host: '127.0.0.1', port: 587 }),
+      body: JSON.stringify({ user: 'test@gmail.com', pass: 'abcd1234', host: 'smtp.gmail.com', port: 22 }),
     });
-    assert.strictEqual(ssrfRes.status, 400, 'SMTP SSRF to 127.0.0.1 must be blocked with 400');
+    assert.strictEqual(badPortRes.status, 400, 'Disallowed SMTP port 22 must be rejected with 400');
 
-    console.log('✅ All stateless backend server & security tests passed.');
+    // 11. SMTP Header CRLF & Control-Char Injection Rejection
+    assert.strictEqual(containsHeaderInjection('Hello\r\nBcc: evil@attacker.com'), true);
+    assert.strictEqual(containsHeaderInjection('Hello\u2028LineSep'), true);
+    assert.strictEqual(sanitizeHeaderValue('Test\r\nBcc: evil@attacker.com\0'), 'Test Bcc: evil@attacker.com');
+
+    const crlfSubjectRes = await fetch(`${baseUrl}/api/notifications/send-reminder-email`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        to: 'user@example.com',
+        subject: 'Reminder\r\nBcc: evil@attacker.com',
+        content: 'Test',
+      }),
+    });
+    assert.strictEqual(crlfSubjectRes.status, 400, 'CRLF injection in email subject must be rejected with 400');
+
+    const crlfSenderRes = await fetch(`${baseUrl}/api/notifications/verify-smtp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        user: 'test@gmail.com',
+        pass: 'abcd1234',
+        senderName: 'Admin\r\nCc: evil@attacker.com',
+      }),
+    });
+    assert.strictEqual(crlfSenderRes.status, 400, 'CRLF injection in senderName must be rejected with 400');
+
+    // 12. SMTP HTML Email XSS Escaping
+    const emailHtml = buildReminderEmailHtml({
+      content: '<script>alert(1)</script>',
+      taskText: '<img src=x onerror="steal()">',
+      noteTitle: '"`<b>Injected</b>',
+    });
+    assert.strictEqual(emailHtml.includes('<script>'), false, 'Email HTML must escape <script>');
+    assert.strictEqual(emailHtml.includes('onerror="steal()"'), false, 'Email HTML must escape event handlers');
+    assert.strictEqual(emailHtml.includes('&lt;script&gt;alert(1)&lt;/script&gt;'), true);
+    assert.strictEqual(emailHtml.includes('&#96;'), true, 'Email HTML must escape backticks');
+
+    // 13. AI Route Hardening (secret redaction, header-safe API key, strict raster image allowlist)
+    assert.strictEqual(
+      redactSecrets('Invalid key AIzaSyD1234567890abcdef and sk-proj-secret1234567890'),
+      'Invalid key [REDACTED_KEY] and [REDACTED_KEY]'
+    );
+    assert.strictEqual(isSafeApiKey('AIzaSyValidKey123456'), true);
+    assert.strictEqual(isSafeApiKey('AIzaSyBad\r\nX-Injected: 1'), false);
+    assert.strictEqual(parseSafeImageDataUrl('data:image/png;base64,iVBORw0KGgo=') !== null, true);
+    assert.strictEqual(parseSafeImageDataUrl('data:image/svg+xml;base64,PHN2Zz4='), null, 'Must reject SVG data URL');
+    assert.strictEqual(parseSafeImageDataUrl('data:text/html;base64,PHNjcmlwdD4='), null, 'Must reject HTML data URL');
+
+    const svgOcrRes = await fetch(`${baseUrl}/api/ai/extract-image-text`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        imageDataUrl: 'data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+PC9zdmc+',
+        apiKey: 'AIzaSyFakeKeyForValidationTest12345',
+      }),
+    });
+    assert.strictEqual(svgOcrRes.status, 400, 'SVG data URL on /ai/extract-image-text must be rejected with 400');
+
+    console.log('✅ All stateless backend server & adversarial security tests passed.');
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

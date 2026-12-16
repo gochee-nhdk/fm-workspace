@@ -95,7 +95,7 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
 
     if (loadError && !loading) {
       return (
-        <div className="relative rounded-[22px] border border-white/60 dark:border-white/10 bg-white/70 dark:bg-[#141418]/70 backdrop-blur-2xl overflow-hidden shadow-[0_8px_30px_rgba(0,0,0,0.04)] dark:shadow-[0_8px_30px_rgba(0,0,0,0.4)] p-8">
+        <div className="relative rounded-[22px] border border-white/60 dark:border-white/10 bg-white/80 dark:bg-[#141418]/80 backdrop-blur-lg overflow-hidden shadow-[0_8px_30px_rgba(0,0,0,0.04)] dark:shadow-[0_8px_30px_rgba(0,0,0,0.4)] p-8">
           <EmptyState
             icon={<SFShieldFill size={22} />}
             title="Không thể tải dữ liệu"
@@ -108,7 +108,7 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
     }
 
     return (
-      <div className="relative rounded-[22px] border border-white/60 dark:border-white/10 bg-white/70 dark:bg-[#141418]/70 backdrop-blur-2xl overflow-hidden shadow-[0_8px_30px_rgba(0,0,0,0.04)] dark:shadow-[0_8px_30px_rgba(0,0,0,0.4)]">
+      <div className="relative rounded-[22px] border border-white/60 dark:border-white/10 bg-white/80 dark:bg-[#141418]/80 backdrop-blur-lg overflow-hidden shadow-[0_8px_30px_rgba(0,0,0,0.04)] dark:shadow-[0_8px_30px_rgba(0,0,0,0.4)]">
         <div className="absolute top-0 inset-x-0 h-px bg-gradient-to-r from-transparent via-white/80 dark:via-white/20 to-transparent pointer-events-none z-30" />
 
         <div className="relative">
@@ -133,7 +133,7 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
             ) : (
               <div className="overflow-x-auto scrollbar-thin smooth-scroll-120 overscroll-y-auto">
                 <table className="w-full text-left text-[13px] text-[#1d1d1f] dark:text-[#f5f5f7]">
-                  <thead className="bg-[#f5f5f7]/95 dark:bg-[#181820]/95 backdrop-blur-2xl border-b border-black/[0.08] dark:border-white/[0.12] text-[12px] font-bold text-[#1d1d1f] dark:text-white select-none sticky top-0 z-10 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+                  <thead className="bg-[#f5f5f7]/98 dark:bg-[#181820]/98 border-b border-black/[0.08] dark:border-white/[0.12] text-[12px] font-bold text-[#1d1d1f] dark:text-white select-none sticky top-0 z-10 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
                     <tr>
                       <th className="w-10 px-2 py-3.5 text-center">
                         <input
@@ -205,7 +205,7 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
             ) : (
               <div className="overflow-x-auto scrollbar-thin smooth-scroll-120 overscroll-y-auto">
                 <table className="w-full text-left text-[13px] text-[#1d1d1f] dark:text-white">
-                  <thead className="bg-[#f5f5f7]/95 dark:bg-[#181820]/95 backdrop-blur-2xl border-b border-black/[0.08] dark:border-white/[0.12] text-[12px] font-bold text-[#1d1d1f] dark:text-white select-none sticky top-0 z-10 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+                  <thead className="bg-[#f5f5f7]/98 dark:bg-[#181820]/98 border-b border-black/[0.08] dark:border-white/[0.12] text-[12px] font-bold text-[#1d1d1f] dark:text-white select-none sticky top-0 z-10 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
                     <tr>
                       <th className="w-10 px-2 py-3.5 text-center">
                         <input
@@ -278,7 +278,7 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
             ) : (
               <div className="overflow-x-auto scrollbar-thin smooth-scroll-120 overscroll-y-auto">
                 <table className="w-full text-left text-[13px] text-[#1d1d1f] dark:text-white">
-                  <thead className="bg-[#f5f5f7]/95 dark:bg-[#181820]/95 backdrop-blur-2xl border-b border-black/[0.08] dark:border-white/[0.12] text-[12px] font-bold text-[#1d1d1f] dark:text-white select-none sticky top-0 z-10 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+                  <thead className="bg-[#f5f5f7]/98 dark:bg-[#181820]/98 border-b border-black/[0.08] dark:border-white/[0.12] text-[12px] font-bold text-[#1d1d1f] dark:text-white select-none sticky top-0 z-10 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
                     <tr>
                       <th className="w-10 px-2 py-3.5 text-center">
                         <input

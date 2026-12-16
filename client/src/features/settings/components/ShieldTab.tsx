@@ -139,9 +139,9 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
                     <SFShieldFill size={15} className="text-white" />
                   )
                 }
-                className="rounded-full px-5 py-2 active:scale-95 transition-[transform,opacity,background-color,border-color,color,box-shadow] shadow-[0_4px_16px_rgba(0,113,227,0.3)] font-semibold text-[13px]"
+                title="Yêu cầu trình duyệt cấp quyền khóa lưu trữ vĩnh viễn"
               >
-                {isRequestingPersistence ? 'Đang kích hoạt...' : 'Bật Khóa Bảo Vệ Vĩnh Viễn'}
+                {isRequestingPersistence ? 'Đang bật…' : 'Bật bảo vệ'}
               </Button>
             )}
           </div>
@@ -214,9 +214,8 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
                       setShowPinSetupModal(true);
                     }}
                     icon={<SFKey size={14} className="text-[#0071e3] dark:text-[#2997ff]" />}
-                    className="rounded-full px-4 text-xs font-medium"
                   >
-                    Đổi Mã PIN
+                    Đổi PIN
                   </Button>
                   <Button
                     variant="danger"
@@ -227,9 +226,8 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
                       setShowPinRemoveModal(true);
                     }}
                     icon={<SFLockOpen size={14} />}
-                    className="rounded-full px-4 text-xs font-medium shadow-xs"
                   >
-                    Gỡ Bỏ Mã PIN
+                    Gỡ PIN
                   </Button>
                 </>
               ) : (
@@ -242,9 +240,8 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
                     setShowPinSetupModal(true);
                   }}
                   icon={<SFKey size={15} />}
-                  className="rounded-full px-5 text-xs font-medium"
                 >
-                  Cài Đặt Mã PIN Bảo Vệ
+                  Cài mã PIN
                 </Button>
               )}
             </div>
@@ -257,7 +254,7 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
           onClose={() => setShowPersistenceGuideModal(false)}
           zIndex={10020}
           title="Kích Hoạt Khóa Lưu Trữ Vĩnh Viễn"
-          contentClassName="w-full max-w-lg p-6 rounded-[26px] bg-white/95 dark:bg-[#1e1e20]/95 backdrop-blur-2xl border border-black/10 dark:border-white/10 shadow-2xl space-y-4"
+          contentClassName="w-full max-w-lg p-6 rounded-[24px] bg-white/96 dark:bg-[#1e1e24]/96 border border-black/10 dark:border-white/12 shadow-2xl space-y-4"
         >
           <div className="flex items-center gap-3 text-[#1d1d1f] dark:text-white">
             <div className="w-11 h-11 rounded-2xl bg-gradient-to-b from-[#0071e3]/15 to-[#0071e3]/5 text-[#0071e3] dark:text-[#2997ff] flex items-center justify-center border border-[#0071e3]/20 shadow-xs">
@@ -321,9 +318,8 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
                 }
                 await handleRequestPersistentStorage();
               }}
-              className="rounded-full px-5 text-xs font-medium"
             >
-              Cấp Quyền &amp; Kích Hoạt Ngay
+              Cấp quyền &amp; Bật
             </Button>
           </div>
         </AppleLiquidDialog>
@@ -340,7 +336,7 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
           zIndex={10020}
           title="Cài đặt mã PIN bảo vệ"
           overlayClassName="p-4"
-          contentClassName={`w-full max-w-[340px] bg-white/95 dark:bg-[#1c1c24]/95 backdrop-blur-2xl rounded-[26px] border border-white/60 dark:border-white/12 shadow-[0_24px_60px_rgba(0,0,0,0.16),0_2px_8px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.8)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.7),0_2px_8px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,255,255,0.1)] p-6 text-center space-y-5 relative cursor-default ${
+          contentClassName={`w-full max-w-[340px] bg-white/96 dark:bg-[#1c1c24]/96 rounded-[24px] border border-white/60 dark:border-white/12 shadow-[0_24px_60px_rgba(0,0,0,0.16),0_2px_8px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.8)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.7),0_2px_8px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,255,255,0.1)] p-6 text-center space-y-5 relative cursor-default ${
             pinMismatch ? 'apple-shake' : ''
           }`}
         >
@@ -477,7 +473,7 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
           zIndex={10025}
           title="Gỡ bỏ mã PIN bảo vệ"
           overlayClassName="p-4"
-          contentClassName={`w-full max-w-[340px] bg-white/95 dark:bg-[#1c1c24]/95 backdrop-blur-2xl rounded-[26px] border border-white/60 dark:border-white/12 shadow-[0_24px_60px_rgba(0,0,0,0.16),0_2px_8px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.8)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.7),0_2px_8px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,255,255,0.1)] p-6 text-center space-y-5 relative cursor-default ${
+          contentClassName={`w-full max-w-[340px] bg-white/96 dark:bg-[#1c1c24]/96 rounded-[24px] border border-white/60 dark:border-white/12 shadow-[0_24px_60px_rgba(0,0,0,0.16),0_2px_8px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.8)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.7),0_2px_8px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,255,255,0.1)] p-6 text-center space-y-5 relative cursor-default ${
             pinRemoveMismatch ? 'apple-shake' : ''
           }`}
         >

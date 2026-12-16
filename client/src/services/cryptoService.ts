@@ -50,7 +50,10 @@ export const cryptoService = {
    * Returns a structured EncryptedPackage with Salt and IV.
    */
   async encrypt(plaintext: string, passphrase: string): Promise<EncryptedPackage> {
-    if (!passphrase || passphrase.length < 1) {
+    if (typeof plaintext !== 'string') {
+      throw new Error('Dữ liệu đầu vào để mã hóa không hợp lệ.');
+    }
+    if (typeof passphrase !== 'string' || passphrase.length < 1) {
       throw new Error('Mật khẩu mã hóa không được để trống.');
     }
 
@@ -111,13 +114,21 @@ export const cryptoService = {
    * Throws an error if the passphrase is incorrect or ciphertext has been altered.
    */
   async decrypt(pkg: EncryptedPackage, passphrase: string): Promise<string> {
-    if (!passphrase || passphrase.length < 1) {
+    if (typeof passphrase !== 'string' || passphrase.length < 1) {
       throw new Error('Vui lòng nhập mật khẩu giải mã.');
     }
-    if (!pkg || typeof pkg.salt !== 'string' || typeof pkg.iv !== 'string' || typeof pkg.ciphertext !== 'string') {
+    if (
+      !pkg ||
+      typeof pkg !== 'object' ||
+      pkg.algorithm !== 'AES-GCM-256' ||
+      pkg.kdf !== 'PBKDF2' ||
+      typeof pkg.salt !== 'string' ||
+      typeof pkg.iv !== 'string' ||
+      typeof pkg.ciphertext !== 'string'
+    ) {
       throw new Error('Gói dữ liệu mã hóa không hợp lệ hoặc bị hỏng.');
     }
-    const iterations = Number(pkg.iterations || KDF_ITERATIONS);
+    const iterations = pkg.iterations === undefined ? KDF_ITERATIONS : Number(pkg.iterations);
     if (!Number.isInteger(iterations) || iterations < MIN_KDF_ITERATIONS || iterations > MAX_KDF_ITERATIONS) {
       throw new Error('Tham số mã hóa KDF không hợp lệ.');
     }
@@ -126,6 +137,16 @@ export const cryptoService = {
     const salt = base64ToBuffer(pkg.salt);
     const iv = base64ToBuffer(pkg.iv);
     const ciphertext = base64ToBuffer(pkg.ciphertext);
+
+    if (salt.byteLength < 16 || salt.byteLength > 64) {
+      throw new Error('Tham số Salt của gói mã hóa không hợp lệ.');
+    }
+    if (iv.byteLength !== 12) {
+      throw new Error('Tham số IV của gói mã hóa không hợp lệ.');
+    }
+    if (ciphertext.byteLength < 16) {
+      throw new Error('Dữ liệu mã hóa bị hỏng hoặc bị cắt ngắn.');
+    }
 
     // 1. Import raw passphrase
     const keyMaterial = await crypto.subtle.importKey(

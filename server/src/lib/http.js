@@ -1,6 +1,10 @@
 const DANGEROUS_PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const RATE_LIMIT_BUCKETS = new Map();
 const MAX_RATE_LIMIT_KEYS = 2000;
+const MAX_JSON_DEPTH = 12;
+const MAX_JSON_NODES = 10000;
+const SAFE_HOST_HEADER_RE = /^[a-zA-Z0-9.-]+(:\d{1,5})?$/;
+const HEADER_INJECTION_RE = /[\r\n\0\u0085\u2028\u2029]/;
 
 function isHostedEnvironment() {
   return (
@@ -12,28 +16,51 @@ function isHostedEnvironment() {
   );
 }
 
-function sanitizeObject(obj, depth = 0) {
-  if (depth > 12 || obj === null || obj === undefined) return obj;
-  if (typeof obj !== 'object') return obj;
+function sanitizeObject(obj, depth = 0, state = { nodes: 0 }) {
+  if (depth > MAX_JSON_DEPTH) {
+    const err = new Error('JSON nesting depth exceeds maximum allowed limit');
+    err.code = 'PAYLOAD_TOO_DEEP';
+    throw err;
+  }
+  if (obj === null || obj === undefined || typeof obj !== 'object') {
+    return obj;
+  }
+  state.nodes += 1;
+  if (state.nodes > MAX_JSON_NODES) {
+    const err = new Error('JSON payload exceeds maximum allowed complexity');
+    err.code = 'PAYLOAD_TOO_COMPLEX';
+    throw err;
+  }
   if (Array.isArray(obj)) {
-    return obj.map((item) => sanitizeObject(item, depth + 1));
+    return obj.map((item) => sanitizeObject(item, depth + 1, state));
   }
   const clean = {};
-  for (const [key, value] of Object.entries(obj)) {
+  for (const key of Object.keys(obj)) {
     if (DANGEROUS_PROTO_KEYS.has(key)) continue;
-    clean[key] = sanitizeObject(value, depth + 1);
+    clean[key] = sanitizeObject(obj[key], depth + 1, state);
   }
   return clean;
 }
 
+function safeJsonParse(raw) {
+  const parsed = JSON.parse(raw, (key, value) => {
+    if (DANGEROUS_PROTO_KEYS.has(key)) return undefined;
+    return value;
+  });
+  return sanitizeObject(parsed);
+}
+
 function normalizeOrigin(url) {
   if (!url || typeof url !== 'string') return '';
+  if (HEADER_INJECTION_RE.test(url)) return '';
   return url.trim().replace(/\/+$/, '');
 }
 
 function applyCorsAndSecurityHeaders(req, res) {
   const origin = req.headers.origin;
-  const host = req.headers.host;
+  const host = typeof req.headers.host === 'string' && SAFE_HOST_HEADER_RE.test(req.headers.host)
+    ? req.headers.host
+    : '';
   const hosted = isHostedEnvironment();
 
   const envOrigins = new Set(
@@ -59,24 +86,27 @@ function applyCorsAndSecurityHeaders(req, res) {
   }
 
   let isAllowedOrigin = false;
+  let safeNormalizedOrigin = '';
   if (!origin) {
     isAllowedOrigin = true; // Same-origin, server-to-server, Render healthcheck
   } else {
-    const normalizedOrigin = normalizeOrigin(origin);
-    const matchesSameHost =
-      Boolean(host) &&
-      (normalizedOrigin === `https://${host}` ||
-        (!hosted && normalizedOrigin === `http://${host}`));
-    const matchesLocalDev =
-      !hosted && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(normalizedOrigin);
+    safeNormalizedOrigin = normalizeOrigin(origin);
+    if (safeNormalizedOrigin) {
+      const matchesSameHost =
+        Boolean(host) &&
+        (safeNormalizedOrigin === `https://${host}` ||
+          (!hosted && safeNormalizedOrigin === `http://${host}`));
+      const matchesLocalDev =
+        !hosted && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?$/.test(safeNormalizedOrigin);
 
-    if (envOrigins.has(normalizedOrigin) || matchesSameHost || matchesLocalDev) {
-      isAllowedOrigin = true;
+      if (envOrigins.has(safeNormalizedOrigin) || matchesSameHost || matchesLocalDev) {
+        isAllowedOrigin = true;
+      }
     }
   }
 
-  if (isAllowedOrigin && origin) {
-    res.setHeader('Access-Control-Allow-Origin', origin);
+  if (isAllowedOrigin && safeNormalizedOrigin) {
+    res.setHeader('Access-Control-Allow-Origin', safeNormalizedOrigin);
     res.setHeader('Access-Control-Allow-Credentials', 'true');
   }
   res.setHeader('Vary', 'Origin');
@@ -89,6 +119,8 @@ function applyCorsAndSecurityHeaders(req, res) {
   // Hardened Security Headers
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('X-DNS-Prefetch-Control', 'off');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
@@ -122,7 +154,8 @@ function escapeHtml(str) {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
+    .replace(/'/g, '&#39;')
+    .replace(/`/g, '&#96;');
 }
 
 /**
@@ -149,9 +182,15 @@ function checkRateLimit(req, res, bucket, { max = 30, windowMs = 5 * 60 * 1000, 
   const key = `${bucket}:${ip}${keySuffix ? `:${keySuffix}` : ''}`;
   const now = Date.now();
 
-  if (RATE_LIMIT_BUCKETS.size > MAX_RATE_LIMIT_KEYS) {
+  if (RATE_LIMIT_BUCKETS.size >= MAX_RATE_LIMIT_KEYS) {
     for (const [k, v] of RATE_LIMIT_BUCKETS.entries()) {
       if (v.resetAt <= now) RATE_LIMIT_BUCKETS.delete(k);
+    }
+    // Enforce strict memory cap even under high-cardinality IP flood
+    while (RATE_LIMIT_BUCKETS.size >= MAX_RATE_LIMIT_KEYS) {
+      const oldestKey = RATE_LIMIT_BUCKETS.keys().next().value;
+      if (!oldestKey) break;
+      RATE_LIMIT_BUCKETS.delete(oldestKey);
     }
   }
 
@@ -176,13 +215,23 @@ function checkRateLimit(req, res, bucket, { max = 30, windowMs = 5 * 60 * 1000, 
   return true;
 }
 
+function containsHeaderInjection(value) {
+  return typeof value === 'string' && HEADER_INJECTION_RE.test(value);
+}
+
 function sanitizeHeaderValue(value) {
-  return String(value || '').replace(/[\r\n]+/g, ' ').trim();
+  return String(value || '')
+    .replace(/[\r\n\0\x00-\x1f\x7f\u0085\u2028\u2029]+/g, ' ')
+    .trim();
 }
 
 module.exports = {
+  DANGEROUS_PROTO_KEYS,
+  MAX_JSON_DEPTH,
+  MAX_JSON_NODES,
   isHostedEnvironment,
   sanitizeObject,
+  safeJsonParse,
   normalizeOrigin,
   applyCorsAndSecurityHeaders,
   sendError,
@@ -190,5 +239,6 @@ module.exports = {
   escapeHtml,
   getClientIp,
   checkRateLimit,
+  containsHeaderInjection,
   sanitizeHeaderValue,
 };

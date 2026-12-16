@@ -298,7 +298,7 @@ export const AiKeysTab: React.FC = React.memo(() => {
               key={id}
               title={cap.detail}
               className={cn(
-                'flex flex-col justify-between gap-2 h-full p-3.5 rounded-[16px] border backdrop-blur-md transition-[border-color,background-color,box-shadow] duration-180 ease-spring',
+                'flex flex-col justify-between gap-2 h-full p-3.5 rounded-[16px] border transition-[border-color,background-color,box-shadow] duration-180 ease-spring',
                 cap.ready
                   ? 'bg-emerald-500/[0.045] dark:bg-emerald-400/[0.06] border-emerald-500/20 dark:border-emerald-400/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.7),0_1px_3px_rgba(0,0,0,0.03)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
                   : 'bg-amber-500/[0.045] dark:bg-amber-400/[0.06] border-amber-500/20 dark:border-amber-400/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.7),0_1px_3px_rgba(0,0,0,0.03)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
@@ -570,7 +570,7 @@ export const AiKeysTab: React.FC = React.memo(() => {
               disabled={isAddingKey || !newKeyInput.trim()}
               icon={<SFPlus size={13} />}
               title="Thêm khóa Google Gemini API"
-              className="rounded-xl px-4 h-[38px] whitespace-nowrap"
+              className="rounded-full px-4 h-[38px] whitespace-nowrap"
             >
               {isAddingKey ? 'Đang thêm…' : 'Thêm'}
             </Button>

@@ -595,7 +595,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         aria-modal="true"
         aria-label="Tìm kiếm nhanh Spotlight"
         className={cn(
-          'relative w-full max-w-2xl sm:max-w-[720px] bg-white dark:bg-[#1e1e24] rounded-[26px] shadow-[0_32px_90px_rgba(0,0,0,0.35),0_10px_30px_rgba(0,0,0,0.12),inset_0_1.5px_1px_rgba(255,255,255,1)] dark:shadow-[0_36px_100px_rgba(0,0,0,0.85),0_12px_36px_rgba(0,0,0,0.6),inset_0_1.5px_1px_rgba(255,255,255,0.15)] border border-black/10 dark:border-white/15 overflow-hidden z-10 flex flex-col',
+          'relative w-full max-w-2xl sm:max-w-[720px] bg-white/98 dark:bg-[#1e1e24]/98 rounded-[24px] shadow-[0_32px_90px_rgba(0,0,0,0.35),0_10px_30px_rgba(0,0,0,0.12),inset_0_1.5px_1px_rgba(255,255,255,1)] dark:shadow-[0_36px_100px_rgba(0,0,0,0.85),0_12px_36px_rgba(0,0,0,0.6),inset_0_1.5px_1px_rgba(255,255,255,0.15)] border border-black/10 dark:border-white/15 overflow-hidden z-10 flex flex-col',
           isClosing ? 'liquid-droplet-exit' : 'liquid-droplet-enter'
         )}
       >
@@ -855,7 +855,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         {/* Footer Navigation Bar - Desktop Keyboard Shortcuts Only */}
         <div
           onMouseEnter={resetSelectionImmediate}
-          className="hidden sm:flex px-5 py-2.5 border-t border-black/[0.06] dark:border-white/10 bg-[#f5f5f7]/80 dark:bg-[#18181c]/80 backdrop-blur-md items-center justify-between text-[11px] text-[#636366] dark:text-[#a1a1a6]"
+          className="hidden sm:flex px-5 py-2.5 border-t border-black/[0.06] dark:border-white/10 bg-[#f5f5f7]/90 dark:bg-[#18181c]/90 items-center justify-between text-[11px] text-[#636366] dark:text-[#a1a1a6]"
         >
           <div className="flex items-center gap-2.5 flex-wrap">
             <span className="inline-flex items-center gap-1">
@@ -885,7 +885,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           </div>
 
           <div className="hidden sm:flex items-center gap-1.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#0066cc] dark:bg-[#2997ff] animate-pulse" />
+            <span className="w-1.5 h-1.5 rounded-full bg-[#0066cc] dark:bg-[#2997ff]" />
             <span className="font-semibold opacity-90 text-[10.5px]">FM Spotlight</span>
           </div>
         </div>

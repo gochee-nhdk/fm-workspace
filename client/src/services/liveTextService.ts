@@ -1,6 +1,9 @@
 import { createWorker, OEM, type Worker as TesseractWorker } from 'tesseract.js';
-import { api } from '@/lib/api';
-import { getActiveGeminiKeys } from '@/services/writingToolsService';
+import {
+  extractTextFromImageWithFailover,
+  getActiveGeminiKeys,
+  refineOcrLinesWithAi,
+} from '@/services/writingToolsService';
 
 export interface LiveTextBBox {
   x0: number; // normalized [0..1]
@@ -31,6 +34,7 @@ export interface LiveTextResult {
 
 export interface RecognizeLiveTextOptions {
   signal?: AbortSignal;
+  forceRefresh?: boolean;
   onRawResult?: (result: LiveTextResult) => void;
   onRefiningStart?: () => void;
   onRefinedResult?: (result: LiveTextResult) => void;
@@ -42,7 +46,11 @@ const IDB_VERSION = 1;
 const IDB_STORE = 'entries';
 const IDB_LRU_LIMIT = 200;
 const MAX_IMAGE_EDGE = 2000;
+const MIN_UPSCALE_TRIGGER_EDGE = 600;
+const MAX_UPSCALE_EDGE = 1200;
 const MAX_REFINE_LINES = 200;
+const WORKER_INIT_TIMEOUT_MS = 20000;
+const RECOGNIZE_TIMEOUT_MS = 25000;
 
 const SELF_HOSTED_WORKER_PATH = '/ocr/worker.min.js';
 const SELF_HOSTED_CORE_PATH = '/ocr';
@@ -274,21 +282,93 @@ async function resolveLangPath(): Promise<string> {
   return resolvedLangPathPromise;
 }
 
+function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  timeoutMessage: string,
+  signal?: AbortSignal
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(createAbortError());
+      return;
+    }
+
+    let settled = false;
+    const cleanup = () => {
+      window.clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onAbort);
+    };
+
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(createAbortError());
+    };
+
+    const timer = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error(timeoutMessage));
+    }, timeoutMs);
+
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+
+    promise.then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(value);
+      },
+      (err) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(err);
+      }
+    );
+  });
+}
+
 async function getOrCreateWorker(): Promise<TesseractWorker> {
   if (workerPromise) return workerPromise;
 
   workerPromise = (async () => {
     const langPath = await resolveLangPath();
-    const worker = await createWorker('vie+eng', OEM.LSTM_ONLY, {
-      workerPath: SELF_HOSTED_WORKER_PATH,
-      corePath: SELF_HOSTED_CORE_PATH,
-      langPath,
-      workerBlobURL: false,
-      gzip: true,
-      legacyCore: false,
-      legacyLang: false,
-    });
-    return worker;
+    try {
+      return await withTimeout(
+        createWorker('vie+eng', OEM.LSTM_ONLY, {
+          workerPath: SELF_HOSTED_WORKER_PATH,
+          corePath: SELF_HOSTED_CORE_PATH,
+          langPath,
+          workerBlobURL: false,
+          gzip: true,
+          legacyCore: false,
+          legacyLang: false,
+          errorHandler: () => {},
+        }),
+        WORKER_INIT_TIMEOUT_MS,
+        'Khởi tạo bộ nhận diện OCR quá thời gian.'
+      );
+    } catch {
+      // Fallback to default CDN worker/core if self-hosted assets fail to load
+      return await withTimeout(
+        createWorker('vie+eng', OEM.LSTM_ONLY, {
+          langPath: FALLBACK_TESSDATA_PATH,
+          gzip: true,
+          legacyCore: false,
+          legacyLang: false,
+          errorHandler: () => {},
+        }),
+        WORKER_INIT_TIMEOUT_MS,
+        'Không thể tải bộ nhận diện OCR.'
+      );
+    }
   })().catch((err) => {
     workerPromise = null;
     throw err;
@@ -389,37 +469,67 @@ async function preprocessImageToCanvas(
   imageUrl: string,
   signal?: AbortSignal
 ): Promise<{ canvas: HTMLCanvasElement; width: number; height: number }> {
-  const img = await loadImageElement(imageUrl, signal);
-  if (signal?.aborted) throw createAbortError();
+  let img: HTMLImageElement;
+  let tempObjectUrl: string | null = null;
 
-  const naturalWidth = img.naturalWidth || img.width;
-  const naturalHeight = img.naturalHeight || img.height;
-  if (!naturalWidth || !naturalHeight) {
-    throw new Error('Ảnh không có kích thước hợp lệ.');
+  try {
+    img = await loadImageElement(imageUrl, signal);
+  } catch (err) {
+    if (signal?.aborted || isAbortError(err)) throw err;
+    // Fallback for remote/blob URLs that failed direct Image load: fetch as Blob -> ObjectURL
+    if (typeof fetch !== 'undefined' && !imageUrl.startsWith('data:')) {
+      const res = await fetch(imageUrl, { signal });
+      if (!res.ok) throw err;
+      const blob = await res.blob();
+      tempObjectUrl = URL.createObjectURL(blob);
+      img = await loadImageElement(tempObjectUrl, signal);
+    } else {
+      throw err;
+    }
   }
 
-  const longestEdge = Math.max(naturalWidth, naturalHeight);
-  const scale = longestEdge > MAX_IMAGE_EDGE ? MAX_IMAGE_EDGE / longestEdge : 1;
-  const width = Math.max(1, Math.round(naturalWidth * scale));
-  const height = Math.max(1, Math.round(naturalHeight * scale));
+  try {
+    if (signal?.aborted) throw createAbortError();
 
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
+    const naturalWidth = img.naturalWidth || img.width;
+    const naturalHeight = img.naturalHeight || img.height;
+    if (!naturalWidth || !naturalHeight) {
+      throw new Error('Ảnh không có kích thước hợp lệ.');
+    }
 
-  const ctx = canvas.getContext('2d', { willReadFrequently: false });
-  if (!ctx) {
-    throw new Error('Không thể khởi tạo canvas xử lý ảnh.');
+    const longestEdge = Math.max(naturalWidth, naturalHeight);
+    let scale = 1;
+    if (longestEdge > MAX_IMAGE_EDGE) {
+      scale = MAX_IMAGE_EDGE / longestEdge;
+    } else if (longestEdge < MIN_UPSCALE_TRIGGER_EDGE) {
+      // Gently upscale small/low-DPI snippets for sharper OCR accuracy
+      scale = Math.min(2, MAX_UPSCALE_EDGE / longestEdge);
+    }
+    const width = Math.max(1, Math.round(naturalWidth * scale));
+    const height = Math.max(1, Math.round(naturalHeight * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+
+    const ctx = canvas.getContext('2d', { willReadFrequently: false });
+    if (!ctx) {
+      throw new Error('Không thể khởi tạo canvas xử lý ảnh.');
+    }
+
+    // White matte ensures transparent PNGs with dark text remain high-contrast for OCR
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, width, height);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, width, height);
+
+    return { canvas, width, height };
+  } finally {
+    if (tempObjectUrl) {
+      URL.revokeObjectURL(tempObjectUrl);
+    }
   }
-
-  // White matte ensures transparent PNGs with dark text remain high-contrast for OCR
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, width, height);
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(img, 0, 0, width, height);
-
-  return { canvas, width, height };
 }
 
 // ---------------------------------------------------------------------------
@@ -475,6 +585,87 @@ function applyRefinedLineText(line: LiveTextLine, refinedText: string): LiveText
   };
 }
 
+function hasActiveGeminiVisionKey(): boolean {
+  return getActiveGeminiKeys().some(
+    (k) =>
+      !k.provider ||
+      k.provider === 'gemini' ||
+      k.key.trim().startsWith('AIzaSy') ||
+      k.key.trim().startsWith('AQ.') ||
+      !k.key.trim().startsWith('sk-')
+  );
+}
+
+function buildSyntheticLinesFromPlainText(text: string): LiveTextLine[] {
+  const rawLines = text
+    .split(/\r?\n/)
+    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+
+  if (rawLines.length === 0) return [];
+
+  const topPad = 0.05;
+  const bottomPad = 0.05;
+  const usableHeight = Math.max(0.1, 1 - topPad - bottomPad);
+  const slotHeight = usableHeight / rawLines.length;
+  const lineHeight = Math.min(0.08, Math.max(0.018, slotHeight * 0.78));
+
+  return rawLines.map((lineText, idx) => {
+    const y0 = clamp01(topPad + idx * slotHeight);
+    const y1 = clamp01(Math.min(0.98, y0 + lineHeight));
+    const baseLine: LiveTextLine = {
+      text: lineText,
+      bbox: { x0: 0.04, y0, x1: 0.96, y1 },
+      words: [],
+    };
+    return applyRefinedLineText(baseLine, lineText);
+  });
+}
+
+async function tryGeminiVisionFallback(
+  canvas: HTMLCanvasElement,
+  originalImageUrl: string,
+  signal?: AbortSignal
+): Promise<LiveTextResult | null> {
+  if (signal?.aborted) throw createAbortError();
+  if (!hasActiveGeminiVisionKey()) return null;
+
+  let dataUrl = '';
+  try {
+    dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+  } catch {
+    if (originalImageUrl.startsWith('data:image/')) {
+      dataUrl = originalImageUrl;
+    }
+  }
+  if (!dataUrl || !dataUrl.startsWith('data:image/')) return null;
+
+  try {
+    const res = await extractTextFromImageWithFailover(dataUrl, signal);
+    if (signal?.aborted) throw createAbortError();
+    if (!res.success || res.noText || !res.text?.trim()) {
+      return {
+        lines: [],
+        fullText: '',
+        refined: true,
+        updatedAt: Date.now(),
+      };
+    }
+
+    const lines = buildSyntheticLinesFromPlainText(res.text);
+    const fullText = lines.map((l) => l.text).join('\n');
+    return {
+      lines,
+      fullText,
+      refined: true,
+      updatedAt: Date.now(),
+    };
+  } catch (err) {
+    if (signal?.aborted || isAbortError(err)) throw err;
+    return null;
+  }
+}
+
 async function tryRefineLinesWithAi(
   rawResult: LiveTextResult,
   cacheKey: string,
@@ -482,13 +673,7 @@ async function tryRefineLinesWithAi(
 ): Promise<LiveTextResult | null> {
   if (options?.signal?.aborted) return null;
   if (rawResult.refined || rawResult.lines.length === 0) return null;
-
-  const activeKeys = getActiveGeminiKeys()
-    .filter((k) => !k.provider || k.provider === 'gemini')
-    .map((k) => k.key.trim())
-    .filter(Boolean);
-
-  if (activeKeys.length === 0) return null;
+  if (!hasActiveGeminiVisionKey()) return null;
 
   const targetCount = Math.min(rawResult.lines.length, MAX_REFINE_LINES);
   const inputLines = rawResult.lines.slice(0, targetCount).map((line) => line.text);
@@ -496,29 +681,10 @@ async function tryRefineLinesWithAi(
   options?.onRefiningStart?.();
 
   try {
-    const response = await api.post<{
-      success?: boolean;
-      lines?: unknown;
-    }>(
-      '/ai/refine-ocr-lines',
-      {
-        lines: inputLines,
-        apiKeys: activeKeys,
-      },
-      {
-        signal: options?.signal,
-        timeout: 20000,
-      }
-    );
+    const refinedLinesPayload = await refineOcrLinesWithAi(inputLines, options?.signal);
 
     if (options?.signal?.aborted) return null;
-
-    const refinedLinesPayload = response.data?.lines;
-    if (
-      !response.data?.success ||
-      !Array.isArray(refinedLinesPayload) ||
-      refinedLinesPayload.length !== inputLines.length
-    ) {
+    if (!refinedLinesPayload || refinedLinesPayload.length !== inputLines.length) {
       return null;
     }
 
@@ -570,104 +736,148 @@ export async function recognizeImageLiveText(
   const cacheKey = buildLiveTextCacheKey(imageId, imageUrl);
 
   // 1. Fast cache hit (<10ms from IDB / <1ms from memory)
-  const cached = await readCache(cacheKey);
-  if (signal?.aborted) throw createAbortError();
-  if (cached) {
-    options?.onRawResult?.(cached);
-    if (!cached.refined && cached.lines.length > 0) {
-      void tryRefineLinesWithAi(cached, cacheKey, options);
+  if (!options?.forceRefresh) {
+    const cached = await readCache(cacheKey);
+    if (signal?.aborted) throw createAbortError();
+    if (cached && cached.lines.length > 0) {
+      options?.onRawResult?.(cached);
+      if (!cached.refined) {
+        void tryRefineLinesWithAi(cached, cacheKey, options);
+      }
+      return cached;
     }
-    return cached;
   }
 
-  // 2. Preprocess image on detached canvas (max 2000px longest edge)
+  // 2. Preprocess image on detached canvas (handles data:, blob:, remote URLs, high/low DPI)
   const { canvas, width, height } = await preprocessImageToCanvas(imageUrl, signal);
   if (signal?.aborted) throw createAbortError();
 
   // 3. Run queued Tesseract.js recognition with block/line/word bounding boxes
-  const rawResult = await enqueueWorkerTask<LiveTextResult>(async () => {
-    const worker = await getOrCreateWorker();
-    if (signal?.aborted) throw createAbortError();
+  let tesseractResult: LiveTextResult | null = null;
+  let tesseractError: unknown = null;
 
-    const { data } = await worker.recognize(canvas, {}, { text: true, blocks: true });
+  try {
+    tesseractResult = await enqueueWorkerTask<LiveTextResult>(async () => {
+      const worker = await getOrCreateWorker();
+      if (signal?.aborted) throw createAbortError();
 
-    const lines: LiveTextLine[] = [];
-    const blocks = data.blocks ?? [];
+      const { data } = await withTimeout(
+        worker.recognize(canvas, {}, { text: true, blocks: true }),
+        RECOGNIZE_TIMEOUT_MS,
+        'Nhận diện văn bản trên ảnh quá thời gian.',
+        signal
+      );
 
-    for (const block of blocks) {
-      for (const paragraph of block.paragraphs ?? []) {
-        for (const line of paragraph.lines ?? []) {
-          const lineText = (line.text || '').replace(/\s+/g, ' ').trim();
-          if (!lineText) continue;
+      let lines: LiveTextLine[] = [];
+      const blocks = data.blocks ?? [];
 
-          const lb = line.bbox;
-          if (!lb || lb.x1 <= lb.x0 || lb.y1 <= lb.y0) continue;
+      for (const block of blocks) {
+        for (const paragraph of block.paragraphs ?? []) {
+          for (const line of paragraph.lines ?? []) {
+            const lineText = (line.text || '').replace(/\s+/g, ' ').trim();
+            if (!lineText) continue;
 
-          const normalizedLineBox: LiveTextBBox = {
-            x0: clamp01(lb.x0 / width),
-            y0: clamp01(lb.y0 / height),
-            x1: clamp01(lb.x1 / width),
-            y1: clamp01(lb.y1 / height),
-          };
+            const lb = line.bbox;
+            if (!lb || lb.x1 <= lb.x0 || lb.y1 <= lb.y0) continue;
 
-          const words: LiveTextWord[] = [];
-          for (const word of line.words ?? []) {
-            const wordText = (word.text || '').trim();
-            if (!wordText) continue;
-            const wb = word.bbox;
-            if (!wb || wb.x1 <= wb.x0 || wb.y1 <= wb.y0) continue;
-            words.push({
-              text: wordText,
-              bbox: {
-                x0: clamp01(wb.x0 / width),
-                y0: clamp01(wb.y0 / height),
-                x1: clamp01(wb.x1 / width),
-                y1: clamp01(wb.y1 / height),
-              },
-              confidence: word.confidence,
+            const normalizedLineBox: LiveTextBBox = {
+              x0: clamp01(lb.x0 / width),
+              y0: clamp01(lb.y0 / height),
+              x1: clamp01(lb.x1 / width),
+              y1: clamp01(lb.y1 / height),
+            };
+
+            const words: LiveTextWord[] = [];
+            for (const word of line.words ?? []) {
+              const wordText = (word.text || '').trim();
+              if (!wordText) continue;
+              const wb = word.bbox;
+              if (!wb || wb.x1 <= wb.x0 || wb.y1 <= wb.y0) continue;
+              words.push({
+                text: wordText,
+                bbox: {
+                  x0: clamp01(wb.x0 / width),
+                  y0: clamp01(wb.y0 / height),
+                  x1: clamp01(wb.x1 / width),
+                  y1: clamp01(wb.y1 / height),
+                },
+                confidence: word.confidence,
+              });
+            }
+
+            lines.push({
+              text: lineText,
+              bbox: normalizedLineBox,
+              words,
+              confidence: line.confidence,
             });
           }
-
-          lines.push({
-            text: lineText,
-            bbox: normalizedLineBox,
-            words,
-            confidence: line.confidence,
-          });
         }
       }
-    }
 
-    // Sort top-to-bottom, then left-to-right for natural browser text selection order
-    lines.sort((a, b) => {
-      const yDiff = a.bbox.y0 - b.bbox.y0;
-      const avgHeight = ((a.bbox.y1 - a.bbox.y0) + (b.bbox.y1 - b.bbox.y0)) / 2;
-      if (Math.abs(yDiff) > avgHeight * 0.5) return yDiff;
-      return a.bbox.x0 - b.bbox.x0;
-    });
+      // Fallback if Tesseract returned plain data.text without populated blocks
+      if (lines.length === 0 && typeof data.text === 'string' && data.text.trim()) {
+        lines = buildSyntheticLinesFromPlainText(data.text);
+      }
 
-    const fullText = lines.map((l) => l.text).join('\n');
-    const result: LiveTextResult = {
-      lines,
-      fullText,
-      refined: false,
-      updatedAt: Date.now(),
-    };
+      // Sort top-to-bottom, then left-to-right for natural browser text selection order
+      lines.sort((a, b) => {
+        const yDiff = a.bbox.y0 - b.bbox.y0;
+        const avgHeight = ((a.bbox.y1 - a.bbox.y0) + (b.bbox.y1 - b.bbox.y0)) / 2;
+        if (Math.abs(yDiff) > avgHeight * 0.5) return yDiff;
+        return a.bbox.x0 - b.bbox.x0;
+      });
 
-    // Persist even if caller aborted right after recognition finished so reopening is instant
-    await writeCache(cacheKey, result);
-    return result;
-  }, signal);
+      const fullText = lines.map((l) => l.text).join('\n');
+      return {
+        lines,
+        fullText,
+        refined: false,
+        updatedAt: Date.now(),
+      };
+    }, signal);
+  } catch (err) {
+    if (signal?.aborted || isAbortError(err)) throw err;
+    tesseractError = err;
+  }
 
   if (signal?.aborted) throw createAbortError();
 
-  // Emit immediate raw result so user can select text right away
-  options?.onRawResult?.(rawResult);
+  // 4. Fallback to Gemini Vision OCR if Tesseract returned empty or errored and a Gemini key is configured
+  if (!tesseractResult || tesseractResult.lines.length === 0) {
+    const visionResult = await tryGeminiVisionFallback(canvas, imageUrl, signal);
+    if (signal?.aborted) throw createAbortError();
 
-  // 4. Fire non-blocking AI Vietnamese diacritic refinement if active keys exist
-  if (rawResult.lines.length > 0) {
-    void tryRefineLinesWithAi(rawResult, cacheKey, options);
+    if (visionResult) {
+      if (visionResult.lines.length > 0) {
+        await writeCache(cacheKey, visionResult);
+      }
+      options?.onRawResult?.(visionResult);
+      return visionResult;
+    }
+
+    if (tesseractError) {
+      throw tesseractError;
+    }
+
+    const emptyResult: LiveTextResult = tesseractResult ?? {
+      lines: [],
+      fullText: '',
+      refined: true,
+      updatedAt: Date.now(),
+    };
+    options?.onRawResult?.(emptyResult);
+    return emptyResult;
   }
 
-  return rawResult;
+  // Persist non-empty Tesseract result so reopening is instant
+  await writeCache(cacheKey, tesseractResult);
+
+  // Emit immediate raw result so user can select & copy text right away
+  options?.onRawResult?.(tesseractResult);
+
+  // 5. Fire non-blocking AI Vietnamese diacritic refinement if active keys exist
+  void tryRefineLinesWithAi(tesseractResult, cacheKey, options);
+
+  return tesseractResult;
 }

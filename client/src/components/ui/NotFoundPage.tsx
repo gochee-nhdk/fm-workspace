@@ -8,7 +8,7 @@ export const NotFoundPage: React.FC = () => {
 
   return (
     <div className="flex-1 flex items-center justify-center p-6 min-h-[70vh]">
-      <div className="max-w-md w-full text-center p-8 rounded-3xl bg-white/70 dark:bg-[#1c1c1e]/70 backdrop-blur-2xl border border-black/[0.08] dark:border-white/[0.12] shadow-2xl space-y-6">
+      <div className="max-w-md w-full text-center p-8 rounded-[24px] bg-white/80 dark:bg-[#1c1c1e]/80 backdrop-blur-xl border border-black/[0.08] dark:border-white/[0.12] shadow-2xl space-y-6">
         <div className="w-16 h-16 rounded-2xl bg-amber-500/10 dark:bg-amber-400/15 border border-amber-500/20 text-amber-600 dark:text-amber-400 flex items-center justify-center mx-auto shadow-sm">
           <SFExclamationmarkCircle size={32} />
         </div>

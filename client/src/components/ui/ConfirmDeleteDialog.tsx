@@ -66,7 +66,7 @@ export const ConfirmDeleteDialog: React.FC<ConfirmDeleteDialogProps> = ({
       zIndex={10030}
       title={title}
       overlayClassName="p-3 sm:p-4"
-      contentClassName="relative bg-white/95 dark:bg-[#1c1c22]/95 backdrop-blur-2xl rounded-[24px] max-w-md w-full p-5 sm:p-6 shadow-[0_24px_80px_rgba(0,0,0,0.25),inset_0_1.5px_1px_rgba(255,255,255,0.95)] dark:shadow-[0_28px_84px_rgba(0,0,0,0.6),inset_0_1.5px_1px_rgba(255,255,255,0.12)] border border-black/10 dark:border-white/15"
+      contentClassName="relative bg-white/96 dark:bg-[#1c1c22]/96 rounded-[24px] max-w-md w-full p-5 sm:p-6 shadow-[0_24px_80px_rgba(0,0,0,0.25),inset_0_1.5px_1px_rgba(255,255,255,0.95)] dark:shadow-[0_28px_84px_rgba(0,0,0,0.6),inset_0_1.5px_1px_rgba(255,255,255,0.12)] border border-black/10 dark:border-white/15"
     >
       <CloseButton
         onClick={handleClose}

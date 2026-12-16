@@ -129,18 +129,19 @@ export const WorkspaceSearchBar: React.FC<WorkspaceSearchBarProps> = React.memo(
             <button
               type="button"
               onClick={onToggleFavorites}
-              className={`h-9 flex items-center gap-2 px-3.5 rounded-full text-[12.5px] transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-200 cursor-pointer select-none active:scale-95 border ${
+              className={`h-9 flex items-center gap-2 px-3.5 rounded-full text-[12.5px] transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-180 ease-spring cursor-pointer select-none active:scale-95 touch-manipulation border ${
                 onlyFavorites
                   ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/40 shadow-[0_2px_10px_rgba(245,158,11,0.25)] font-semibold'
                   : 'bg-white/80 dark:bg-white/[0.08] hover:bg-white dark:hover:bg-white/[0.14] text-[#1d1d1f] dark:text-[#f5f5f7] border-black/[0.08] dark:border-white/[0.12] shadow-2xs'
               }`}
+              title="Lọc chỉ các liên kết yêu thích"
             >
               {onlyFavorites ? (
                 <SFStarFill size={14} className="text-amber-500 scale-110 transition-transform" />
               ) : (
                 <SFStar size={14} className="text-[#8e8e93] transition-transform" />
               )}
-              <span>Chỉ mục Yêu thích</span>
+              <span>Yêu thích</span>
               {favoriteCount > 0 && (
                 <span
                   className={`px-1.5 py-0.5 rounded-full text-[10.5px] font-mono leading-none ${
@@ -159,7 +160,7 @@ export const WorkspaceSearchBar: React.FC<WorkspaceSearchBarProps> = React.memo(
                 <button
                   type="button"
                   onClick={() => setCategoryDropdownOpen((prev) => !prev)}
-                  className={`h-9 flex items-center gap-2 px-3.5 rounded-full text-[12.5px] font-medium transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-200 cursor-pointer select-none border active:scale-95 ${
+                  className={`h-9 flex items-center gap-2 px-3.5 rounded-full text-[12.5px] font-medium transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-180 ease-spring cursor-pointer select-none border active:scale-95 touch-manipulation ${
                     selectedCategory !== 'ALL'
                       ? 'bg-[#0066cc]/10 dark:bg-[#2997ff]/15 text-[#0066cc] dark:text-[#2997ff] border-[#0066cc]/35 shadow-[0_2px_10px_rgba(0,102,204,0.2)] font-semibold'
                       : 'bg-white/80 dark:bg-white/[0.08] hover:bg-white dark:hover:bg-white/[0.14] text-[#1d1d1f] dark:text-[#f5f5f7] border-black/[0.08] dark:border-white/[0.12] shadow-2xs'
@@ -187,7 +188,7 @@ export const WorkspaceSearchBar: React.FC<WorkspaceSearchBarProps> = React.memo(
                 </button>
 
                 {categoryDropdownOpen && (
-                  <div className="absolute right-0 top-full mt-2 w-64 rounded-2xl bg-white dark:bg-[#1c1c24] backdrop-blur-3xl border border-black/10 dark:border-white/15 p-1.5 shadow-[0_20px_48px_-6px_rgba(0,0,0,0.25),0_6px_16px_rgba(0,0,0,0.08)] z-50 apple-popover-tr">
+                  <div className="absolute right-0 top-full mt-2 w-64 rounded-2xl bg-white/96 dark:bg-[#1c1c24]/96 backdrop-blur-lg border border-black/10 dark:border-white/15 p-1.5 shadow-[0_20px_48px_-6px_rgba(0,0,0,0.25),0_6px_16px_rgba(0,0,0,0.08)] z-50 apple-popover-tr">
                     <div className="max-h-60 overflow-y-auto space-y-0.5 pr-0.5">
                       <button
                         type="button"

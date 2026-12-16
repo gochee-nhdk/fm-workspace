@@ -1,14 +1,17 @@
 const {
   isHostedEnvironment,
   sanitizeObject,
+  safeJsonParse,
   applyCorsAndSecurityHeaders,
   sendError,
+  sanitizeHeaderValue,
 } = require('./lib/http');
 const { handleAiRoute } = require('./routes/ai');
 const { handleNotificationsRoute } = require('./routes/notifications');
 
 const DEFAULT_MAX_BODY_BYTES = 1 * 1024 * 1024; // 1MB default for JSON API calls
 const IMAGE_OCR_MAX_BODY_BYTES = 20 * 1024 * 1024; // 20MB for base64 image OCR payloads
+const ALLOWED_HTTP_METHODS = new Set(['GET', 'POST', 'OPTIONS', 'HEAD']);
 
 function resolvePathname(req, forcedPath) {
   let pathname = forcedPath || '';
@@ -37,7 +40,12 @@ function getMaxBodyBytesForPath(rawUrl) {
 async function handleApiRequest(req, res, forcedPath) {
   const { isAllowedOrigin } = applyCorsAndSecurityHeaders(req, res);
 
-  if (req.method === 'OPTIONS') {
+  const method = String(req.method || 'GET').toUpperCase();
+  if (!ALLOWED_HTTP_METHODS.has(method)) {
+    return sendError(res, 405, 'MethodNotAllowed', 'Phương thức HTTP không được hỗ trợ');
+  }
+
+  if (method === 'OPTIONS') {
     if (!isAllowedOrigin && req.headers.origin) {
       return sendError(res, 403, 'Forbidden', 'Origin không nằm trong danh sách cho phép');
     }
@@ -51,23 +59,36 @@ async function handleApiRequest(req, res, forcedPath) {
   const pathname = resolvePathname(req, forcedPath);
   const maxBodyBytes = getMaxBodyBytesForPath(pathname);
 
-  // Parse string body if received as raw text (with per-route size guard)
+  // Parse string body if received as raw text (with per-route size, depth & prototype-pollution guard)
   if (req.body && typeof req.body === 'string') {
     if (Buffer.byteLength(req.body, 'utf8') > maxBodyBytes) {
       return sendError(res, 413, 'PayloadTooLarge', 'Dung lượng yêu cầu vượt quá giới hạn cho phép');
     }
     try {
-      req.body = JSON.parse(req.body);
-    } catch (_) {
+      req.body = safeJsonParse(req.body);
+    } catch (parseErr) {
+      if (parseErr && (parseErr.code === 'PAYLOAD_TOO_DEEP' || parseErr.code === 'PAYLOAD_TOO_COMPLEX')) {
+        return sendError(res, 400, 'BadRequest', 'Cấu trúc dữ liệu JSON quá sâu hoặc quá phức tạp');
+      }
+      return sendError(res, 400, 'BadRequest', 'Payload JSON không hợp lệ');
+    }
+  } else if (req.body && typeof req.body === 'object') {
+    try {
+      req.body = sanitizeObject(req.body);
+    } catch (err) {
+      if (err && (err.code === 'PAYLOAD_TOO_DEEP' || err.code === 'PAYLOAD_TOO_COMPLEX')) {
+        return sendError(res, 400, 'BadRequest', 'Cấu trúc dữ liệu JSON quá sâu hoặc quá phức tạp');
+      }
       return sendError(res, 400, 'BadRequest', 'Payload JSON không hợp lệ');
     }
   }
 
-  if (req.body && typeof req.body === 'object') {
-    req.body = sanitizeObject(req.body);
-  }
   if (req.query && typeof req.query === 'object') {
-    req.query = sanitizeObject(req.query);
+    try {
+      req.query = sanitizeObject(req.query);
+    } catch (_) {
+      return sendError(res, 400, 'BadRequest', 'Tham số truy vấn không hợp lệ');
+    }
   }
 
   try {
@@ -91,11 +112,12 @@ async function handleApiRequest(req, res, forcedPath) {
       return await handleNotificationsRoute(req, res, pathname);
     }
 
+    const safePath = sanitizeHeaderValue(pathname).slice(0, 120);
     return sendError(
       res,
       404,
       'NotFound',
-      `Endpoint ${pathname} không tồn tại trên Backend API`
+      `Endpoint ${safePath} không tồn tại trên Backend API`
     );
   } catch (error) {
     console.error('Backend API Error:', error?.message || error);

@@ -607,7 +607,7 @@ export const AppleDateTimePicker: React.FC<AppleDateTimePickerProps> = ({
           <div
             onClick={(e) => e.stopPropagation()}
             className={cn(
-              'w-full p-3 rounded-2xl bg-white/92 dark:bg-[#252528]/92 backdrop-blur-2xl shadow-[0_24px_70px_rgba(0,0,0,0.35),inset_0_1px_1px_rgba(255,255,255,0.85)] dark:shadow-[0_24px_70px_rgba(0,0,0,0.65),inset_0_1px_1px_rgba(255,255,255,0.15)] border border-black/10 dark:border-white/15 flex flex-col gap-2',
+              'w-full p-3 rounded-2xl bg-white/95 dark:bg-[#252528]/95 backdrop-blur-lg shadow-[0_24px_70px_rgba(0,0,0,0.35),inset_0_1px_1px_rgba(255,255,255,0.85)] dark:shadow-[0_24px_70px_rgba(0,0,0,0.65),inset_0_1px_1px_rgba(255,255,255,0.15)] border border-black/10 dark:border-white/15 flex flex-col gap-2',
               'transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-200 ease-out',
               isSubPickerExiting
                 ? 'scale-95 opacity-0'

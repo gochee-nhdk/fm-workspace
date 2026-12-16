@@ -48,6 +48,25 @@ import {
   renderEditorCanvas,
 } from './image-editor/canvasHelpers';
 import { ImageEditorHeader } from './image-editor/ImageEditorHeader';
+import { CropOverlay } from './image-editor/CropOverlay';
+import {
+  type CropRect,
+  CROP_ASPECT_PRESETS,
+  isSameAspectRatio,
+  getRotatedCanvasSize,
+  createInitialCropBox,
+  applyAspectRatioToCropBox,
+  cropBaseImageToDataUrl,
+  transformAnnotationsForCrop,
+} from './image-editor/cropHelpers';
+
+interface EditorSnapshot {
+  annotations: Annotation[];
+  imageUrl: string;
+  naturalSize: { w: number; h: number };
+  rotation: number;
+  hasCropped: boolean;
+}
 
 export type {
   AnnotationTool,
@@ -133,10 +152,12 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
 
   const [rotation, setRotation] = useState<number>(0); // 0, 90, 180, 270
 
-  // Annotation states
+  // Annotation & Undo/Redo Snapshot states (preserves history across crops)
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
-  const [history, setHistory] = useState<Annotation[][]>([[]]);
+  const [history, setHistory] = useState<EditorSnapshot[]>([]);
   const [historyIndex, setHistoryIndex] = useState<number>(0);
+  const imageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
+  const currentImageUrlRef = useRef<string>('');
 
   // Selected annotation for moving / dragging / resizing in 'select' mode
   const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null);
@@ -192,12 +213,9 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
   const supportsEyeDropper = typeof window !== 'undefined' && 'EyeDropper' in window;
 
   // Crop states
-  const [cropBox, setCropBox] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  const [cropBox, setCropBox] = useState<CropRect | null>(null);
+  const liveCropBoxRef = useRef<CropRect | null>(null);
   const [cropAspectRatio, setCropAspectRatio] = useState<number | null>(null);
-  const [cropDragMode, setCropDragMode] = useState<
-    'move' | 'nw' | 'ne' | 'se' | 'sw' | 'n' | 'e' | 's' | 'w' | null
-  >(null);
-  const cropDragStartRef = useRef<{ pt: Point; initialBox: { x: number; y: number; w: number; h: number } } | null>(null);
 
   // Canvas DOM refs
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -259,6 +277,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     } else {
       if (tool !== 'crop') {
         setCropBox(null);
+        liveCropBoxRef.current = null;
+        setCropAspectRatio(null);
       }
       setActiveTool(tool);
     }
@@ -291,27 +311,45 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
 
   // Load image element
   useEffect(() => {
-    if (!isOpen || !image.url) return;
+    if (!isOpen || !image.url) {
+      imageCacheRef.current.clear();
+      return;
+    }
 
     setImgLoaded(false);
     setHasCropped(false);
     setAnnotations([]);
-    setHistory([[]]);
+    setHistory([]);
     setHistoryIndex(0);
     setRotation(0);
     setActiveInlineText(null);
     setIsInlineColorOpen(false);
     setSelectedAnnotationId(null);
     setCropBox(null);
+    liveCropBoxRef.current = null;
     setCropAspectRatio(null);
     setActiveTool('select');
     originalImageUrlRef.current = image.url;
+    currentImageUrlRef.current = image.url;
+    imageCacheRef.current.clear();
 
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => {
+      const initSize = { w: img.naturalWidth || 800, h: img.naturalHeight || 600 };
       imageElementRef.current = img;
-      setNaturalSize({ w: img.naturalWidth || 800, h: img.naturalHeight || 600 });
+      imageCacheRef.current.set(image.url, img);
+      setNaturalSize(initSize);
+      setHistory([
+        {
+          annotations: [],
+          imageUrl: image.url,
+          naturalSize: initSize,
+          rotation: 0,
+          hasCropped: false,
+        },
+      ]);
+      setHistoryIndex(0);
       setImgLoaded(true);
     };
     img.onerror = () => {
@@ -379,47 +417,117 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     };
   }, [inlineDragMode]);
 
-  // Handle undo/redo state management
-  const pushState = useCallback((newAnnotations: Annotation[]) => {
-    setHistory((prev) => {
-      const trimmed = prev.slice(0, historyIndex + 1);
-      return [...trimmed, newAnnotations];
-    });
-    setHistoryIndex((prev) => prev + 1);
-    setAnnotations(newAnnotations);
-  }, [historyIndex]);
+  // Handle undo/redo state management (full snapshot history including crops)
+  const pushSnapshot = useCallback(
+    (snapshot: EditorSnapshot) => {
+      setHistory((prev) => {
+        const trimmed = prev.slice(0, historyIndex + 1);
+        return [...trimmed, snapshot];
+      });
+      setHistoryIndex((prev) => prev + 1);
+      setAnnotations(snapshot.annotations);
+    },
+    [historyIndex]
+  );
+
+  const pushState = useCallback(
+    (newAnnotations: Annotation[]) => {
+      pushSnapshot({
+        annotations: newAnnotations,
+        imageUrl: currentImageUrlRef.current || originalImageUrlRef.current,
+        naturalSize,
+        rotation,
+        hasCropped,
+      });
+    },
+    [pushSnapshot, naturalSize, rotation, hasCropped]
+  );
+
+  const applySnapshot = useCallback((snap: EditorSnapshot) => {
+    setSelectedAnnotationId(null);
+    setActiveInlineText(null);
+    setIsInlineColorOpen(false);
+    setCropBox(null);
+    liveCropBoxRef.current = null;
+    setCropAspectRatio(null);
+    setActiveTool((prev) => (prev === 'crop' ? 'select' : prev));
+
+    const finalize = (imgEl: HTMLImageElement) => {
+      imageElementRef.current = imgEl;
+      currentImageUrlRef.current = snap.imageUrl;
+      setNaturalSize(snap.naturalSize);
+      setRotation(snap.rotation);
+      setHasCropped(snap.hasCropped);
+      setAnnotations(snap.annotations);
+    };
+
+    if (snap.imageUrl && snap.imageUrl !== currentImageUrlRef.current) {
+      const cached = imageCacheRef.current.get(snap.imageUrl);
+      if (cached) {
+        finalize(cached);
+      } else {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => {
+          imageCacheRef.current.set(snap.imageUrl, img);
+          finalize(img);
+        };
+        img.src = snap.imageUrl;
+      }
+    } else {
+      setNaturalSize(snap.naturalSize);
+      setRotation(snap.rotation);
+      setHasCropped(snap.hasCropped);
+      setAnnotations(snap.annotations);
+    }
+  }, []);
 
   const handleUndo = useCallback(() => {
-    if (historyIndex > 0) {
+    if (historyIndex > 0 && history[historyIndex - 1]) {
       const prevIndex = historyIndex - 1;
       setHistoryIndex(prevIndex);
-      setAnnotations(history[prevIndex]);
-      setSelectedAnnotationId(null);
+      applySnapshot(history[prevIndex]);
     }
-  }, [history, historyIndex]);
+  }, [history, historyIndex, applySnapshot]);
 
   const handleRedo = useCallback(() => {
-    if (historyIndex < history.length - 1) {
+    if (historyIndex < history.length - 1 && history[historyIndex + 1]) {
       const nextIndex = historyIndex + 1;
       setHistoryIndex(nextIndex);
-      setAnnotations(history[nextIndex]);
-      setSelectedAnnotationId(null);
+      applySnapshot(history[nextIndex]);
     }
-  }, [history, historyIndex]);
+  }, [history, historyIndex, applySnapshot]);
 
   const handleRotate = useCallback(() => {
-    setRotation((r) => ((r + 90) % 360) as 0 | 90 | 180 | 270);
-  }, []);
+    const nextRot = ((rotation + 90) % 360) as 0 | 90 | 180 | 270;
+    setRotation(nextRot);
+    if (activeTool === 'crop') {
+      const { w, h } = getRotatedCanvasSize(naturalSize, nextRot);
+      const nextBox = createInitialCropBox(w, h, cropAspectRatio);
+      liveCropBoxRef.current = nextBox;
+      setCropBox(nextBox);
+    }
+  }, [rotation, activeTool, naturalSize, cropAspectRatio]);
 
   const handleResetOriginal = useCallback(() => {
     if (!originalImageUrlRef.current) return;
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => {
+    const origUrl = originalImageUrlRef.current;
+    const applyReset = (img: HTMLImageElement) => {
+      const origSize = { w: img.naturalWidth || 800, h: img.naturalHeight || 600 };
       imageElementRef.current = img;
-      setNaturalSize({ w: img.naturalWidth || 800, h: img.naturalHeight || 600 });
+      currentImageUrlRef.current = origUrl;
+      imageCacheRef.current.set(origUrl, img);
+      setNaturalSize(origSize);
       setAnnotations([]);
-      setHistory([[]]);
+      setHistory([
+        {
+          annotations: [],
+          imageUrl: origUrl,
+          naturalSize: origSize,
+          rotation: 0,
+          hasCropped: false,
+        },
+      ]);
       setHistoryIndex(0);
       setRotation(0);
       setHasCropped(false);
@@ -427,149 +535,60 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
       setIsInlineColorOpen(false);
       setSelectedAnnotationId(null);
       setCropBox(null);
+      liveCropBoxRef.current = null;
       setCropAspectRatio(null);
       setActiveTool('select');
       toast.success('Đã khôi phục ảnh về trạng thái ban đầu');
     };
-    img.src = originalImageUrlRef.current;
+
+    const cached = imageCacheRef.current.get(origUrl);
+    if (cached) {
+      applyReset(cached);
+      return;
+    }
+
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => applyReset(img);
+    img.src = origUrl;
   }, []);
+
+  const handleEnterCropMode = useCallback(() => {
+    setSelectedAnnotationId(null);
+    setActiveInlineText(null);
+    setIsInlineColorOpen(false);
+    setCropAspectRatio(null);
+    setActiveTool('crop');
+    const { w, h } = getRotatedCanvasSize(naturalSize, rotation);
+    const initBox = createInitialCropBox(w, h, null);
+    liveCropBoxRef.current = initBox;
+    setCropBox(initBox);
+  }, [naturalSize, rotation]);
 
   const handleCancelCrop = useCallback(() => {
     setCropBox(null);
+    liveCropBoxRef.current = null;
     setCropAspectRatio(null);
     setActiveTool('select');
   }, []);
 
-  const setCropRatio = useCallback((ratio: number | null) => {
-    setCropAspectRatio(ratio);
-    if (!cropBox) return;
-    if (ratio) {
-      let newH = cropBox.w / ratio;
-      const isRot90 = rotation === 90 || rotation === 270;
-      const maxH = isRot90 ? naturalSize.w : naturalSize.h;
-      if (cropBox.y + newH > maxH) {
-        newH = maxH - cropBox.y;
-        const newW = newH * ratio;
-        setCropBox((prev) => prev ? { ...prev, w: newW, h: newH } : null);
-      } else {
-        setCropBox((prev) => prev ? { ...prev, h: newH } : null);
-      }
-    }
-  }, [cropBox, rotation, naturalSize]);
+  const setCropRatio = useCallback(
+    (ratio: number | null) => {
+      setCropAspectRatio(ratio);
+      const baseBox = liveCropBoxRef.current || cropBox;
+      if (!baseBox) return;
+      const { w: curW, h: curH } = getRotatedCanvasSize(naturalSize, rotation);
+      const nextBox = applyAspectRatioToCropBox(baseBox, curW, curH, ratio);
+      liveCropBoxRef.current = nextBox;
+      setCropBox(nextBox);
+    },
+    [cropBox, rotation, naturalSize]
+  );
 
-  const startCropDrag = (e: React.MouseEvent, mode: 'move' | 'nw' | 'ne' | 'se' | 'sw' | 'n' | 'e' | 's' | 'w') => {
-    e.stopPropagation();
-    e.preventDefault();
-    if (!cropBox) return;
-    setCropDragMode(mode);
-    cropDragStartRef.current = {
-      pt: { x: e.clientX, y: e.clientY },
-      initialBox: { ...cropBox },
-    };
-  };
-
-  const startCropDragTouch = (e: React.TouchEvent, mode: 'move' | 'nw' | 'ne' | 'se' | 'sw' | 'n' | 'e' | 's' | 'w') => {
-    e.stopPropagation();
-    if (!cropBox || !e.touches[0]) return;
-    setCropDragMode(mode);
-    cropDragStartRef.current = {
-      pt: { x: e.touches[0].clientX, y: e.touches[0].clientY },
-      initialBox: { ...cropBox },
-    };
-  };
-
-  const updateCropWithDelta = useCallback((clientX: number, clientY: number) => {
-    if (!cropDragMode || !cropDragStartRef.current || !canvasRef.current) return;
-    const canvas = canvasRef.current;
-    const rect = canvas.getBoundingClientRect();
-    const scaleX = canvas.width / rect.width;
-    const scaleY = canvas.height / rect.height;
-
-    const dx = (clientX - cropDragStartRef.current.pt.x) * scaleX;
-    const dy = (clientY - cropDragStartRef.current.pt.y) * scaleY;
-    const init = cropDragStartRef.current.initialBox;
-
-    const maxW = canvas.width;
-    const maxH = canvas.height;
-
-    let newX = init.x;
-    let newY = init.y;
-    let newW = init.w;
-    let newH = init.h;
-
-    if (cropDragMode === 'move') {
-      newX = Math.max(0, Math.min(maxW - init.w, init.x + dx));
-      newY = Math.max(0, Math.min(maxH - init.h, init.y + dy));
-    } else if (cropDragMode === 'se') {
-      newW = Math.max(30, Math.min(maxW - init.x, init.w + dx));
-      newH = cropAspectRatio ? newW / cropAspectRatio : Math.max(30, Math.min(maxH - init.y, init.h + dy));
-      if (init.y + newH > maxH) {
-        newH = maxH - init.y;
-        if (cropAspectRatio) newW = newH * cropAspectRatio;
-      }
-    } else if (cropDragMode === 'sw') {
-      const targetW = Math.max(30, init.w - dx);
-      newX = Math.max(0, init.x + (init.w - targetW));
-      newW = init.x + init.w - newX;
-      newH = cropAspectRatio ? newW / cropAspectRatio : Math.max(30, Math.min(maxH - init.y, init.h + dy));
-    } else if (cropDragMode === 'ne') {
-      newW = Math.max(30, Math.min(maxW - init.x, init.w + dx));
-      const targetH = cropAspectRatio ? newW / cropAspectRatio : Math.max(30, init.h - dy);
-      newY = Math.max(0, init.y + (init.h - targetH));
-      newH = init.y + init.h - newY;
-    } else if (cropDragMode === 'nw') {
-      const targetW = Math.max(30, init.w - dx);
-      newX = Math.max(0, init.x + (init.w - targetW));
-      newW = init.x + init.w - newX;
-      const targetH = cropAspectRatio ? newW / cropAspectRatio : Math.max(30, init.h - dy);
-      newY = Math.max(0, init.y + (init.h - targetH));
-      newH = init.y + init.h - newY;
-    } else if (cropDragMode === 'n') {
-      const targetH = Math.max(30, init.h - dy);
-      newY = Math.max(0, init.y + (init.h - targetH));
-      newH = init.y + init.h - newY;
-    } else if (cropDragMode === 's') {
-      newH = Math.max(30, Math.min(maxH - init.y, init.h + dy));
-    } else if (cropDragMode === 'w') {
-      const targetW = Math.max(30, init.w - dx);
-      newX = Math.max(0, init.x + (init.w - targetW));
-      newW = init.x + init.w - newX;
-    } else if (cropDragMode === 'e') {
-      newW = Math.max(30, Math.min(maxW - init.x, init.w + dx));
-    }
-
-    setCropBox({ x: Math.round(newX), y: Math.round(newY), w: Math.round(newW), h: Math.round(newH) });
-  }, [cropDragMode, cropAspectRatio]);
-
-  const handleCropMouseMove = (e: React.MouseEvent) => {
-    updateCropWithDelta(e.clientX, e.clientY);
-  };
-
-  const handleCropTouchMove = (e: React.TouchEvent) => {
-    if (e.touches[0]) {
-      updateCropWithDelta(e.touches[0].clientX, e.touches[0].clientY);
-    }
-  };
-
-  const handleCropMouseUp = () => {
-    setCropDragMode(null);
-    cropDragStartRef.current = null;
-  };
-
-  useEffect(() => {
-    const handleGlobalUp = () => {
-      if (cropDragMode) {
-        setCropDragMode(null);
-        cropDragStartRef.current = null;
-      }
-    };
-    window.addEventListener('mouseup', handleGlobalUp);
-    window.addEventListener('touchend', handleGlobalUp);
-    return () => {
-      window.removeEventListener('mouseup', handleGlobalUp);
-      window.removeEventListener('touchend', handleGlobalUp);
-    };
-  }, [cropDragMode]);
+  const handleCropBoxCommit = useCallback((nextBox: CropRect) => {
+    liveCropBoxRef.current = nextBox;
+    setCropBox(nextBox);
+  }, []);
 
   const handleClearAll = useCallback(() => {
     if (annotations.length === 0) return;
@@ -610,48 +629,44 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
   }, [renderCanvas]);
 
   const handleApplyCrop = useCallback(() => {
-    if (!cropBox || !imageElementRef.current || !canvasRef.current) return;
-    renderCanvas(null);
-    const cropCanvas = document.createElement('canvas');
-    const cropW = Math.max(10, Math.round(cropBox.w));
-    const cropH = Math.max(10, Math.round(cropBox.h));
-    cropCanvas.width = cropW;
-    cropCanvas.height = cropH;
-    const ctx = cropCanvas.getContext('2d');
-    if (!ctx) return;
+    const activeBox = liveCropBoxRef.current || cropBox;
+    const baseImg = imageElementRef.current;
+    if (!activeBox || !baseImg) return;
 
-    ctx.drawImage(
-      canvasRef.current,
-      Math.round(cropBox.x),
-      Math.round(cropBox.y),
-      cropW,
-      cropH,
-      0,
-      0,
-      cropW,
-      cropH
-    );
+    const cropped = cropBaseImageToDataUrl(baseImg, naturalSize, rotation, activeBox);
+    if (!cropped) return;
 
-    const croppedDataUrl = cropCanvas.toDataURL('image/png');
-    cropCanvas.width = 0;
-    cropCanvas.height = 0;
+    const transformedAnnotations = transformAnnotationsForCrop(annotations, activeBox);
+
     const newImg = new Image();
     newImg.crossOrigin = 'anonymous';
     newImg.onload = () => {
+      const nextSize = { w: newImg.naturalWidth || cropped.width, h: newImg.naturalHeight || cropped.height };
       imageElementRef.current = newImg;
-      setNaturalSize({ w: newImg.naturalWidth, h: newImg.naturalHeight });
-      setAnnotations([]);
-      setHistory([[]]);
-      setHistoryIndex(0);
+      currentImageUrlRef.current = cropped.dataUrl;
+      imageCacheRef.current.set(cropped.dataUrl, newImg);
+
+      setNaturalSize(nextSize);
       setRotation(0);
       setHasCropped(true);
+      setSelectedAnnotationId(null);
       setCropBox(null);
+      liveCropBoxRef.current = null;
       setCropAspectRatio(null);
       setActiveTool('select');
-      toast.success('Đã cắt hình ảnh thành công');
+
+      pushSnapshot({
+        annotations: transformedAnnotations,
+        imageUrl: cropped.dataUrl,
+        naturalSize: nextSize,
+        rotation: 0,
+        hasCropped: true,
+      });
+
+      toast.success(`Đã cắt ảnh (${nextSize.w} × ${nextSize.h} px)`);
     };
-    newImg.src = croppedDataUrl;
-  }, [cropBox, renderCanvas]);
+    newImg.src = cropped.dataUrl;
+  }, [cropBox, naturalSize, rotation, annotations, pushSnapshot]);
 
   const handleFontFamilyChange = (font: string) => {
     setSelectedFontFamily(font);
@@ -1200,18 +1215,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
           if (activeTool === 'crop') {
             handleCancelCrop();
           } else {
-            setActiveTool('crop');
-            const isRot90 = rotation === 90 || rotation === 270;
-            const curW = isRot90 ? naturalSize.h : naturalSize.w;
-            const curH = isRot90 ? naturalSize.w : naturalSize.h;
-            const initW = Math.round(curW * 0.85);
-            const initH = Math.round(curH * 0.85);
-            setCropBox({
-              x: Math.round((curW - initW) / 2),
-              y: Math.round((curH - initH) / 2),
-              w: initW,
-              h: initH,
-            });
+            handleEnterCropMode();
           }
         }
       }
@@ -1228,6 +1232,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     handleRedo,
     handleApplyCrop,
     handleCancelCrop,
+    handleEnterCropMode,
+    handleRotate,
     annotations,
     activeTool,
     cropBox,
@@ -1371,6 +1377,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                 : isDraggingSelected
                 ? 'grabbing'
                 : 'default'
+              : activeTool === 'crop'
+              ? 'default'
               : activeTool === 'pen' || activeTool === 'highlighter'
               ? 'crosshair'
               : activeTool === 'eraser'
@@ -1380,7 +1388,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
               : 'crosshair',
         }}
       >
-        <div className="relative inline-flex items-center justify-center max-w-full max-h-full">
+        <div className="relative inline-flex items-center justify-center max-w-full max-h-full rounded-xl shadow-[0_20px_70px_rgba(0,0,0,0.85)] border border-white/15">
           <canvas
             ref={canvasRef}
             onMouseDown={handlePointerDown}
@@ -1390,100 +1398,24 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
             onTouchStart={handlePointerDown}
             onTouchMove={handlePointerMove}
             onTouchEnd={handlePointerUp}
-            className="max-h-[calc(100vh-190px)] max-w-[90vw] object-contain rounded-xl shadow-[0_20px_70px_rgba(0,0,0,0.85)] border border-white/15 select-none touch-none"
+            className="block max-h-[calc(100vh-190px)] max-w-[90vw] w-auto h-auto rounded-[11px] select-none touch-none"
           />
 
-          {/* Interactive Crop Overlay */}
-          {activeTool === 'crop' && cropBox && (
-            <div
-              className="absolute inset-0 select-none overflow-hidden touch-none pointer-events-auto rounded-xl"
-              onMouseMove={handleCropMouseMove}
-              onMouseUp={handleCropMouseUp}
-              onTouchMove={handleCropTouchMove}
-              onTouchEnd={handleCropMouseUp}
-            >
-              {(() => {
-                const isRot90 = rotation === 90 || rotation === 270;
-                const canvasW = isRot90 ? naturalSize.h : naturalSize.w;
-                const canvasH = isRot90 ? naturalSize.w : naturalSize.h;
-                if (!canvasW || !canvasH) return null;
-                const leftPct = (cropBox.x / canvasW) * 100;
-                const topPct = (cropBox.y / canvasH) * 100;
-                const widthPct = (cropBox.w / canvasW) * 100;
-                const heightPct = (cropBox.h / canvasH) * 100;
-
-                return (
-                  <div
-                    style={{
-                      left: `${leftPct}%`,
-                      top: `${topPct}%`,
-                      width: `${widthPct}%`,
-                      height: `${heightPct}%`,
-                      boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.65)',
-                    }}
-                    className="absolute border-2 border-white/95 shadow-xl"
-                  >
-                    {/* 3x3 Grid Lines */}
-                    <div className="absolute inset-x-0 top-1/3 border-t border-dashed border-white/40 pointer-events-none" />
-                    <div className="absolute inset-x-0 top-2/3 border-t border-dashed border-white/40 pointer-events-none" />
-                    <div className="absolute inset-y-0 left-1/3 border-l border-dashed border-white/40 pointer-events-none" />
-                    <div className="absolute inset-y-0 left-2/3 border-l border-dashed border-white/40 pointer-events-none" />
-
-                    {/* Corner Handles */}
-                    <div
-                      onMouseDown={(e) => startCropDrag(e, 'nw')}
-                      onTouchStart={(e) => startCropDragTouch(e, 'nw')}
-                      className="absolute -top-1.5 -left-1.5 w-4 h-4 border-t-3 border-l-3 border-white cursor-nwse-resize z-20"
-                    />
-                    <div
-                      onMouseDown={(e) => startCropDrag(e, 'ne')}
-                      onTouchStart={(e) => startCropDragTouch(e, 'ne')}
-                      className="absolute -top-1.5 -right-1.5 w-4 h-4 border-t-3 border-r-3 border-white cursor-nesw-resize z-20"
-                    />
-                    <div
-                      onMouseDown={(e) => startCropDrag(e, 'sw')}
-                      onTouchStart={(e) => startCropDragTouch(e, 'sw')}
-                      className="absolute -bottom-1.5 -left-1.5 w-4 h-4 border-b-3 border-l-3 border-white cursor-nesw-resize z-20"
-                    />
-                    <div
-                      onMouseDown={(e) => startCropDrag(e, 'se')}
-                      onTouchStart={(e) => startCropDragTouch(e, 'se')}
-                      className="absolute -bottom-1.5 -right-1.5 w-4 h-4 border-b-3 border-r-3 border-white cursor-nwse-resize z-20"
-                    />
-
-                    {/* Edge Handles */}
-                    <div
-                      onMouseDown={(e) => startCropDrag(e, 'n')}
-                      onTouchStart={(e) => startCropDragTouch(e, 'n')}
-                      className="absolute -top-1 left-1/2 -translate-x-1/2 w-8 h-1.5 bg-white/90 rounded-full cursor-ns-resize z-20 shadow-xs"
-                    />
-                    <div
-                      onMouseDown={(e) => startCropDrag(e, 's')}
-                      onTouchStart={(e) => startCropDragTouch(e, 's')}
-                      className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-8 h-1.5 bg-white/90 rounded-full cursor-ns-resize z-20 shadow-xs"
-                    />
-                    <div
-                      onMouseDown={(e) => startCropDrag(e, 'w')}
-                      onTouchStart={(e) => startCropDragTouch(e, 'w')}
-                      className="absolute -left-1 top-1/2 -translate-y-1/2 w-1.5 h-8 bg-white/90 rounded-full cursor-ew-resize z-20 shadow-xs"
-                    />
-                    <div
-                      onMouseDown={(e) => startCropDrag(e, 'e')}
-                      onTouchStart={(e) => startCropDragTouch(e, 'e')}
-                      className="absolute -right-1 top-1/2 -translate-y-1/2 w-1.5 h-8 bg-white/90 rounded-full cursor-ew-resize z-20 shadow-xs"
-                    />
-
-                    {/* Pan/Move Area */}
-                    <div
-                      onMouseDown={(e) => startCropDrag(e, 'move')}
-                      onTouchStart={(e) => startCropDragTouch(e, 'move')}
-                      className="w-full h-full cursor-move"
-                    />
-                  </div>
-                );
-              })()}
-            </div>
-          )}
+          {/* Interactive Apple-grade Crop Overlay */}
+          {activeTool === 'crop' && cropBox && (() => {
+            const { w: canvasW, h: canvasH } = getRotatedCanvasSize(naturalSize, rotation);
+            return (
+              <CropOverlay
+                cropBox={cropBox}
+                canvasW={canvasW}
+                canvasH={canvasH}
+                aspectRatio={cropAspectRatio}
+                canvasRef={canvasRef}
+                liveCropBoxRef={liveCropBoxRef}
+                onCommit={handleCropBoxCommit}
+              />
+            );
+          })()}
 
           {/* Direct In-Image Inline Textarea Editor — Apple Liquid Glass Floating Toolbar + Minimal #007AFF Selection Frame */}
           {activeInlineText && inlineScreenPos && (() => {
@@ -2074,18 +2006,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
               if (activeTool === 'crop') {
                 handleCancelCrop();
               } else {
-                setActiveTool('crop');
-                const isRot90 = rotation === 90 || rotation === 270;
-                const curW = isRot90 ? naturalSize.h : naturalSize.w;
-                const curH = isRot90 ? naturalSize.w : naturalSize.h;
-                const initW = Math.round(curW * 0.85);
-                const initH = Math.round(curH * 0.85);
-                setCropBox({
-                  x: Math.round((curW - initW) / 2),
-                  y: Math.round((curH - initH) / 2),
-                  w: initW,
-                  h: initH,
-                });
+                handleEnterCropMode();
               }
             }}
             aria-label="Cắt xén hình ảnh"
@@ -2124,30 +2045,27 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
           {/* Inspector Panel: Crop Controls OR Color Picker & Tool Controls */}
           {activeTool === 'crop' ? (
             <div className="flex items-center gap-1.5 pl-1.5">
-              <span className="text-[11px] text-white/60 font-medium">Tỷ lệ:</span>
-              {[
-                { label: 'Tự do', val: null },
-                { label: '1:1', val: 1 },
-                { label: '4:3', val: 4 / 3 },
-                { label: '16:9', val: 16 / 9 },
-              ].map((r) => (
-                <button
-                  key={r.label}
-                  type="button"
-                  onClick={() => setCropRatio(r.val)}
-                  aria-label={`Tỷ lệ cắt ${r.label}`}
-                  aria-pressed={cropAspectRatio === r.val}
-                  className={cn(
-                    "px-2.5 py-1 rounded-lg text-[11px] font-medium",
-                    SPRING_COMPACT_BTN,
-                    cropAspectRatio === r.val
-                      ? "bg-white/25 text-white font-semibold shadow-xs"
-                      : "text-white/60 hover:text-white hover:bg-white/10"
-                  )}
-                >
-                  {r.label}
-                </button>
-              ))}
+              {CROP_ASPECT_PRESETS.map((r) => {
+                const isActive = isSameAspectRatio(cropAspectRatio, r.value);
+                return (
+                  <button
+                    key={r.label}
+                    type="button"
+                    onClick={() => setCropRatio(r.value)}
+                    aria-label={`Tỷ lệ cắt ${r.label}`}
+                    aria-pressed={isActive}
+                    className={cn(
+                      "px-2.5 py-1 rounded-full text-[11px] font-medium",
+                      SPRING_COMPACT_BTN,
+                      isActive
+                        ? "bg-white/25 text-white font-semibold shadow-xs border border-white/20"
+                        : "text-white/65 hover:text-white hover:bg-white/10 border border-transparent"
+                    )}
+                  >
+                    {r.label}
+                  </button>
+                );
+              })}
               <span className="w-[1px] h-4 bg-white/20 mx-0.5" />
               <button
                 type="button"

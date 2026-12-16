@@ -124,7 +124,7 @@ export const AppleLiquidDialog: React.FC<AppleLiquidDialogProps> = ({
       onClick={closeOnBackdropClick && !isExiting ? handleClose : undefined}
       style={{ zIndex }}
       className={cn(
-        'fixed inset-0 flex items-center justify-center p-3 sm:p-4 bg-black/40 dark:bg-black/60 backdrop-blur-xl sm:backdrop-blur-2xl select-none',
+        'fixed inset-0 flex items-center justify-center p-3 sm:p-4 bg-black/40 dark:bg-black/60 backdrop-blur-md select-none',
         isExiting ? 'liquid-backdrop-exit pointer-events-none' : 'liquid-backdrop-enter pointer-events-auto',
         backdropClassName,
         overlayClassName

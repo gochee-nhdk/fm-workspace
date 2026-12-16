@@ -322,12 +322,12 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
                 placeholder="Để trống nếu không mã hoá, hoặc nhập mật khẩu bảo mật..."
                 value={exportPassword}
                 onChange={(e) => setExportPassword(e.target.value)}
-                className="w-full px-3.5 py-2 pr-10 rounded-lg text-[12.5px] bg-white dark:bg-white/10 border border-black/10 dark:border-white/10 outline-none focus:border-[#0071e3] text-[#1d1d1f] dark:text-white font-mono"
+                className="w-full px-3.5 py-2 pr-10 rounded-xl text-[12.5px] bg-white/90 dark:bg-white/10 border border-black/10 dark:border-white/12 outline-none focus:border-[#0088FF] dark:focus:border-[#0091FF] focus:ring-2 focus:ring-[#0088FF]/25 text-[#1d1d1f] dark:text-white font-mono transition-[border-color,box-shadow] duration-180 ease-spring"
               />
               <button
                 type="button"
                 onClick={() => setShowExportPassword(!showExportPassword)}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full flex items-center justify-center text-[#86868b] hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer select-none active:scale-90"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full flex items-center justify-center text-[#86868b] hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 transition-[transform,background-color,color] duration-180 ease-spring cursor-pointer select-none active:scale-90 touch-manipulation"
                 title={showExportPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
                 aria-label={showExportPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
               >
@@ -342,9 +342,10 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
               size="sm"
               onClick={handleExportFMBackup}
               disabled={isExportingBackup}
-              icon={isExportingBackup ? <SFArrowClockwise size={16} className="animate-spin" /> : <SFArrowUpDocument size={16} />}
+              icon={isExportingBackup ? <SFArrowClockwise size={15} className="animate-spin" /> : <SFArrowUpDocument size={15} />}
+              title="Xuất toàn bộ dữ liệu ra file .fmbackup"
             >
-              {isExportingBackup ? 'Đang xuất...' : exportPassword.trim() ? 'Xuất File Mã Hoá (.fmbackup)' : 'Xuất Toàn Bộ (.fmbackup)'}
+              {isExportingBackup ? 'Đang xuất…' : exportPassword.trim() ? 'Xuất mã hoá' : 'Xuất .fmbackup'}
             </Button>
 
             <Button
@@ -352,9 +353,10 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
               size="sm"
               onClick={() => backupFileInputRef.current?.click()}
               disabled={isImportingBackup}
-              icon={isImportingBackup ? <SFArrowClockwise size={16} className="animate-spin" /> : <SFArrowDownDocument size={16} className="text-emerald-600 dark:text-emerald-400" />}
+              icon={isImportingBackup ? <SFArrowClockwise size={15} className="animate-spin" /> : <SFArrowDownDocument size={15} className="text-emerald-600 dark:text-emerald-400" />}
+              title="Nhập dữ liệu từ file .fmbackup"
             >
-              {isImportingBackup ? 'Đang nhập...' : 'Nhập Backup (.fmbackup)'}
+              {isImportingBackup ? 'Đang nhập…' : 'Nhập .fmbackup'}
             </Button>
 
             <input
@@ -382,7 +384,7 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
                   onClick={() => setImportConflictStrategy(value)}
                   title={desc}
                   className={[
-                    'px-3 py-1.5 rounded-full text-[12px] font-medium border transition-colors cursor-pointer',
+                    'px-3 py-1.5 rounded-full text-[12px] font-medium border transition-[transform,background-color,border-color,color] duration-180 ease-spring active:scale-95 touch-manipulation cursor-pointer',
                     importConflictStrategy === value
                       ? 'bg-[#0071e3]/15 border-[#0071e3]/40 text-[#0071e3] dark:text-[#2997ff]'
                       : 'bg-black/[0.04] dark:bg-white/[0.06] border-transparent text-[#555558] dark:text-[#a1a1a6] hover:bg-black/[0.08] dark:hover:bg-white/10',
@@ -481,17 +483,24 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
             Nhập file Excel từ thiết bị của bạn, tải template mẫu hoặc xuất toàn bộ dữ liệu (LINK, ACCOUNT, DS CH) ra file Excel (.xlsx) bất kỳ lúc nào.
           </p>
           <div className="flex flex-wrap items-center gap-2.5 pt-1">
-            <Button variant="glassProminent" size="sm" onClick={handleExportBackup} icon={<SFArrowUpDocument size={16} />}>
-              Xuất Toàn Bộ Workspace (.xlsx)
+            <Button
+              variant="glassProminent"
+              size="sm"
+              onClick={handleExportBackup}
+              icon={<SFArrowUpDocument size={15} />}
+              title="Xuất toàn bộ Workspace (LINK, ACCOUNT, DS CH) ra file Excel (.xlsx)"
+            >
+              Xuất Excel
             </Button>
 
             <Button
               variant="glass"
               size="sm"
               onClick={() => window.dispatchEvent(new CustomEvent('fm:open-import'))}
-              icon={<SFArrowDownDocument size={16} className="text-emerald-600 dark:text-emerald-400" />}
+              icon={<SFArrowDownDocument size={15} className="text-emerald-600 dark:text-emerald-400" />}
+              title="Nạp file Excel vào Workspace"
             >
-              Nạp File Excel Vào Workspace
+              Nhập Excel
             </Button>
 
             <Button
@@ -501,9 +510,10 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
                 excelService.downloadTemplate();
                 toast.success('Đã tải xuống file template mẫu Excel');
               }}
-              icon={<SFTablecells size={16} className="text-[#0071e3] dark:text-[#2997ff]" />}
+              icon={<SFTablecells size={15} className="text-[#0071e3] dark:text-[#2997ff]" />}
+              title="Tải file template mẫu Excel (.xlsx)"
             >
-              Tải Template Mẫu (.xlsx)
+              Tải mẫu
             </Button>
           </div>
 
@@ -556,20 +566,20 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
               variant="glass"
               size="sm"
               onClick={() => setConfirmSeedRestoreOpen(true)}
-              className="rounded-full px-4 py-2 active:scale-95 font-medium text-[13px]"
               icon={<SFArrowClockwise size={15} className="text-[#0071e3] dark:text-[#2997ff]" />}
+              title="Khôi phục dữ liệu mẫu ban đầu của Farmers Market"
             >
-              Khôi Phục Dữ Liệu Mẫu Ban Đầu
+              Khôi phục mẫu
             </Button>
 
             <Button
               variant="danger"
               size="sm"
               onClick={() => setConfirmResetOpen(true)}
-              className="rounded-full px-4 py-2 active:scale-95 font-medium text-[13px]"
               icon={<SFTrash size={15} />}
+              title="Xóa sạch toàn bộ dữ liệu để tạo Workspace trống"
             >
-              Xóa Sạch Dữ Liệu (Workspace Trống)
+              Xóa sạch dữ liệu
             </Button>
           </div>
         </div>
@@ -599,7 +609,7 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
           }}
           zIndex={10020}
           title="Mở Khóa Tệp Sao Lưu"
-          contentClassName="w-full max-w-md p-6 rounded-[24px] bg-white/95 dark:bg-[#1e1e20]/95 backdrop-blur-2xl border border-black/10 dark:border-white/10 shadow-2xl space-y-4"
+          contentClassName="w-full max-w-md p-6 rounded-[24px] bg-white/96 dark:bg-[#1e1e24]/96 border border-black/10 dark:border-white/12 shadow-2xl space-y-4"
         >
           <div className="flex items-center gap-2.5 text-[#1d1d1f] dark:text-white">
             <div className="w-10 h-10 rounded-2xl bg-gradient-to-b from-[#0071e3]/15 to-[#0071e3]/5 text-[#0071e3] dark:text-[#2997ff] flex items-center justify-center border border-[#0071e3]/20 shadow-xs">

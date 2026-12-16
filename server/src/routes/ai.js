@@ -12,6 +12,42 @@ function hashToken(value) {
   return crypto.createHash('sha256').update(String(value || '').trim()).digest('hex');
 }
 
+function isSafeApiKey(value) {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  return trimmed.length > 0 && !trimmed.includes('••••') && !/[\s\x00-\x1f\x7f]/.test(trimmed);
+}
+
+function redactSecrets(text) {
+  return String(text || '')
+    .replace(/AIza[0-9A-Za-z_-]{10,}/g, '[REDACTED_KEY]')
+    .replace(/sk-[a-zA-Z0-9_-]{10,}/g, '[REDACTED_KEY]')
+    .replace(/AQ\.[a-zA-Z0-9_-]{10,}/g, '[REDACTED_KEY]');
+}
+
+const ALLOWED_IMAGE_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/webp',
+  'image/gif',
+  'image/bmp',
+  'image/heic',
+  'image/heif',
+]);
+
+function parseSafeImageDataUrl(dataUrl) {
+  if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:')) return null;
+  const marker = ';base64,';
+  const markerIdx = dataUrl.indexOf(marker);
+  if (markerIdx === -1 || markerIdx > 64) return null;
+  const mimeType = dataUrl.slice(5, markerIdx).toLowerCase().trim();
+  if (!ALLOWED_IMAGE_MIMES.has(mimeType)) return null;
+  const base64Data = dataUrl.slice(markerIdx + marker.length).trim();
+  if (!base64Data || !/^[A-Za-z0-9+/=\s]+$/.test(base64Data.slice(0, 256))) return null;
+  return { mimeType, base64Data };
+}
+
 function isVertexExpressKey(apiKey) {
   return typeof apiKey === 'string' && apiKey.trim().startsWith('AQ.');
 }
@@ -191,7 +227,7 @@ function sendAiFailure(res, errorCode, message) {
     error: 'AIProcessingError',
     errorCode: errorCode || 'UPSTREAM_ERROR',
     ...(errorCode === 'NO_KEY' ? { needsApiKey: true } : {}),
-    message: message || 'Lỗi xử lý AI',
+    message: redactSecrets(message || 'Lỗi xử lý AI'),
   });
 }
 
@@ -265,9 +301,8 @@ async function resolveCandidateKeys(_req, { apiKeys, apiKey }) {
   return Array.from(
     new Set(
       raw
-        .filter((k) => typeof k === 'string' && k.trim().length > 0)
+        .filter(isSafeApiKey)
         .map((k) => k.trim())
-        .filter((k) => !k.includes('••••'))
     )
   );
 }
@@ -285,8 +320,8 @@ async function handleAiRoute(req, res, pathname) {
     }
 
     const key = parsed.data.apiKey;
-    if (!key || typeof key !== 'string' || !key.trim()) {
-      return sendError(res, 400, 'ValidationError', 'Vui lòng cung cấp API key để kiểm tra');
+    if (!isSafeApiKey(key)) {
+      return sendError(res, 400, 'ValidationError', 'API key không hợp lệ hoặc chứa ký tự không được phép');
     }
 
     const cleanKey = key.trim();
@@ -637,12 +672,11 @@ async function handleAiRoute(req, res, pathname) {
       );
     }
 
-    const dataUrlMatch = imageDataUrl.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/s);
-    if (!dataUrlMatch) {
+    const parsedImage = parseSafeImageDataUrl(imageDataUrl);
+    if (!parsedImage) {
       return sendError(res, 400, 'ValidationError', 'Định dạng ảnh không được hỗ trợ.');
     }
-    const mimeType = dataUrlMatch[1];
-    const base64Data = dataUrlMatch[2];
+    const { mimeType, base64Data } = parsedImage;
 
     const ocrPrompt =
       'Bạn là chuyên gia OCR văn bản chuyên nghiệp. Hãy trích xuất TOÀN BỘ nội dung chữ/văn bản xuất hiện trong hình ảnh một cách đầy đủ và chính xác 100%:\n- Nhận diện chính xác từng từ tiếng Việt có dấu, số hiệu, mã chứng từ (PO, SKU), ngày tháng, giờ giấc, tên riêng, email, số điện thoại.\n- Giữ nguyên trật tự trên-dưới, cấu trúc từng dòng, đoạn văn và các danh sách có đánh số.\n- Không tự ý tóm tắt, không sửa từ, không bỏ qua các dòng chữ nhỏ, chữ ký hay ghi chú ở cuối.\n- Nếu trong ảnh hoàn toàn không có bất kỳ ký tự chữ hay số nào, hãy trả về chính xác: [KHÔNG CÓ VĂN BẢN]\n- Chỉ trả về duy nhất nội dung văn bản thuần túy được trích xuất, tuyệt đối không thêm lời mở đầu hay giải thích.';
@@ -1159,4 +1193,7 @@ module.exports = {
   sortGeminiModelsNewestFirst,
   extractGeminiText,
   buildGeminiGenerationConfig,
+  isSafeApiKey,
+  redactSecrets,
+  parseSafeImageDataUrl,
 };
