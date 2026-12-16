@@ -3739,17 +3739,7 @@ button:not(:disabled):not([data-no-motion]):active,
   animation: appleDraftCardEnter var(--motion-duration-modal) var(--motion-ease-spring) both;
 }
 
-/* ==========================================================================
-   Accessibility: Respect OS Reduced Motion Preference
-   ========================================================================== */
-@media (prefers-reduced-motion: reduce) {
-  *, ::before, ::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
-  }
-}
+/* Motion Policy: Always keep Apple Liquid Glass animations active regardless of OS reduced-motion or battery-saver settings */
 
 /* ==========================================================================
    Universal Tailwind-Style Micro Animations (Always Available)

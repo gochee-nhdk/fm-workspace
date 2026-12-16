@@ -1,13 +1,20 @@
+const crypto = require('crypto');
 const { z } = require('zod');
-const { hashToken } = require('../lib/crypto');
-const { sendError, parseZodError, checkRateLimit, verifyAuth } = require('../lib/http');
+const { sendError, parseZodError, checkRateLimit } = require('../lib/http');
 const {
   SYSTEM_INSTRUCTION,
   buildWritingPrompt,
   OCR_REFINE_SYSTEM_INSTRUCTION,
   buildOcrRefinePrompt,
 } = require('../lib/writingPrompts');
-const { getUserGeminiKeysList } = require('./settings');
+
+function hashToken(value) {
+  return crypto.createHash('sha256').update(String(value || '').trim()).digest('hex');
+}
+
+function isVertexExpressKey(apiKey) {
+  return typeof apiKey === 'string' && apiKey.trim().startsWith('AQ.');
+}
 
 const serverModelCache = new Map();
 const workingModelCache = new Map();
@@ -60,7 +67,7 @@ const refineOcrLinesSchema = z.object({
 });
 
 const extractImageTextSchema = z.object({
-  imageDataUrl: z.string().min(20, 'Dữ liệu ảnh không hợp lệ').max(6 * 1024 * 1024),
+  imageDataUrl: z.string().min(20, 'Dữ liệu ảnh không hợp lệ').max(15 * 1024 * 1024),
   apiKeys: z.array(z.string().max(500)).max(20).optional(),
   apiKey: z.string().max(500).optional(),
 });
@@ -250,23 +257,10 @@ function parseRefinedOcrJson(rawText, expectedLength) {
   }
 }
 
-async function resolveCandidateKeys(req, { apiKeys, apiKey }) {
-  let storedUserKeys = [];
-  let isAuthenticated = false;
-  try {
-    const auth = await verifyAuth(req);
-    if (auth.valid && auth.user?.id) {
-      isAuthenticated = true;
-      storedUserKeys = await getUserGeminiKeysList(auth.user.id);
-    }
-  } catch (_) {}
-
+async function resolveCandidateKeys(_req, { apiKeys, apiKey }) {
   const raw = [
     ...(Array.isArray(apiKeys) ? apiKeys : []),
     apiKey,
-    ...storedUserKeys,
-    // Only allow server-level GEMINI_API_KEY fallback for authenticated sessions
-    ...(isAuthenticated ? [process.env.GEMINI_API_KEY] : []),
   ];
   return Array.from(
     new Set(
@@ -279,7 +273,7 @@ async function resolveCandidateKeys(req, { apiKeys, apiKey }) {
 }
 
 async function handleAiRoute(req, res, pathname) {
-  if (!checkRateLimit(req, res, 'ai:proxy', { max: 40, windowMs: 5 * 60 * 1000 })) {
+  if (!checkRateLimit(req, res, 'ai:proxy', { max: 60, windowMs: 5 * 60 * 1000 })) {
     return;
   }
 
@@ -290,13 +284,7 @@ async function handleAiRoute(req, res, pathname) {
       return sendError(res, 400, 'ValidationError', parseZodError(parsed.error));
     }
 
-    let key = parsed.data.apiKey;
-    if (!key) {
-      const auth = await verifyAuth(req).catch(() => ({ valid: false }));
-      if (auth.valid) {
-        key = process.env.GEMINI_API_KEY;
-      }
-    }
+    const key = parsed.data.apiKey;
     if (!key || typeof key !== 'string' || !key.trim()) {
       return sendError(res, 400, 'ValidationError', 'Vui lòng cung cấp API key để kiểm tra');
     }
@@ -462,95 +450,170 @@ async function handleAiRoute(req, res, pathname) {
       }
     }
 
-    // Google Gemini
+    // Google Gemini / Vertex AI Express (AQ.*) — ALWAYS verifies real quota with 1-token generateContent
+    const startedAt = Date.now();
     try {
-      try {
-        const listRes = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
-          headers: { 'x-goog-api-key': cleanKey },
-          signal: AbortSignal.timeout(8000),
-        });
-        if (listRes.ok) {
-          const data = await listRes.json();
-          const models = (data.models || [])
-            .filter((m) => m.supportedGenerationMethods?.includes('generateContent'))
-            .map((m) => (m.name || '').replace(/^models\//, ''))
-            .filter(isStableFlashGeminiModel);
-          const sorted =
-            models.length > 0
-              ? sortGeminiModelsNewestFirst(models)
-              : [...FALLBACK_STABLE_FLASH_MODELS];
-          const bestModel = sorted[0] || 'gemini-2.5-flash';
-          setCachedWorkingModel(cleanKey, bestModel);
-          return res.status(200).json({
-            success: true,
-            provider: 'gemini',
-            model: bestModel,
-            message: `Khóa API hoạt động chính xác với Google Gemini! (Mô hình: ${bestModel})`,
-          });
-        }
-        if (listRes.status === 429) {
-          return res.status(200).json({
-            success: false,
-            status: 'quota_exceeded',
-            provider: 'gemini',
-            message: 'Hết hạn mức yêu cầu (Quota 429) — Hệ thống sẽ tự động chuyển khóa dự phòng.',
-          });
-        }
-        const errJson = await listRes.json().catch(() => ({}));
-        const errMsg = errJson.error?.message || `Mã lỗi ${listRes.status}`;
-        if (/API_KEY_INVALID|key not valid|PERMISSION_DENIED/i.test(errMsg)) {
-          return res.status(400).json({
-            success: false,
-            provider: 'gemini',
-            message: 'Khóa API không hợp lệ hoặc đã bị vô hiệu hóa trên Google AI Studio.',
-          });
-        }
-      } catch (_) {}
+      let candidateModels = [...FALLBACK_STABLE_FLASH_MODELS];
 
-      const pingModel = 'gemini-2.5-flash';
-      const fetchRes = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${pingModel}:generateContent`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-goog-api-key': cleanKey,
-          },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: 'OK' }] }],
-            generationConfig: buildGeminiGenerationConfig(pingModel, { maxOutputTokens: 5 }),
-          }),
-          signal: AbortSignal.timeout(10000),
+      // Step 1: Discover models (skip ListModels for AQ. Vertex Express keys)
+      if (!isVertexExpressKey(cleanKey)) {
+        try {
+          const listRes = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
+            headers: { 'x-goog-api-key': cleanKey },
+            signal: AbortSignal.timeout(8000),
+          });
+          if (listRes.ok) {
+            const data = await listRes.json();
+            const models = (data.models || [])
+              .filter((m) => m.supportedGenerationMethods?.includes('generateContent'))
+              .map((m) => (m.name || '').replace(/^models\//, ''))
+              .filter(isStableFlashGeminiModel);
+            if (models.length > 0) {
+              candidateModels = sortGeminiModelsNewestFirst(models).slice(0, 3);
+            }
+          } else if (listRes.status === 429) {
+            return res.status(200).json({
+              success: false,
+              status: 'quota_exceeded',
+              provider: 'gemini',
+              latencyMs: Date.now() - startedAt,
+              message: 'Hết hạn mức yêu cầu (Quota 429) — Hệ thống sẽ tự động chuyển khóa dự phòng.',
+            });
+          } else {
+            const errJson = await listRes.json().catch(() => ({}));
+            const errMsg = errJson.error?.message || `Mã lỗi ${listRes.status}`;
+            if (listRes.status === 401 || listRes.status === 403 || /API_KEY_INVALID|key not valid|PERMISSION_DENIED/i.test(errMsg)) {
+              return res.status(400).json({
+                success: false,
+                status: 'invalid',
+                provider: 'gemini',
+                latencyMs: Date.now() - startedAt,
+                message: 'Khóa API không hợp lệ hoặc đã bị vô hiệu hóa trên Google AI Studio.',
+              });
+            }
+          }
+        } catch (_) {
+          // Proceed to direct inference probe
         }
-      );
-
-      if (fetchRes.ok) {
-        setCachedWorkingModel(cleanKey, pingModel);
-        return res.status(200).json({
-          success: true,
-          provider: 'gemini',
-          model: pingModel,
-          message: `Khóa API hoạt động chính xác với Google Gemini! (Model: ${pingModel})`,
-        });
       }
-      if (fetchRes.status === 429) {
+
+      // Step 2: Real 1-token inference probe to verify live quota (catches 429 even when ListModels returns 200)
+      const endpointsToTry = isVertexExpressKey(cleanKey)
+        ? [
+            (m) => ({
+              url: `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(m)}:generateContent`,
+              headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cleanKey },
+            }),
+            (m) => ({
+              url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent`,
+              headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cleanKey },
+            }),
+          ]
+        : [
+            (m) => ({
+              url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent`,
+              headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cleanKey },
+            }),
+          ];
+
+      let sawQuota = false;
+      let sawInvalid = false;
+      let sawNetworkError = false;
+      let lastErrMsg = '';
+
+      for (const buildTarget of endpointsToTry) {
+        for (const pingModel of candidateModels.slice(0, 2)) {
+          try {
+            const target = buildTarget(pingModel);
+            const fetchRes = await fetch(target.url, {
+              method: 'POST',
+              headers: target.headers,
+              body: JSON.stringify({
+                contents: [{ parts: [{ text: 'OK' }] }],
+                generationConfig: buildGeminiGenerationConfig(pingModel, { maxOutputTokens: 1 }),
+              }),
+              signal: AbortSignal.timeout(9000),
+            });
+
+            if (fetchRes.ok) {
+              setCachedWorkingModel(cleanKey, pingModel);
+              const latencyMs = Date.now() - startedAt;
+              return res.status(200).json({
+                success: true,
+                status: 'active',
+                provider: 'gemini',
+                model: pingModel,
+                latencyMs,
+                message: `Khóa hoạt động thực tế (${pingModel} • ${latencyMs}ms)`,
+              });
+            }
+
+            if (fetchRes.status === 429) {
+              sawQuota = true;
+              lastErrMsg = 'Hết hạn mức yêu cầu (Quota 429) — Hệ thống sẽ tự động dùng khóa dự phòng.';
+              continue;
+            }
+
+            const errJson = await fetchRes.json().catch(() => ({}));
+            const errMsg = errJson.error?.message || `Mã lỗi ${fetchRes.status}`;
+            lastErrMsg = errMsg;
+
+            if (
+              fetchRes.status === 401 ||
+              fetchRes.status === 403 ||
+              /API_KEY_INVALID|key not valid|PERMISSION_DENIED/i.test(errMsg)
+            ) {
+              sawInvalid = true;
+              break; // Try next endpoint if AQ. key
+            }
+          } catch (probeErr) {
+            sawNetworkError = true;
+            lastErrMsg = probeErr?.message || 'Timeout kết nối tới Google Gemini';
+          }
+        }
+      }
+
+      const latencyMs = Date.now() - startedAt;
+      if (sawQuota) {
         return res.status(200).json({
           success: false,
           status: 'quota_exceeded',
           provider: 'gemini',
-          message: 'Hết hạn mức yêu cầu (Quota 429) — Hệ thống sẽ tự động dùng khóa dự phòng.',
+          latencyMs,
+          message: lastErrMsg,
         });
       }
-      const errJson = await fetchRes.json().catch(() => ({}));
+      if (sawInvalid) {
+        return res.status(400).json({
+          success: false,
+          status: 'invalid',
+          provider: 'gemini',
+          latencyMs,
+          message: 'Khóa API không hợp lệ hoặc đã bị vô hiệu hóa trên Google AI Studio.',
+        });
+      }
+      if (sawNetworkError) {
+        return res.status(503).json({
+          success: false,
+          status: 'network_error',
+          provider: 'gemini',
+          latencyMs,
+          message: 'Không thể kết nối tới máy chủ Google Gemini (lỗi mạng hoặc quá thời gian).',
+        });
+      }
       return res.status(400).json({
         success: false,
+        status: 'invalid',
         provider: 'gemini',
-        message: `Xác thực API Key Gemini thất bại: ${errJson.error?.message || `Mã lỗi ${fetchRes.status}`}`,
+        latencyMs,
+        message: `Xác thực API Key Gemini thất bại: ${lastErrMsg || 'Lỗi không xác định'}`,
       });
     } catch (_) {
-      return res.status(400).json({
+      return res.status(503).json({
         success: false,
+        status: 'network_error',
         provider: 'gemini',
+        latencyMs: Date.now() - startedAt,
         message: 'Không thể kết nối tới máy chủ Google Gemini.',
       });
     }

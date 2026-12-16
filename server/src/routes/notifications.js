@@ -2,15 +2,12 @@ const dns = require('dns').promises;
 const net = require('net');
 const nodemailer = require('nodemailer');
 const { z } = require('zod');
-const { getDb } = require('../lib/db');
-const { encryptSecret, decryptSecret, maskSecret } = require('../lib/crypto');
 const {
   sendError,
   parseZodError,
   escapeHtml,
   sanitizeHeaderValue,
   checkRateLimit,
-  verifyAuth,
 } = require('../lib/http');
 
 const ALLOWED_SMTP_PORTS = new Set([25, 465, 587, 2525]);
@@ -34,9 +31,6 @@ const verifySmtpSchema = z.object({
   pass: z.string().min(1, 'Vui lòng cung cấp Mật khẩu ứng dụng (Google App Password).').max(200),
   host: smtpHostSchema.optional(),
   port: smtpPortSchema.optional(),
-});
-
-const smtpConfigSchema = verifySmtpSchema.extend({
   senderName: z.string().trim().max(150).optional(),
 });
 
@@ -61,7 +55,6 @@ function isPrivateOrReservedIp(ip) {
   if (!ip || typeof ip !== 'string') return true;
   const cleaned = ip.trim().toLowerCase();
 
-  // IPv4-mapped IPv6 (e.g. ::ffff:127.0.0.1)
   if (cleaned.startsWith('::ffff:')) {
     return isPrivateOrReservedIp(cleaned.slice(7));
   }
@@ -69,24 +62,24 @@ function isPrivateOrReservedIp(ip) {
   if (net.isIPv4(cleaned)) {
     const parts = cleaned.split('.').map(Number);
     const [a, b] = parts;
-    if (a === 0) return true; // 0.0.0.0/8
-    if (a === 10) return true; // 10.0.0.0/8
-    if (a === 127) return true; // 127.0.0.0/8 loopback
-    if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local & cloud metadata
-    if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
-    if (a === 192 && b === 168) return true; // 192.168.0.0/16
-    if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT
-    if (a >= 224) return true; // multicast / reserved
+    if (a === 0) return true;
+    if (a === 10) return true;
+    if (a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a >= 224) return true;
     return false;
   }
 
   if (net.isIPv6(cleaned)) {
     if (cleaned === '::' || cleaned === '::1') return true;
-    if (cleaned.startsWith('fc') || cleaned.startsWith('fd')) return true; // ULA fc00::/7
+    if (cleaned.startsWith('fc') || cleaned.startsWith('fd')) return true;
     if (cleaned.startsWith('fe8') || cleaned.startsWith('fe9') || cleaned.startsWith('fea') || cleaned.startsWith('feb')) {
-      return true; // link-local fe80::/10
+      return true;
     }
-    if (cleaned.startsWith('ff')) return true; // multicast
+    if (cleaned.startsWith('ff')) return true;
     return false;
   }
 
@@ -179,29 +172,7 @@ function mapSmtpErrorMessage(err) {
   return 'Không thể xác thực với máy chủ gửi thư. Vui lòng kiểm tra lại cấu hình SMTP và Mật khẩu ứng dụng.';
 }
 
-async function getUserSmtpConfig(userId) {
-  const db = await getDb();
-  const res = await db.execute({
-    sql: 'SELECT host, port, secure, smtp_user, encrypted_pass, sender_name FROM smtp_configs WHERE user_id = ? LIMIT 1',
-    args: [userId],
-  });
-  const row = res.rows[0];
-  if (row && row.smtp_user && row.encrypted_pass) {
-    const pass = decryptSecret(row.encrypted_pass);
-    if (pass) {
-      return {
-        host: row.host || 'smtp.gmail.com',
-        port: Number(row.port) || 587,
-        secure: Boolean(row.secure),
-        user: row.smtp_user,
-        pass,
-        senderName: row.sender_name || 'Trợ Lý Thu Mua • Farmers Market',
-        configured: true,
-        isPersonal: true,
-      };
-    }
-  }
-
+function getEnvSmtpConfig() {
   if (process.env.SMTP_USER && process.env.SMTP_PASS) {
     return {
       host: process.env.SMTP_HOST || 'smtp.gmail.com',
@@ -210,50 +181,38 @@ async function getUserSmtpConfig(userId) {
       user: process.env.SMTP_USER.trim(),
       pass: process.env.SMTP_PASS.trim(),
       senderName: process.env.SMTP_SENDER_NAME || 'Trợ Lý Thu Mua • Farmers Market',
-      configured: true,
-      isPersonal: false,
     };
   }
-
   return null;
 }
 
 async function handleNotificationsRoute(req, res, pathname) {
-  const auth = await verifyAuth(req);
-  if (!auth.valid) {
-    return sendError(res, 401, 'Unauthorized', auth.error || 'Yêu cầu đăng nhập để sử dụng tính năng email.');
-  }
-  const userId = auth.user.id;
-
-  // GET /notifications/smtp-status
+  // GET /notifications/smtp-status (reports env fallback if configured on Render)
   if (pathname === '/notifications/smtp-status' && req.method === 'GET') {
-    const config = await getUserSmtpConfig(userId);
-    if (!config || !config.user) {
+    const envCfg = getEnvSmtpConfig();
+    if (!envCfg) {
       return res.status(200).json({
         success: true,
         configured: false,
-        message: 'Chưa có cấu hình SMTP máy chủ',
+        message: 'Cấu hình SMTP được lưu cục bộ trên trình duyệt của bạn.',
       });
     }
-
-    const maskedUser = config.user.replace(/^(.)(.*)(@.*)$/, (_, first, mid, last) =>
+    const maskedUser = envCfg.user.replace(/^(.)(.*)(@.*)$/, (_, first, mid, last) =>
       `${first}${'*'.repeat(Math.max(mid.length, 3))}${last}`
     );
-
     return res.status(200).json({
       success: true,
       configured: true,
-      smtpHost: config.host,
-      smtpPort: config.port,
-      smtpUser: maskedUser || maskSecret(config.user, 2, 4),
-      fullUser: config.isPersonal ? config.user : null,
-      senderName: config.senderName,
+      smtpHost: envCfg.host,
+      smtpPort: envCfg.port,
+      smtpUser: maskedUser,
+      senderName: envCfg.senderName,
     });
   }
 
-  // POST /notifications/verify-smtp
+  // POST /notifications/verify-smtp (stateless verification)
   if (pathname === '/notifications/verify-smtp' && req.method === 'POST') {
-    if (!checkRateLimit(req, res, 'smtp:verify', { max: 15, windowMs: 10 * 60 * 1000, keySuffix: userId })) {
+    if (!checkRateLimit(req, res, 'smtp:verify', { max: 15, windowMs: 10 * 60 * 1000 })) {
       return;
     }
     const parsed = verifySmtpSchema.safeParse(req.body || {});
@@ -280,7 +239,8 @@ async function handleNotificationsRoute(req, res, pathname) {
         smtpHost,
         smtpPort: check.port,
         smtpUser: cleanUser,
-        message: 'Xác thực tài khoản và kết nối máy chủ gửi thư SMTP thành công!',
+        senderName: sanitizeHeaderValue(parsed.data.senderName || 'Trợ Lý Thu Mua • Farmers Market'),
+        message: 'Xác thực và kết nối máy chủ gửi thư SMTP thành công!',
       });
     }
 
@@ -290,85 +250,12 @@ async function handleNotificationsRoute(req, res, pathname) {
     });
   }
 
-  // POST /notifications/smtp-config
-  if (pathname === '/notifications/smtp-config' && req.method === 'POST') {
-    if (!checkRateLimit(req, res, 'smtp:config', { max: 15, windowMs: 10 * 60 * 1000, keySuffix: userId })) {
-      return;
-    }
-    const parsed = smtpConfigSchema.safeParse(req.body || {});
-    if (!parsed.success) {
-      return sendError(res, 400, 'ValidationError', parseZodError(parsed.error));
-    }
-
-    const cleanUser = sanitizeHeaderValue(parsed.data.user);
-    const cleanPass = parsed.data.pass.replace(/\s+/g, '');
-    const smtpHost = parsed.data.host || 'smtp.gmail.com';
-    const hostCheck = await assertSafeSmtpHost(smtpHost);
-    if (!hostCheck.safe) {
-      return sendError(res, 400, 'ValidationError', hostCheck.reason);
-    }
-
-    const isGmail = smtpHost.includes('gmail') || cleanUser.includes('@gmail.com');
-    const primaryPort = parsed.data.port || (isGmail ? 465 : 587);
-    const senderName = sanitizeHeaderValue(parsed.data.senderName || 'Trợ Lý Thu Mua • Farmers Market');
-
-    const check = await verifySmtpConnection(smtpHost, primaryPort, cleanUser, cleanPass);
-    if (!check.ok) {
-      return res.status(400).json({
-        success: false,
-        message: mapSmtpErrorMessage(check.error),
-      });
-    }
-
-    const db = await getDb();
-    const now = new Date().toISOString();
-    const encryptedPass = encryptSecret(cleanPass);
-
-    await db.execute({
-      sql: `INSERT INTO smtp_configs (user_id, host, port, secure, smtp_user, encrypted_pass, sender_name, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(user_id) DO UPDATE SET
-              host = excluded.host,
-              port = excluded.port,
-              secure = excluded.secure,
-              smtp_user = excluded.smtp_user,
-              encrypted_pass = excluded.encrypted_pass,
-              sender_name = excluded.sender_name,
-              updated_at = excluded.updated_at`,
-      args: [userId, smtpHost, check.port, check.port === 465 ? 1 : 0, cleanUser, encryptedPass, senderName, now],
-    });
-
-    return res.status(200).json({
-      success: true,
-      configured: true,
-      smtpHost,
-      smtpPort: check.port,
-      smtpUser: cleanUser,
-      senderName,
-      message: 'Cấu hình SMTP thành công! Đã kết nối máy chủ Google Mail.',
-    });
-  }
-
-  // POST /notifications/smtp-disconnect
-  if (pathname === '/notifications/smtp-disconnect' && req.method === 'POST') {
-    const db = await getDb();
-    await db.execute({
-      sql: 'DELETE FROM smtp_configs WHERE user_id = ?',
-      args: [userId],
-    });
-    return res.status(200).json({
-      success: true,
-      configured: false,
-      message: 'Đã ngắt kết nối cấu hình gửi thư',
-    });
-  }
-
-  // POST /notifications/send-reminder-email (and /notifications/test-email)
+  // POST /notifications/send-reminder-email (stateless relay using client-supplied local SMTP or env fallback)
   if (
     (pathname === '/notifications/send-reminder-email' || pathname === '/notifications/test-email') &&
     req.method === 'POST'
   ) {
-    if (!checkRateLimit(req, res, 'smtp:send', { max: 20, windowMs: 10 * 60 * 1000, keySuffix: userId })) {
+    if (!checkRateLimit(req, res, 'smtp:send', { max: 20, windowMs: 10 * 60 * 1000 })) {
       return;
     }
     const parsed = sendEmailSchema.safeParse(req.body || {});
@@ -377,7 +264,6 @@ async function handleNotificationsRoute(req, res, pathname) {
     }
 
     const { to, subject, content, noteTitle, taskText, smtpConfig: passedConfig } = parsed.data;
-    const savedConfig = await getUserSmtpConfig(userId);
     const activeConfig = passedConfig
       ? {
           user: passedConfig.user,
@@ -386,13 +272,13 @@ async function handleNotificationsRoute(req, res, pathname) {
           port: passedConfig.port || 465,
           senderName: passedConfig.senderName || 'Trợ Lý Thu Mua • Farmers Market',
         }
-      : savedConfig;
+      : getEnvSmtpConfig();
 
     if (!activeConfig || !activeConfig.user || !activeConfig.pass) {
       return res.status(400).json({
         success: false,
         configured: false,
-        message: 'Chưa có thông tin tài khoản Gmail và Mật khẩu ứng dụng để gửi mail.',
+        message: 'Chưa có thông tin Gmail và Mật khẩu ứng dụng trong Cài đặt → Gửi mail.',
       });
     }
 
@@ -430,7 +316,7 @@ async function handleNotificationsRoute(req, res, pathname) {
           ${safeNoteTitle ? `<p style="color: #86868b; font-size: 12px; margin-top: 20px;">Ghi chú liên quan: <strong>${safeNoteTitle}</strong></p>` : ''}
         </div>
         <div style="margin-top: 24px; padding-top: 16px; border-top: 1px solid #f2f2f7; color: #86868b; font-size: 11px; text-align: center;">
-          Farmers Market Vietnam • Trợ Lý Thu Mua Workspace Cloud OS
+          Farmers Market Vietnam • Trợ Lý Thu Mua Workspace
         </div>
       </div>
     `;
@@ -449,7 +335,7 @@ async function handleNotificationsRoute(req, res, pathname) {
         });
         return res.status(200).json({
           success: true,
-          message: `Đã gửi email thông báo thành công tới ${cleanTo}`,
+          message: `Đã gửi email thành công tới ${cleanTo}`,
         });
       } catch (err) {
         lastSendErr = err;

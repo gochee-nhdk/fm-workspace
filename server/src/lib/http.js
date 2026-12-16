@@ -1,9 +1,16 @@
-const { verifyJwt, hashToken } = require('./crypto');
-const { getDb, isHostedEnvironment } = require('./db');
-
 const DANGEROUS_PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const RATE_LIMIT_BUCKETS = new Map();
 const MAX_RATE_LIMIT_KEYS = 2000;
+
+function isHostedEnvironment() {
+  return (
+    Boolean(process.env.RENDER) ||
+    process.env.VERCEL === '1' ||
+    Boolean(process.env.VERCEL_ENV) ||
+    process.env.HOSTED === 'true' ||
+    (process.env.NODE_ENV === 'production' && !process.env.LOCAL_DEV && !process.env.ELECTRON_RUN)
+  );
+}
 
 function sanitizeObject(obj, depth = 0) {
   if (depth > 12 || obj === null || obj === undefined) return obj;
@@ -53,7 +60,7 @@ function applyCorsAndSecurityHeaders(req, res) {
 
   let isAllowedOrigin = false;
   if (!origin) {
-    isAllowedOrigin = true; // Same-origin, server-to-server, curl
+    isAllowedOrigin = true; // Same-origin, server-to-server, Render healthcheck
   } else {
     const normalizedOrigin = normalizeOrigin(origin);
     const matchesSameHost =
@@ -73,10 +80,10 @@ function applyCorsAndSecurityHeaders(req, res) {
     res.setHeader('Access-Control-Allow-Credentials', 'true');
   }
   res.setHeader('Vary', 'Origin');
-  res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,PATCH,DELETE,POST,PUT');
+  res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,POST');
   res.setHeader(
     'Access-Control-Allow-Headers',
-    'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization, X-Suppress-Error-Toast'
+    'X-Requested-With, Accept, Content-Type, X-Suppress-Error-Toast'
   );
 
   // Hardened Security Headers
@@ -118,48 +125,43 @@ function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
+/**
+ * Resolve real client IP behind reverse proxies (Render / Cloudflare).
+ * Takes the LAST hop appended by the trusted proxy in X-Forwarded-For so clients
+ * cannot spoof the leftmost IP to bypass rate limits.
+ */
 function getClientIp(req) {
   const fwd = req.headers['x-forwarded-for'];
   if (typeof fwd === 'string' && fwd.length > 0) {
-    return fwd.split(',')[0].trim();
+    const hops = fwd
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (hops.length > 0) {
+      return hops[hops.length - 1];
+    }
   }
-  return req.socket?.remoteAddress || req.ip || '';
-}
-
-function isLoopbackIp(ip) {
-  return ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
-}
-
-function sanitizeHeaderValue(str) {
-  if (!str || typeof str !== 'string') return '';
-  return str.replace(/[\r\n\0]+/g, ' ').trim();
+  return req.socket?.remoteAddress || req.ip || 'unknown';
 }
 
 function checkRateLimit(req, res, bucket, { max = 30, windowMs = 5 * 60 * 1000, keySuffix = '' } = {}) {
-  const now = Date.now();
   const ip = getClientIp(req) || 'unknown';
-  const key = `${bucket}:${keySuffix || ip}`;
+  const key = `${bucket}:${ip}${keySuffix ? `:${keySuffix}` : ''}`;
+  const now = Date.now();
 
   if (RATE_LIMIT_BUCKETS.size > MAX_RATE_LIMIT_KEYS) {
-    for (const [k, entry] of RATE_LIMIT_BUCKETS) {
-      if (now >= entry.resetAt) {
-        RATE_LIMIT_BUCKETS.delete(k);
-      }
-    }
-    if (RATE_LIMIT_BUCKETS.size > MAX_RATE_LIMIT_KEYS) {
-      const oldestKey = RATE_LIMIT_BUCKETS.keys().next().value;
-      if (oldestKey) RATE_LIMIT_BUCKETS.delete(oldestKey);
+    for (const [k, v] of RATE_LIMIT_BUCKETS.entries()) {
+      if (v.resetAt <= now) RATE_LIMIT_BUCKETS.delete(k);
     }
   }
 
   let entry = RATE_LIMIT_BUCKETS.get(key);
-  if (!entry || now >= entry.resetAt) {
-    entry = { count: 1, resetAt: now + windowMs };
+  if (!entry || entry.resetAt <= now) {
+    entry = { count: 0, resetAt: now + windowMs };
     RATE_LIMIT_BUCKETS.set(key, entry);
-    return true;
   }
-
   entry.count += 1;
+
   if (entry.count > max) {
     const retryAfterSec = Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
     res.setHeader('Retry-After', String(retryAfterSec));
@@ -167,52 +169,26 @@ function checkRateLimit(req, res, bucket, { max = 30, windowMs = 5 * 60 * 1000, 
       res,
       429,
       'TooManyRequests',
-      `Quá nhiều yêu cầu trong thời gian ngắn. Vui lòng thử lại sau ${retryAfterSec} giây.`
+      'Bạn đang gửi quá nhiều yêu cầu. Vui lòng thử lại sau ít phút.'
     );
     return false;
   }
   return true;
 }
 
-async function verifyAuth(req) {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return { valid: false, error: 'Thiếu Authorization Bearer token' };
-  }
-  const token = authHeader.slice(7).trim();
-  const check = verifyJwt(token);
-  if (!check.valid) return check;
-  if (!check.user?.id || typeof check.user.id !== 'string') {
-    return { valid: false, error: 'Token không chứa định danh người dùng hợp lệ' };
-  }
-
-  // Check token revocation blacklist in Turso/SQLite
-  try {
-    const db = await getDb();
-    const tokenHash = hashToken(token);
-    const revoked = await db.execute({
-      sql: 'SELECT token_hash FROM revoked_tokens WHERE token_hash = ? LIMIT 1',
-      args: [tokenHash],
-    });
-    if (revoked.rows.length > 0) {
-      return { valid: false, error: 'Phiên đăng nhập đã bị thu hồi' };
-    }
-  } catch (err) {
-    return { valid: false, error: 'Không thể xác minh phiên đăng nhập' };
-  }
-
-  return check;
+function sanitizeHeaderValue(value) {
+  return String(value || '').replace(/[\r\n]+/g, ' ').trim();
 }
 
 module.exports = {
+  isHostedEnvironment,
   sanitizeObject,
+  normalizeOrigin,
   applyCorsAndSecurityHeaders,
   sendError,
   parseZodError,
   escapeHtml,
-  sanitizeHeaderValue,
   getClientIp,
-  isLoopbackIp,
   checkRateLimit,
-  verifyAuth,
+  sanitizeHeaderValue,
 };

@@ -1,7 +1,7 @@
 require('dotenv/config');
 const http = require('http');
 const { URL } = require('url');
-const { handleApiRequest, MAX_RAW_BODY_BYTES } = require('./app');
+const { handleApiRequest, getMaxBodyBytesForPath } = require('./app');
 
 function enhanceResponse(res) {
   res.status = function status(code) {
@@ -66,7 +66,7 @@ function readRawBody(req, maxBytes) {
         const err = new Error('Payload too large');
         err.code = 'PAYLOAD_TOO_LARGE';
         reject(err);
-        req.destroy();
+        req.resume();
         return;
       }
       chunks.push(chunk);
@@ -90,12 +90,9 @@ function createServer() {
     req.query = parseQuery(req.url);
 
     try {
-      const rawBody = await readRawBody(req, MAX_RAW_BODY_BYTES);
-      if (rawBody) {
-        req.body = rawBody;
-      } else {
-        req.body = undefined;
-      }
+      const maxBytes = getMaxBodyBytesForPath(req.url || '/');
+      const rawBody = await readRawBody(req, maxBytes);
+      req.body = rawBody || undefined;
     } catch (err) {
       if (err && err.code === 'PAYLOAD_TOO_LARGE') {
         res.status(413).json({
@@ -124,7 +121,7 @@ if (require.main === module) {
   const host = process.env.HOST || (isProdOrRender ? '0.0.0.0' : '127.0.0.1');
 
   server.listen(port, host, () => {
-    console.log(`[FM Workspace Backend] Listening on http://${host}:${port}`);
+    console.log(`[FM Workspace Backend] Stateless proxy listening on http://${host}:${port}`);
   });
 
   const shutdown = (signal) => {

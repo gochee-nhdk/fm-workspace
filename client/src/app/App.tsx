@@ -5,9 +5,10 @@ import { SFCheckmarkCircleFill, SFExclamationmarkCircle, SFInfoCircle, SFArrowCl
 import { Analytics } from '@vercel/analytics/react';
 import RoutesConfig from './routes';
 import { useUiStore, resolveTheme } from '@/stores/ui-store';
-import { useAuthStore } from '@/stores/auth-store';
 import { useNoteStore } from '@/stores/note-store';
 import { reminderService } from '@/services/reminderService';
+import { warmupBackend } from '@/lib/api';
+import { startApiKeyHealthMonitor } from '@/services/apiKeyHealth';
 
 /**
  * ThemeSync — listens to the store theme, resolves system/auto preference,
@@ -71,25 +72,23 @@ function ThemeSync() {
 }
 
 function WorkspaceDataBootstrap() {
-  const checkAuth = useAuthStore((s) => s.checkAuth);
-  const autoRestore = useAuthStore((s) => s.autoRestoreWorkspaceIfEmpty);
   const loadNotes = useNoteStore((s) => s.loadNotes);
 
   useEffect(() => {
-    // Load local IndexedDB notes immediately in parallel without waiting for network/auth
+    // Load local IndexedDB notes immediately
     loadNotes().catch(() => {});
 
-    // Check remote auth and auto-restore in background
-    checkAuth()
-      .then(() => autoRestore())
-      .catch(() => {});
+    // Wake up Render stateless proxy early (fire-and-forget)
+    warmupBackend();
 
-    // Start background reminder watcher (scans for due notes & tasks and dispatches alerts)
+    // Start background reminder watcher & real-time API key health monitor
     const stopWatcher = reminderService.startMonitoring();
+    const stopKeyMonitor = startApiKeyHealthMonitor();
     return () => {
       stopWatcher();
+      stopKeyMonitor();
     };
-  }, [checkAuth, autoRestore, loadNotes]);
+  }, [loadNotes]);
 
   return null;
 }

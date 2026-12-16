@@ -40,12 +40,6 @@ function removeLocalSmtp(): void {
   } catch (_) {}
 }
 
-function hasCloudAuthToken(): boolean {
-  if (typeof localStorage === 'undefined') return false;
-  const token = localStorage.getItem('token');
-  return Boolean(token && token !== 'cloud-web-session');
-}
-
 function stripHtmlToText(html?: string | null): string {
   if (!html) return '';
   return html
@@ -148,23 +142,6 @@ class ReminderService {
     senderName?: string;
   }> {
     const local = getLocalSmtp();
-    if (hasCloudAuthToken()) {
-      try {
-        const res = await api.get('/notifications/smtp-status');
-        if (res.data?.configured) {
-          return {
-            configured: true,
-            smtpHost: res.data?.smtpHost,
-            smtpPort: res.data?.smtpPort,
-            smtpUser: res.data?.smtpUser,
-            fullUser: res.data?.fullUser,
-            senderName: res.data?.senderName,
-          };
-        }
-      } catch (err) {
-        console.warn('[ReminderService] Failed to fetch SMTP status, using local fallback:', err);
-      }
-    }
 
     if (local && local.user) {
       const maskedUser = local.user.replace(/^(.)(.*)(@.*)$/, (_, first, mid, last) => 
@@ -179,6 +156,20 @@ class ReminderService {
         senderName: local.senderName || 'Trợ Lý Thu Mua • Farmers Market',
       };
     }
+
+    try {
+      const res = await api.get('/notifications/smtp-status', { suppressErrorToast: true });
+      if (res.data?.configured) {
+        return {
+          configured: true,
+          smtpHost: res.data?.smtpHost,
+          smtpPort: res.data?.smtpPort,
+          smtpUser: res.data?.smtpUser,
+          fullUser: res.data?.fullUser,
+          senderName: res.data?.senderName,
+        };
+      }
+    } catch (_) {}
 
     return { configured: false };
   }
@@ -199,21 +190,14 @@ class ReminderService {
     const cleanPort = Number(config.port) || 587;
     const cleanSender = config.senderName || 'Trợ Lý Thu Mua • Farmers Market';
 
-    if (!hasCloudAuthToken()) {
-      return {
-        success: false,
-        configured: false,
-        message: 'Vui lòng đăng nhập tài khoản Cloud để xác thực và kích hoạt tính năng gửi email tự động.',
-      };
-    }
-
-    // 1. Verify credentials live against SMTP server first
+    // 1. Verify credentials live against stateless SMTP relay
     try {
       await api.post('/notifications/verify-smtp', {
         user: cleanUser,
         pass: cleanPass,
         host: cleanHost,
         port: cleanPort,
+        senderName: cleanSender,
       });
     } catch (verifyErr: any) {
       const errMsg = verifyErr.response?.data?.message || verifyErr.message;
@@ -223,7 +207,7 @@ class ReminderService {
       };
     }
 
-    // 2. Verified successfully! Save into local secure vault
+    // 2. Verified successfully! Save into local browser storage
     saveLocalSmtp({
       user: cleanUser,
       pass: cleanPass,
@@ -233,22 +217,9 @@ class ReminderService {
       configured: true,
     });
 
-    // 3. Sync to server system settings if user is Admin
-    try {
-      await api.post('/notifications/smtp-config', {
-        user: cleanUser,
-        pass: cleanPass,
-        host: cleanHost,
-        port: cleanPort,
-        senderName: cleanSender,
-      });
-    } catch (_) {
-      // Non-admins getting 403 is normal; verified personal vault is active!
-    }
-
     return {
       success: true,
-      message: 'Cấu hình SMTP thành công! Đã kết nối và xác thực tài khoản Google Mail.',
+      message: 'Cấu hình SMTP thành công! Đã xác thực và lưu cục bộ trên trình duyệt.',
       configured: true,
     };
   }
@@ -258,19 +229,14 @@ class ReminderService {
    */
   async disconnectSmtp(): Promise<{ success: boolean; message: string }> {
     removeLocalSmtp();
-    if (hasCloudAuthToken()) {
-      try {
-        await api.post('/notifications/smtp-disconnect');
-      } catch (_) {}
-    }
     return {
       success: true,
-      message: 'Đã ngắt kết nối cấu hình gửi thư',
+      message: 'Đã gỡ cấu hình gửi thư cục bộ',
     };
   }
 
   /**
-   * Send automated system email notification via backend/serverless
+   * Send automated system email notification via stateless backend relay
    */
   async sendAutomatedEmail(options: {
     to: string;
@@ -280,13 +246,6 @@ class ReminderService {
     taskText?: string;
   }): Promise<{ success: boolean; message?: string; configured?: boolean }> {
     const local = getLocalSmtp();
-    if (!hasCloudAuthToken()) {
-      return {
-        success: false,
-        configured: Boolean(local),
-        message: 'Tính năng gửi email nhắc nhở tự động yêu cầu đăng nhập tài khoản Cloud.',
-      };
-    }
     try {
       const payload = {
         ...options,

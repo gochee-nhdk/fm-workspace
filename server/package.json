@@ -1,19 +1,18 @@
 {
   "name": "fm-workspace-server",
   "version": "1.0.0",
-  "description": "FM Workspace Backend API Server (Render + Turso Cloud)",
+  "description": "FM Workspace Stateless AI & SMTP Relay Server (Render)",
   "license": "UNLICENSED",
   "private": true,
   "main": "src/index.js",
   "scripts": {
     "dev": "node --watch src/index.js",
-    "build": "node -e \"console.log('Backend ready (Node.js runtime, no transpile step required)')\"",
+    "build": "node -e \"console.log('Backend ready (Node.js stateless runtime)')\"",
     "start": "node src/index.js",
     "lint": "node -e \"const fs=require('fs'),path=require('path'),cp=require('child_process');function walk(d){for(const e of fs.readdirSync(d,{withFileTypes:true})){const p=path.join(d,e.name);if(e.isDirectory())walk(p);else if(p.endsWith('.js'))cp.execFileSync(process.execPath,['--check',p],{stdio:'inherit'});}}walk('src');\"",
     "test": "node src/__tests__/server.test.js"
   },
   "dependencies": {
-    "@libsql/client": "^0.18.0",
     "dotenv": "^16.4.5",
     "nodemailer": "^10.2.1",
     "zod": "^3.24.2"

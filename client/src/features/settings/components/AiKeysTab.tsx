@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   SFKey,
   SFCheckmarkCircleFill,
@@ -12,18 +12,19 @@ import {
 } from '@/components/ui/AppleIcon';
 import {
   getGeminiKeysPool,
-  saveGeminiKeysPool,
   setStoredGeminiKey,
   addGeminiKey,
   updateGeminiKey,
   deleteGeminiKey,
   setPrimaryKey,
-  testSingleGeminiKey,
-  testAllGeminiKeys,
   type GeminiKeyItem,
 } from '@/services/writingToolsService';
-import { api } from '@/lib/api';
-import { useAuthStore } from '@/stores/auth-store';
+import {
+  probePoolItemRealtime,
+  probeAllKeysRealtime,
+  getFeatureCapabilities,
+  API_KEY_HEALTH_EVENT,
+} from '@/services/apiKeyHealth';
 import { Button } from '@/components/ui/button';
 import { ConfirmDeleteDialog } from '@/components/ui/ConfirmDeleteDialog';
 import { AppleSwitch } from '@/components/ui/AppleCheckbox';
@@ -47,45 +48,52 @@ const GeminiLogo: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' })
   </svg>
 );
 
+function formatRelativeAge(iso?: string, nowMs = Date.now()): string {
+  if (!iso) return '';
+  const diffSec = Math.max(0, Math.floor((nowMs - new Date(iso).getTime()) / 1000));
+  if (diffSec < 10) return 'vừa xong';
+  if (diffSec < 60) return `${diffSec} giây trước`;
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin} phút trước`;
+  const diffHr = Math.floor(diffMin / 60);
+  return `${diffHr} giờ trước`;
+}
+
 export const AiKeysTab: React.FC = React.memo(() => {
-  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const [geminiKeys, setGeminiKeys] = useState<GeminiKeyItem[]>(() => getGeminiKeysPool());
   const [newKeyInput, setNewKeyInput] = useState('');
   const [isTestingAllKeys, setIsTestingAllKeys] = useState(false);
   const [testingKeyId, setTestingKeyId] = useState<string | null>(null);
   const [isAddingKey, setIsAddingKey] = useState(false);
   const [keyToDelete, setKeyToDelete] = useState<{ id: string; name: string } | null>(null);
+  const [nowTick, setNowTick] = useState(() => Date.now());
 
-  const syncPoolToServer = (pool: GeminiKeyItem[]) => {
-    if (!useAuthStore.getState().isAuthenticated) return;
-    api.put('/settings/gemini-keys-pool', { pool }).catch((err) => {
-      console.warn('[AiKeysTab] Failed to sync Gemini key pool to server:', err);
-    });
-  };
-
+  // Subscribe to real-time health updates from background monitor & actual AI usage
   useEffect(() => {
-    if (!isAuthenticated) return;
-    const fetchServerKeys = async () => {
-      try {
-        const res = await api.get('/settings/gemini-keys-pool');
-        if (res.data?.success && Array.isArray(res.data.data) && res.data.data.length > 0) {
-          const local = getGeminiKeysPool();
-          if (local.length === 0) {
-            setGeminiKeys(res.data.data);
-            const unmaskedOnly = res.data.data.filter(
-              (item: GeminiKeyItem) => item.key && !item.key.includes('••••')
-            );
-            if (unmaskedOnly.length > 0) {
-              saveGeminiKeysPool(unmaskedOnly);
-            }
-          }
-        }
-      } catch (err) {
-        console.warn('[AiKeysTab] Failed to fetch server Gemini keys:', err);
-      }
+    const syncFromStorage = () => {
+      setGeminiKeys(getGeminiKeysPool());
+      setNowTick(Date.now());
     };
-    fetchServerKeys();
-  }, [isAuthenticated]);
+    window.addEventListener(API_KEY_HEALTH_EVENT, syncFromStorage);
+    window.addEventListener('storage', syncFromStorage);
+
+    // Tick relative timestamps every 15s
+    const clockTimer = window.setInterval(() => setNowTick(Date.now()), 15_000);
+
+    // Auto-rescan every 5 minutes while API Keys tab is mounted
+    const rescanTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible' && getGeminiKeysPool().length > 0) {
+        probeAllKeysRealtime({ onlyActive: true }).catch(() => {});
+      }
+    }, 5 * 60 * 1000);
+
+    return () => {
+      window.removeEventListener(API_KEY_HEALTH_EVENT, syncFromStorage);
+      window.removeEventListener('storage', syncFromStorage);
+      window.clearInterval(clockTimer);
+      window.clearInterval(rescanTimer);
+    };
+  }, []);
 
   const handleAddGeminiKey = async () => {
     const key = newKeyInput.trim();
@@ -102,28 +110,21 @@ export const AiKeysTab: React.FC = React.memo(() => {
     try {
       const newItem = addGeminiKey(key);
       setStoredGeminiKey(key);
-      const updatedPool = getGeminiKeysPool();
-      setGeminiKeys(updatedPool);
+      setGeminiKeys(getGeminiKeysPool());
       setNewKeyInput('');
-      toast.success(`Đã thêm ${newItem.name} vào danh sách dự phòng!`);
+      toast.success(`Đã thêm ${newItem.name} — Đang kiểm tra trạng thái thực tế...`);
 
       setTestingKeyId(newItem.id);
-      const testRes = await testSingleGeminiKey(newItem.key);
-      updateGeminiKey(newItem.id, {
-        status: testRes.status,
-        statusMessage: testRes.message,
-        model: testRes.model,
-        provider: 'gemini',
-        lastCheckedAt: new Date().toISOString(),
-      });
-      const refreshedPool = getGeminiKeysPool();
-      setGeminiKeys(refreshedPool);
-
-      syncPoolToServer(refreshedPool);
-      if (useAuthStore.getState().isAuthenticated) {
-        api.put('/settings/gemini-key', { api_key: key }).catch((err) => {
-          console.warn('[AiKeysTab] Failed to sync primary Gemini key:', err);
-        });
+      const res = await probePoolItemRealtime(newItem.id);
+      setGeminiKeys(getGeminiKeysPool());
+      if (res?.status === 'active') {
+        toast.success(`${newItem.name}: Sẵn sàng (${res.model || 'Gemini Flash'} • ${res.latencyMs}ms)`);
+      } else if (res?.status === 'quota_exceeded') {
+        toast(`${newItem.name}: Đã chạm hạn mức 429 — Sẵn sàng chuyển dự phòng.`, { icon: '⚠️' });
+      } else if (res?.status === 'network_error') {
+        toast(`${newItem.name}: Lỗi mạng khi kiểm tra, sẽ tự quét lại khi có mạng.`, { icon: '⚠️' });
+      } else if (res) {
+        toast.error(`${newItem.name}: ${res.message}`);
       }
     } finally {
       setIsAddingKey(false);
@@ -133,48 +134,36 @@ export const AiKeysTab: React.FC = React.memo(() => {
 
   const executeDeleteGeminiKey = (id: string, name: string) => {
     deleteGeminiKey(id);
-    const updated = getGeminiKeysPool();
-    setGeminiKeys(updated);
-    syncPoolToServer(updated);
+    setGeminiKeys(getGeminiKeysPool());
     toast.success(`Đã xóa ${name}.`);
     setKeyToDelete(null);
   };
 
   const handleSetPrimaryGeminiKey = (id: string) => {
     setPrimaryKey(id);
-    const updated = getGeminiKeysPool();
-    setGeminiKeys(updated);
-    syncPoolToServer(updated);
+    setGeminiKeys(getGeminiKeysPool());
     toast.success('Đã chuyển thành Khóa chính ưu tiên số 1!');
   };
 
   const handleToggleActiveGeminiKey = (id: string, currentActive: boolean) => {
     updateGeminiKey(id, { isActive: !currentActive });
-    const updated = getGeminiKeysPool();
-    setGeminiKeys(updated);
-    syncPoolToServer(updated);
+    setGeminiKeys(getGeminiKeysPool());
     toast.success(!currentActive ? 'Đã kích hoạt khóa.' : 'Đã tạm dừng khóa.');
   };
 
   const handleTestSingleGeminiKey = async (item: GeminiKeyItem) => {
     setTestingKeyId(item.id);
     try {
-      const res = await testSingleGeminiKey(item.key);
-      updateGeminiKey(item.id, {
-        status: res.status,
-        statusMessage: res.message,
-        model: res.model,
-        provider: 'gemini',
-        lastCheckedAt: new Date().toISOString(),
-      });
-      const updated = getGeminiKeysPool();
-      setGeminiKeys(updated);
-      syncPoolToServer(updated);
+      const res = await probePoolItemRealtime(item.id);
+      setGeminiKeys(getGeminiKeysPool());
+      if (!res) return;
 
       if (res.status === 'active') {
-        toast.success(`${item.name}: Hoạt động tốt! (${res.model || 'Gemini Flash'})`);
+        toast.success(`${item.name}: Hoạt động tốt! (${res.model || 'Gemini Flash'} • ${res.latencyMs}ms)`);
       } else if (res.status === 'quota_exceeded') {
         toast('Khóa đã hết hạn mức (429) — Hệ thống sẽ dùng khóa dự phòng!', { icon: '⚠️' });
+      } else if (res.status === 'network_error') {
+        toast(`${item.name}: ${res.message}`, { icon: '⚠️' });
       } else {
         toast.error(`${item.name}: ${res.message}`);
       }
@@ -189,18 +178,20 @@ export const AiKeysTab: React.FC = React.memo(() => {
       return;
     }
     setIsTestingAllKeys(true);
-    toast.loading('Đang kiểm tra toàn bộ các khóa API Gemini...', { id: 'test-all-keys' });
+    toast.loading('Đang quét trạng thái thực tế (real-time) toàn bộ khóa API...', { id: 'test-all-keys' });
     try {
-      const tested = await testAllGeminiKeys();
+      const tested = await probeAllKeysRealtime();
       setGeminiKeys(tested);
-      syncPoolToServer(tested);
       toast.dismiss('test-all-keys');
       const activeCount = tested.filter((k) => k.status === 'active').length;
       const quotaCount = tested.filter((k) => k.status === 'quota_exceeded').length;
+      const networkCount = tested.filter((k) => k.status === 'network_error').length;
       if (activeCount > 0) {
-        toast.success(`Đã kiểm tra xong! ${activeCount} khóa hoạt động realtime, ${quotaCount} khóa hết quota.`);
+        toast.success(`Quét xong: ${activeCount} khóa sẵn sàng, ${quotaCount} hết quota${networkCount ? `, ${networkCount} lỗi mạng` : ''}.`);
+      } else if (networkCount > 0) {
+        toast(`Không thể kết nối mạng để kiểm tra ${networkCount} khóa. Hãy thử lại khi mạng ổn định.`, { icon: '⚠️' });
       } else {
-        toast('Đã kiểm tra xong! Tất cả các khóa đều đã chạm hạn mức quota trên Google AI Studio.', { icon: '⚠️' });
+        toast('Quét xong: Chưa có khóa nào còn hạn mức hoạt động.', { icon: '⚠️' });
       }
     } catch (err: any) {
       toast.dismiss('test-all-keys');
@@ -212,7 +203,9 @@ export const AiKeysTab: React.FC = React.memo(() => {
 
   const activeCount = geminiKeys.filter((k) => k.isActive && k.status === 'active').length;
   const quotaCount = geminiKeys.filter((k) => k.isActive && k.status === 'quota_exceeded').length;
+  const networkCount = geminiKeys.filter((k) => k.isActive && k.status === 'network_error').length;
   const invalidCount = geminiKeys.filter((k) => k.status === 'invalid').length;
+  const capabilities = useMemo(() => getFeatureCapabilities(geminiKeys), [geminiKeys]);
 
   return (
     <div className="space-y-6">
@@ -221,7 +214,7 @@ export const AiKeysTab: React.FC = React.memo(() => {
           <div className="flex items-center gap-2">
             <SFKey size={18} className="text-[#0071e3] dark:text-[#2997ff]" />
             <h3 className="text-[15px] font-semibold text-[#1d1d1f] dark:text-white">
-              Cấu Hình API Key (AI Soạn Thảo &amp; OCR)
+              Cấu Hình API Key (AI Soạn Thảo &amp; OCR • Quét Real-Time)
             </h3>
           </div>
 
@@ -242,7 +235,12 @@ export const AiKeysTab: React.FC = React.memo(() => {
                 {quotaCount > 0 && (
                   <div className="apple-badge-base apple-badge-warning">
                     <SFExclamationmarkTriangleFill size={12} className="shrink-0 text-amber-500" />
-                    <span>{quotaCount} khóa hết quota</span>
+                    <span>{quotaCount} hết quota</span>
+                  </div>
+                )}
+                {networkCount > 0 && (
+                  <div className="apple-badge-base bg-sky-500/10 text-sky-600 dark:text-sky-400 border border-sky-500/20">
+                    <span>{networkCount} lỗi mạng</span>
                   </div>
                 )}
                 {invalidCount > 0 && (
@@ -259,15 +257,49 @@ export const AiKeysTab: React.FC = React.memo(() => {
               onClick={handleTestAllGeminiKeys}
               disabled={isTestingAllKeys || geminiKeys.length === 0}
               icon={<SFArrowClockwise size={13} className={isTestingAllKeys ? 'animate-spin' : ''} />}
-              title="Kiểm tra trạng thái thực tế của tất cả các khóa"
+              title="Quét xác thực hạn mức thực tế (generateContent 1-token) của toàn bộ khóa"
             >
-              {isTestingAllKeys ? 'Đang kiểm tra...' : 'Kiểm tra tất cả'}
+              {isTestingAllKeys ? 'Đang quét...' : 'Kiểm tra tất cả'}
             </Button>
           </div>
         </div>
 
-        <p className="text-[13px] text-[#86868b] dark:text-[#a1a1a6] leading-relaxed">
-          Cấu hình các khóa API Google Gemini áp dụng cho toàn bộ ứng dụng gồm <strong>Trợ lý soạn thảo thông minh</strong> (Writing Tools) và <strong>Quét trích xuất nội dung từ ảnh</strong> (OCR). Bạn có thể thêm không giới hạn các khóa dự phòng để hệ thống tự động chuyển đổi khi khóa trước đó chạm trần hạn mức (429 Too Many Requests).
+        {/* Per-Feature AI Readiness Matrix */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          {[
+            { title: 'AI Soạn thảo (9 công cụ)', cap: capabilities.writingTools },
+            { title: 'Quét OCR hình ảnh', cap: capabilities.imageOcr },
+            { title: 'Tinh chỉnh Live Text', cap: capabilities.liveTextRefine },
+          ].map(({ title, cap }) => (
+            <div
+              key={title}
+              className={cn(
+                'p-3 rounded-xl border text-[12px] space-y-1',
+                cap.ready
+                  ? 'bg-emerald-500/[0.04] border-emerald-500/20'
+                  : 'bg-amber-500/[0.04] border-amber-500/20'
+              )}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-[#1d1d1f] dark:text-white">{title}</span>
+                <span
+                  className={cn(
+                    'text-[10.5px] font-semibold px-2 py-0.5 rounded-full',
+                    cap.ready
+                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                  )}
+                >
+                  {cap.label}
+                </span>
+              </div>
+              <p className="text-[11px] text-[#6e6e73] dark:text-[#a1a1a6] leading-snug">{cap.detail}</p>
+            </div>
+          ))}
+        </div>
+
+        <p className="text-[12.5px] text-[#86868b] dark:text-[#a1a1a6] leading-relaxed">
+          Khóa API được lưu cục bộ trên trình duyệt (tự động đi kèm khi xuất file <code>.fmbackup</code>) và được gửi qua header bảo mật <code>x-goog-api-key</code>. Hệ thống tự quét real-time khi mở app, khi quay lại tab, mỗi 5 phút tại đây, và cập nhật tức thì sau mỗi lần dùng AI.
         </p>
 
         <div className="space-y-3">
@@ -278,13 +310,13 @@ export const AiKeysTab: React.FC = React.memo(() => {
               </div>
               <p className="text-[14px] font-medium text-[#1d1d1f] dark:text-white">Chưa có khóa API nào được cài đặt</p>
               <p className="text-[12px] text-[#86868b] dark:text-[#a1a1a6] mt-1 max-w-sm mx-auto">
-                Hãy thêm khóa Gemini API bên dưới để sử dụng đầy đủ tính năng AI Soạn thảo văn bản và Quét trích xuất chữ từ ảnh (OCR).
+                Hãy thêm khóa Google Gemini API bên dưới để kích hoạt toàn bộ tính năng AI Soạn thảo, Quét OCR ảnh và Tinh chỉnh Live Text.
               </p>
             </div>
           ) : (
             geminiKeys.map((item, idx) => {
               const isPrimary = idx === 0;
-              const isTesting = testingKeyId === item.id;
+              const isTesting = testingKeyId === item.id || item.status === 'checking';
 
               return (
                 <div
@@ -305,27 +337,41 @@ export const AiKeysTab: React.FC = React.memo(() => {
                         </span>
                         <span className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-full bg-black/[0.04] dark:bg-white/[0.06] text-[#1d1d1f] dark:text-white border border-black/5 dark:border-white/5 tracking-wide">
                           <GeminiLogo className="w-3.5 h-3.5 shrink-0" />
-                          <span className="uppercase font-semibold">Gemini</span>
+                          <span className="uppercase font-semibold">{item.provider || 'Gemini'}</span>
                         </span>
 
-                        {item.status === 'active' && (
+                        {isTesting && (
+                          <div className="apple-badge-base apple-badge-info text-[11px] py-0.5 px-2.5 min-h-[22px]">
+                            <SFArrowClockwise size={11} className="shrink-0 animate-spin" />
+                            <span>Đang kiểm tra…</span>
+                          </div>
+                        )}
+                        {!isTesting && item.status === 'active' && (
                           <div className="apple-badge-base apple-badge-success text-[11px] py-0.5 px-2.5 min-h-[22px]">
                             <SFCheckmarkCircleFill size={11} className="shrink-0" />
-                            <span>Hoạt động {item.model ? `(${item.model})` : ''}</span>
+                            <span>
+                              Hoạt động{item.model ? ` (${item.model})` : ''}
+                              {typeof item.latencyMs === 'number' && item.latencyMs > 0 ? ` • ${item.latencyMs}ms` : ''}
+                            </span>
                           </div>
                         )}
-                        {item.status === 'quota_exceeded' && (
+                        {!isTesting && item.status === 'quota_exceeded' && (
                           <div className="apple-badge-base apple-badge-warning text-[11px] py-0.5 px-2.5 min-h-[22px]">
                             <SFExclamationmarkTriangleFill size={11} className="shrink-0 text-amber-500" />
-                            <span>Hết hạn mức (429) — Sẵn sàng chuyển dự phòng</span>
+                            <span>Hết hạn mức (429) — Tự chuyển dự phòng</span>
                           </div>
                         )}
-                        {item.status === 'invalid' && (
+                        {!isTesting && item.status === 'network_error' && (
+                          <div className="apple-badge-base bg-sky-500/10 text-sky-600 dark:text-sky-400 border border-sky-500/20 text-[11px] py-0.5 px-2.5 min-h-[22px]">
+                            <span>Lỗi mạng (không phải sai khóa)</span>
+                          </div>
+                        )}
+                        {!isTesting && item.status === 'invalid' && (
                           <div className="apple-badge-base bg-red-500/10 text-red-600 dark:text-red-400 border border-red-500/20 text-[11px] py-0.5 px-2.5 min-h-[22px]">
                             <span>Khóa không hợp lệ</span>
                           </div>
                         )}
-                        {item.status === 'unchecked' && (
+                        {!isTesting && item.status === 'unchecked' && (
                           <div className="apple-badge-base apple-badge-neutral text-[11px] py-0.5 px-2.5 min-h-[22px]">
                             <span>Chưa kiểm tra</span>
                           </div>
@@ -355,12 +401,12 @@ export const AiKeysTab: React.FC = React.memo(() => {
                         </div>
                       </div>
 
-                      {item.statusMessage && (
+                      {(item.statusMessage || item.lastCheckedAt) && (
                         <p className="text-[12px] text-[#86868b] dark:text-[#a1a1a6] pt-0.5">
                           {item.statusMessage}
                           {item.lastCheckedAt && (
-                            <span className="opacity-60 ml-2">
-                              • Kiểm tra lúc {new Date(item.lastCheckedAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
+                            <span className="opacity-70 ml-2">
+                              • Kiểm tra {formatRelativeAge(item.lastCheckedAt, nowTick)}
                             </span>
                           )}
                         </p>
@@ -373,7 +419,7 @@ export const AiKeysTab: React.FC = React.memo(() => {
                         onClick={() => handleTestSingleGeminiKey(item)}
                         disabled={isTesting}
                         className="w-8 h-8 rounded-full flex items-center justify-center bg-black/5 dark:bg-white/10 hover:bg-black/10 dark:hover:bg-white/15 text-[#1d1d1f] dark:text-white transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer active:scale-95 disabled:opacity-50"
-                        title="Kiểm tra khóa này"
+                        title="Kiểm tra khóa này ngay"
                       >
                         <SFArrowClockwise size={13} className={isTesting ? 'animate-spin' : ''} />
                       </button>

@@ -8,7 +8,6 @@ import {
   SFKey,
 } from '@/components/ui/AppleIcon';
 import { dataService } from '@/services/dataService';
-import { backupService } from '@/services/backupService';
 import { persistentStorage, StorageStatus } from '@/services/storage/persistentStorage';
 import { autoBackupManager } from '@/services/autoBackupManager';
 import { SegmentedNavigation } from '@/components/ui/SegmentedNavigation';
@@ -40,7 +39,6 @@ export const SettingsPage: React.FC = () => {
     isPersisted: false,
     supported: false,
   });
-  const [serverHistory, setServerHistory] = useState<any[]>([]);
   const [lastAutoBackupTime, setLastAutoBackupTime] = useState<Date | null>(
     autoBackupManager.getLastBackupTime()
   );
@@ -82,10 +80,8 @@ export const SettingsPage: React.FC = () => {
         }
       }
       setStorageStatus({ ...status, isPersisted: realPersisted });
-      const history = await backupService.getServerBackupHistory();
-      setServerHistory(history);
     } catch (err) {
-      console.warn('[SettingsPage] Failed to load storage/sync status:', err);
+      console.warn('[SettingsPage] Failed to load storage status:', err);
     }
   }, []);
 
@@ -96,12 +92,6 @@ export const SettingsPage: React.FC = () => {
     const unsub = autoBackupManager.subscribe((time, syncing) => {
       setLastAutoBackupTime(time);
       setIsAutoSyncing(syncing);
-      if (!syncing && time) {
-        backupService
-          .getServerBackupHistory()
-          .then(setServerHistory)
-          .catch((err) => console.warn('[SettingsPage] Failed to refresh backup history:', err));
-      }
     });
     return unsub;
   }, [loadStats, loadStorageAndSyncStatus]);
@@ -146,10 +136,8 @@ export const SettingsPage: React.FC = () => {
           <div className={activeTab === 'shield' ? `${animationClass} block` : 'hidden'}>
             <ShieldTab
               storageStatus={storageStatus}
-              serverHistory={serverHistory}
               lastAutoBackupTime={lastAutoBackupTime}
               isAutoSyncing={isAutoSyncing}
-              onRefreshStats={loadStats}
               onRefreshSyncStatus={loadStorageAndSyncStatus}
             />
           </div>

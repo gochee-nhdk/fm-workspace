@@ -6,7 +6,7 @@
  * Guards against sudden crashes, power outages, and browser tab teardowns.
  */
 
-import { backupService } from './backupService';
+import { dataService } from './dataService';
 import { persistentStorage } from './storage/persistentStorage';
 
 class AutoBackupManager {
@@ -153,17 +153,11 @@ class AutoBackupManager {
   }
 
   /**
-   * Execute sync immediately with local emergency redundancy and server dispatch
+   * Execute local-first emergency snapshot metadata persistence (no server account required)
    */
-  async triggerSync(type: 'auto' | 'manual' | 'snapshot' = 'auto'): Promise<boolean> {
+  async triggerSync(_type: 'auto' | 'manual' | 'snapshot' = 'auto'): Promise<boolean> {
     if (this.isSyncing) {
       this.pendingResync = true;
-      return false;
-    }
-
-    // In Local-First mode (no real JWT token), skip unauthenticated server sync to avoid 401 errors
-    const token = typeof localStorage !== 'undefined' ? localStorage.getItem('token') : null;
-    if (!token || token === 'cloud-web-session') {
       return false;
     }
 
@@ -172,13 +166,27 @@ class AutoBackupManager {
     this.notify();
 
     try {
-      const res = await backupService.syncToServer(type);
-      if (res.success) {
-        this.lastBackupTime = new Date();
-      }
-      return res.success;
+      const summary = await dataService.getWorkspaceSummary();
+      const now = new Date();
+      try {
+        localStorage.setItem(
+          'fm_local_auto_snapshot_meta',
+          JSON.stringify({
+            updatedAt: now.toISOString(),
+            counts: {
+              links: summary.totalLinks,
+              accounts: summary.totalAccounts,
+              stores: summary.totalStores,
+              notes: summary.totalNotes ?? 0,
+              todos: summary.totalTodos ?? 0,
+            },
+          })
+        );
+      } catch (_) {}
+      this.lastBackupTime = now;
+      return true;
     } catch (err) {
-      console.warn('[AutoBackup] Background auto-sync attempt failed (will retry):', err);
+      console.warn('[AutoBackup] Local snapshot check failed:', err);
       return false;
     } finally {
       this.isSyncing = false;

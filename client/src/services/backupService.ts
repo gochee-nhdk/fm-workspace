@@ -737,125 +737,6 @@ async function generateBackupPayload(): Promise<{ payloadStr: string; checksum: 
 }
 
 /**
- * Sync current workspace state to backend dual-storage (Server SQLite & Disk Vault)
- */
-async function syncToServer(backupType: 'auto' | 'manual' | 'snapshot' = 'auto'): Promise<{ success: boolean; message?: string }> {
-  try {
-    const { payloadStr, checksum, itemCounts } = await generateBackupPayload();
-
-    // Save emergency local snapshot metadata for instant local recovery
-    try {
-      localStorage.setItem('FM_LOCAL_EMERGENCY_BACKUP_METADATA', JSON.stringify({
-        timestamp: new Date().toISOString(),
-        checksum,
-        itemCounts,
-        backupType,
-      }));
-    } catch (_) {}
-
-    let wirePayload = payloadStr;
-    let payloadEncoding: 'plain' | 'gzip-base64' = 'plain';
-
-    // Compress payload when > 64 KB to stay well under Vercel Hobby 4.5 MB limit
-    if (new Blob([payloadStr]).size > 64 * 1024) {
-      const compressed = await compressPayloadGzipBase64(payloadStr);
-      if (compressed && compressed.length < payloadStr.length) {
-        wirePayload = compressed;
-        payloadEncoding = 'gzip-base64';
-      }
-    }
-
-    const bodyObj = {
-      backupType,
-      deviceName: typeof navigator !== 'undefined' ? `${navigator.platform || 'Device'} (${navigator.userAgent.slice(0, 30)})` : 'Web Client',
-      checksum,
-      itemCounts,
-      payload: wirePayload,
-      payloadEncoding,
-      isEncrypted: false,
-    };
-
-    const requestSizeBytes = new Blob([JSON.stringify(bodyObj)]).size;
-    if (requestSizeBytes > MAX_CLOUD_SYNC_BYTES) {
-      return {
-        success: false,
-        message: `Dữ liệu sao lưu (${(requestSizeBytes / (1024 * 1024)).toFixed(2)} MB sau nén) vượt quá giới hạn 4.5 MB của Vercel Cloud. Vui lòng xuất file .fmbackup thủ công hoặc xóa bớt tệp đính kèm lớn.`,
-      };
-    }
-
-    const res = await api.post('/sync/backup', bodyObj);
-
-    return { success: res.data?.success ?? true };
-  } catch (err: any) {
-    console.warn('Failed to sync workspace to server, local emergency backup preserved:', err);
-    if (err.response?.status === 405 || err.response?.status === 404 || !err.response) {
-      return {
-        success: false,
-        message: 'Không thể đồng bộ lên máy chủ (ngoại tuyến hoặc dịch vụ chưa sẵn sàng). Dữ liệu cục bộ vẫn an toàn trong trình duyệt.',
-      };
-    }
-    const msg = err.response?.data?.message || err.response?.data?.error || err.message;
-    return { success: false, message: msg };
-  }
-}
-
-/**
- * Fetch latest backup metadata and list from server
- */
-async function getServerBackupHistory(): Promise<any[]> {
-  const token = typeof localStorage !== 'undefined' ? localStorage.getItem('token') : null;
-  if (token && token !== 'cloud-web-session') {
-    try {
-      const res = await api.get('/sync/history');
-      if (Array.isArray(res.data?.data)) {
-        return res.data.data;
-      }
-    } catch (err) {
-      console.warn('Failed to fetch server backup history:', err);
-    }
-  }
-
-  return [];
-}
-
-/**
- * Restore workspace directly from server backup
- */
-async function restoreFromServer(backupId?: string): Promise<BackupImportResult> {
-  if (backupId === 'local-emergency-snapshot') {
-    throw new Error('Bản lưu cục bộ chỉ chứa thông tin tóm tắt, không thể tải từ máy chủ.');
-  }
-  const url = backupId ? `/sync/download/${backupId}` : '/sync/latest';
-  const res = await api.get(url);
-  const serverRecord = res.data?.data;
-
-  if (!serverRecord || !serverRecord.payload) {
-    throw new Error('Không tìm thấy dữ liệu sao lưu hợp lệ trên máy chủ.');
-  }
-
-  // Create a synthetic File object to pass into importFullBackup
-  const syntheticFile = new File(
-    [
-      JSON.stringify({
-        header: {
-          version: FM_BACKUP_VERSION,
-          appName: FM_BACKUP_APP_NAME,
-          exportedAt: serverRecord.created_at || new Date().toISOString(),
-          checksum: serverRecord.checksum,
-          encrypted: Boolean(serverRecord.is_encrypted),
-          totalItems: typeof serverRecord.item_counts === 'string' ? JSON.parse(serverRecord.item_counts) : (serverRecord.item_counts || {}),
-        },
-        payload: serverRecord.payload,
-      })
-    ],
-    `server_restore_${Date.now()}.fmbackup`,
-    { type: 'application/json' }
-  );
-
-  return importFullBackup(syntheticFile, { conflictStrategy: 'overwrite', restoreSettings: true });
-}
-
-/**
  * Get local emergency backup metadata
  */
 function getLocalEmergencyBackupInfo(): { timestamp: string; itemCounts: any; checksum: string; backupType: string } | null {
@@ -869,7 +750,7 @@ function getLocalEmergencyBackupInfo(): { timestamp: string; itemCounts: any; ch
 }
 
 // ──────────────────────────────────────────────
-// PUBLIC API
+// PUBLIC API (100% Local-First Export/Import)
 // ──────────────────────────────────────────────
 export const backupService = {
   exportFullBackup,
@@ -877,8 +758,5 @@ export const backupService = {
   validateBackupFile,
   sanitizeNoteHTML,
   generateBackupPayload,
-  syncToServer,
-  getServerBackupHistory,
-  restoreFromServer,
   getLocalEmergencyBackupInfo,
 };

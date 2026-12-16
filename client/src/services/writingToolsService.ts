@@ -11,8 +11,16 @@ export type WritingToolAction =
   | 'translate_en'
   | 'translate_vi';
 
-export type GeminiKeyStatus = 'active' | 'quota_exceeded' | 'invalid' | 'unchecked';
+export type GeminiKeyStatus =
+  | 'active'
+  | 'quota_exceeded'
+  | 'invalid'
+  | 'network_error'
+  | 'checking'
+  | 'unchecked';
 export type AIProvider = 'gemini' | 'deepseek' | 'openai' | 'claude' | 'custom';
+
+export const API_KEY_HEALTH_EVENT = 'fm:api-key-health';
 
 export interface GeminiKeyItem {
   id: string;
@@ -24,6 +32,7 @@ export interface GeminiKeyItem {
   statusMessage?: string;
   lastCheckedAt?: string;
   model?: string;
+  latencyMs?: number;
 }
 
 const GEMINI_KEY_STORAGE = 'fm_gemini_api_key';
@@ -242,6 +251,9 @@ export const saveGeminiKeysPool = (pool: GeminiKeyItem[]): void => {
       localStorage.setItem(GEMINI_KEY_STORAGE, pool[0].key.trim());
     }
   } catch (_) {}
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new CustomEvent(API_KEY_HEALTH_EVENT, { detail: { pool } }));
+  }
 };
 
 /**
@@ -442,8 +454,14 @@ export const freeTranslate = async (text: string, targetLang: 'vi' | 'en'): Prom
 };
 
 const BACKEND_TIMEOUT_MS = 20_000;
-const BACKEND_UNAVAILABLE_TTL_MS = 5 * 60 * 1000;
+const BACKEND_UNAVAILABLE_TTL_MS = 30 * 1000; // 30s (Render cold-start friendly)
 let backendUnavailableUntil = 0;
+let consecutiveBackendFailures = 0;
+
+export const resetBackendCircuitBreaker = (): void => {
+  backendUnavailableUntil = 0;
+  consecutiveBackendFailures = 0;
+};
 
 const isBackendTemporarilyUnavailable = (): boolean => Date.now() < backendUnavailableUntil;
 
@@ -454,11 +472,15 @@ const markBackendUnavailableIfAppropriate = (err: any): void => {
     status === 404 ||
     status === 502 ||
     status === 503 ||
+    status === 504 ||
     !err?.response ||
     code === 'ERR_NETWORK' ||
     code === 'ECONNREFUSED'
   ) {
-    backendUnavailableUntil = Date.now() + BACKEND_UNAVAILABLE_TTL_MS;
+    consecutiveBackendFailures += 1;
+    if (consecutiveBackendFailures >= 2) {
+      backendUnavailableUntil = Date.now() + BACKEND_UNAVAILABLE_TTL_MS;
+    }
   }
 };
 
@@ -487,7 +509,7 @@ const callBackendWritingTool = async (
       { signal, timeout: BACKEND_TIMEOUT_MS, suppressErrorToast: true }
     );
     if (res.data?.success && res.data?.result) {
-      backendUnavailableUntil = 0;
+      resetBackendCircuitBreaker();
       return {
         result: res.data.result.trim(),
         usedKeyIndex: res.data.usedKeyIndex,
@@ -610,7 +632,9 @@ export const discoverBestFlashModels = async (apiKey: string): Promise<string[]>
   }
 
   try {
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${cleanKey}`);
+    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
+      headers: { 'x-goog-api-key': cleanKey },
+    });
     if (res.ok) {
       const data = await res.json();
       const models: any[] = data.models || [];
@@ -678,10 +702,13 @@ const callGeminiApi = async (
       throw new DOMException('Aborted', 'AbortError');
     }
     try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
       const response = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey.trim(),
+        },
         body: JSON.stringify({
           contents: [{ parts: [{ text: prompt }] }],
           ...(systemInstruction
@@ -1460,6 +1487,13 @@ export const runWritingTool = async (
       const sanitized = sanitizeAiWritingOutput(backendRes.result);
       const usedIndex = backendRes.usedKeyIndex ?? 0;
       const keyObj = activeKeys[usedIndex];
+      if (keyObj) {
+        updateGeminiKey(keyObj.id, {
+          status: 'active',
+          statusMessage: 'Hoạt động tốt (đã xác nhận qua tác vụ AI)',
+          lastCheckedAt: new Date().toISOString(),
+        });
+      }
       return {
         result: sanitized,
         usedGemini: true,
@@ -1606,11 +1640,14 @@ export const runWritingTool = async (
         if (signal?.aborted) throw err;
         const lower = (err?.message || '').toLowerCase();
         const isQuota = /429|quota|rate.?limit|exhausted|resource/i.test(lower);
+        const isNetwork = /failed to fetch|network|timeout|aborted|offline|cors|err_internet/i.test(lower);
         updateGeminiKey(keyObj.id, {
-          status: isQuota ? 'quota_exceeded' : 'invalid',
+          status: isQuota ? 'quota_exceeded' : isNetwork ? 'network_error' : 'invalid',
           statusMessage: isQuota
             ? 'Hết hạn mức (Quota Exceeded) — Đã tự động chuyển sang khóa dự phòng'
-            : err?.message || 'Lỗi kết nối',
+            : isNetwork
+            ? 'Lỗi kết nối mạng khi gọi AI (không phải do sai khóa)'
+            : err?.message || 'Khóa API không hợp lệ',
           lastCheckedAt: new Date().toISOString(),
         });
         console.warn(`Key #${i + 1} (${keyObj.name}) failed, attempting next key in pool...`, err?.message);
@@ -1653,10 +1690,13 @@ export const extractTextFromImageDirect = async (
 
   for (const model of models) {
     try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey.trim()}`;
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
       const res = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey.trim(),
+        },
         body: JSON.stringify({
           contents: [
             {
@@ -1746,9 +1786,14 @@ export const extractTextFromImageWithFailover = async (
         if (signal?.aborted) throw err;
         const lower = (err?.message || '').toLowerCase();
         const isQuota = /429|quota|rate.?limit|exhausted/i.test(lower);
+        const isNetwork = /failed to fetch|network|timeout|aborted|offline|cors/i.test(lower);
         updateGeminiKey(keyObj.id, {
-          status: isQuota ? 'quota_exceeded' : 'invalid',
-          statusMessage: isQuota ? 'Hết hạn mức (429)' : err?.message,
+          status: isQuota ? 'quota_exceeded' : isNetwork ? 'network_error' : 'invalid',
+          statusMessage: isQuota
+            ? 'Hết hạn mức (429)'
+            : isNetwork
+            ? 'Lỗi kết nối mạng khi quét OCR'
+            : err?.message,
           lastCheckedAt: new Date().toISOString(),
         });
         lastErr = err?.message || 'Lỗi xử lý ảnh';

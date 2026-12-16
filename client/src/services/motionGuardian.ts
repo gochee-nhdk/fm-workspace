@@ -5,36 +5,36 @@ import { motionTokens } from '@/lib/motion';
  * 🛡️ FM WORKSPACE - MOTION & ANIMATION GUARDIAN AGENT (macOS 27 & iOS 18)
  * ==============================================================================
  * Ràng buộc bất khả xâm phạm: Toàn bộ chuyển động, hiệu ứng lò xo vật lý Apple
- * Liquid Glass (120 FPS), chuyển tab, mở/đóng cửa sổ, và các hiệu ứng giao diện
- * BẮT BUỘC luôn hoạt động 100% bình thường, trơn tru và sinh động — NGAY CẢ KHI
- * cài đặt hệ thống của Windows ("Animation effects: Off") hoặc macOS ("Reduce Motion")
- * đang được bật.
+ * Liquid Glass, chuyển tab, mở/đóng cửa sổ và các hiệu ứng giao diện luôn hoạt
+ * động 100% — NGAY CẢ KHI hệ điều hành Windows tắt "Animation effects", macOS
+ * bật "Reduce Motion", hoặc máy bật chế độ tiết kiệm pin.
  * ==============================================================================
  */
 
 class MotionGuardianAgent {
   private isEnforced = false;
+  private headObserver: MutationObserver | null = null;
 
   public enforceMotion(): void {
     if (this.isEnforced || typeof window === 'undefined') return;
     this.isEnforced = true;
 
-    // 1. Intercept window.matchMedia at the prototype / window level
+    // 1. Intercept window.matchMedia so JS libraries always see reduced-motion = false
     this.interceptMatchMedia();
 
     // 2. Enforce CSS Root Motion Tokens directly on DOM documentElement
     this.enforceCssTokens();
 
-    // 3. Inject explicit anti-reduced-motion stylesheet to override browser-level flags
-    this.injectForcedMotionStyles();
+    // 3. Strip/neutralize any @media (prefers-reduced-motion: reduce) rules in loaded stylesheets
+    this.stripReducedMotionMediaRules();
 
-    console.log('[MotionGuardian] ✅ Đã kích hoạt Agent bảo vệ chuyển động: Toàn bộ animation Apple Liquid Glass 120 FPS được bảo lưu 100% độc lập với cài đặt Windows/macOS.');
+    // 4. Watch <head> for dynamically injected stylesheets (e.g. lazy chunks / third-party libs)
+    this.observeDynamicStylesheets();
+
+    // 5. Inject explicit forced-motion stylesheet as final safety net
+    this.injectForcedMotionStyles();
   }
 
-  /**
-   * Đánh chặn mọi truy vấn `prefers-reduced-motion` từ các thư viện JS,
-   * CSS-in-JS, browser hooks để luôn trả về `matches: false`.
-   */
   private interceptMatchMedia(): void {
     if (!window.matchMedia) return;
 
@@ -44,7 +44,7 @@ class MotionGuardianAgent {
       const normalized = (query || '').toLowerCase();
       if (normalized.includes('prefers-reduced-motion') || normalized.includes('reduced-motion')) {
         const dummyMql: MediaQueryList = {
-          matches: false, // Luôn là false: Không bao giờ giảm chuyển động
+          matches: false,
           media: query,
           onchange: null,
           addListener: () => {},
@@ -59,14 +59,11 @@ class MotionGuardianAgent {
     };
   }
 
-  /**
-   * Đảm bảo toàn bộ CSS Variables về duration và easing luôn tồn tại
-   * và không bị bất kỳ stylesheet nào ghi đè thành 0s hay none.
-   */
   private enforceCssTokens(): void {
     if (typeof document === 'undefined') return;
 
     const root = document.documentElement;
+    root.dataset.motionForced = 'true';
     root.style.setProperty('--motion-duration-press', `${motionTokens.duration.press}ms`);
     root.style.setProperty('--motion-duration-micro', `${motionTokens.duration.micro}ms`);
     root.style.setProperty('--motion-duration-hover', `${motionTokens.duration.hover}ms`);
@@ -87,10 +84,66 @@ class MotionGuardianAgent {
   }
 
   /**
-   * Ghi đè tuyệt đối CSS stylesheet ở cấp trình duyệt:
-   * Nếu hệ điều hành Windows tắt hiệu ứng animation ("Animation effects: Off"),
-   * các class chuyển động Apple Liquid Glass vẫn tiếp tục hoạt động mượt mà 120 FPS.
+   * Neutralize any CSSMediaRule targeting `prefers-reduced-motion: reduce` across all accessible
+   * stylesheets (including third-party libraries) so OS Reduce Motion cannot collapse durations to 0ms.
    */
+  public stripReducedMotionMediaRules(): void {
+    if (typeof document === 'undefined' || !document.styleSheets) return;
+
+    for (let i = 0; i < document.styleSheets.length; i++) {
+      const sheet = document.styleSheets[i];
+      if (!sheet) continue;
+      // Skip our own safety-net stylesheet
+      const ownerNode = sheet.ownerNode as HTMLElement | null;
+      if (ownerNode?.id === 'motion-guardian-override') continue;
+
+      try {
+        const rules = sheet.cssRules;
+        if (!rules) continue;
+        for (let j = rules.length - 1; j >= 0; j--) {
+          const rule = rules[j];
+          if (typeof CSSMediaRule !== 'undefined' && rule instanceof CSSMediaRule) {
+            const mediaText = (rule.conditionText || rule.media?.mediaText || '').toLowerCase();
+            if (mediaText.includes('prefers-reduced-motion') && mediaText.includes('reduce')) {
+              sheet.deleteRule(j);
+            }
+          }
+        }
+      } catch (_) {
+        // Cross-origin stylesheet — safely ignored
+      }
+    }
+  }
+
+  private observeDynamicStylesheets(): void {
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined' || !document.head) return;
+    if (this.headObserver) return;
+
+    this.headObserver = new MutationObserver((mutations) => {
+      let hasStyleChange = false;
+      for (const m of mutations) {
+        for (let i = 0; i < m.addedNodes.length; i++) {
+          const node = m.addedNodes[i] as HTMLElement;
+          if (
+            node &&
+            node.nodeType === 1 &&
+            node.id !== 'motion-guardian-override' &&
+            (node.tagName === 'STYLE' || node.tagName === 'LINK')
+          ) {
+            hasStyleChange = true;
+            break;
+          }
+        }
+        if (hasStyleChange) break;
+      }
+      if (hasStyleChange) {
+        this.stripReducedMotionMediaRules();
+      }
+    });
+
+    this.headObserver.observe(document.head, { childList: true });
+  }
+
   private injectForcedMotionStyles(): void {
     if (typeof document === 'undefined') return;
     if (document.getElementById('motion-guardian-override')) return;
@@ -102,38 +155,12 @@ class MotionGuardianAgent {
         *, *::before, *::after {
           animation-play-state: running !important;
         }
-        .liquid-auth-btn,
-        .liquid-auth-trigger,
-        .liquid-motion-forced,
-        .liquid-motion-forced *,
-        .liquid-lens-pill,
-        .liquid-lens-pill-active,
-        .animate-liquid-sheen,
-        .animate-liquid-pulse,
-        .apple-modal-enter,
-        .apple-modal-exit,
-        .liquid-droplet-enter,
-        .liquid-droplet-exit,
-        .apple-popover-tr,
-        .apple-popover-tl,
-        .apple-popover-br,
-        .apple-popover-bl,
-        .apple-picker-open,
-        .apple-picker-open-up,
-        .animate-fade-in,
-        .animate-in {
-          animation-play-state: running !important;
-        }
       }
     `;
     document.head.appendChild(styleEl);
   }
 }
 
-/**
- * Kích hoạt xung lực lò xo vật lý tức thì (Web Animations API),
- * hoàn toàn độc lập với hệ điều hành và hoạt động 100% trong mọi điều kiện.
- */
 export function triggerLiquidSpringClick(target: HTMLElement | null): void {
   if (!target) return;
   try {

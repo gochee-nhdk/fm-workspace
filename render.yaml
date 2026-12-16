@@ -11,19 +11,7 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
-      - key: JWT_SECRET
-        generateValue: true
-      - key: ENCRYPTION_KEY
-        generateValue: true
       - key: CLIENT_URL
         sync: false
       - key: ALLOWED_ORIGINS
-        sync: false
-      - key: TURSO_DATABASE_URL
-        sync: false
-      - key: TURSO_AUTH_TOKEN
-        sync: false
-      - key: INITIAL_ADMIN_EMAIL
-        value: admin@farmersmarket.vn
-      - key: INITIAL_ADMIN_PASSWORD
         sync: false

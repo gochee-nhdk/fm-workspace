@@ -22,12 +22,9 @@ export function useLiquidTilt<T extends HTMLElement = HTMLDivElement>(options: L
     const el = ref.current;
     if (!el || disabled) return;
 
-    // Respect reduced motion and skip hover-tilt on coarse (touch) pointers
+    // Skip hover-tilt only on coarse (touch) pointers; always keep motion enabled regardless of OS reduced-motion
     if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-      if (
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches ||
-        window.matchMedia('(pointer: coarse)').matches
-      ) {
+      if (window.matchMedia('(pointer: coarse)').matches) {
         return;
       }
     }

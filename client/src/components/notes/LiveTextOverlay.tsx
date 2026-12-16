@@ -100,14 +100,6 @@ const LIVE_TEXT_SCOPED_STYLES = `
   animation: fmLiveTextReadyPulse 520ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
   will-change: opacity;
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .fm-live-text-scan-beam,
-  .fm-live-text-ready-pulse {
-    animation: none !important;
-    opacity: 0 !important;
-  }
-}
 `;
 
 export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({

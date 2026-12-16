@@ -1,16 +1,14 @@
-const { checkDbHealth, isHostedEnvironment } = require('./lib/db');
 const {
+  isHostedEnvironment,
   sanitizeObject,
   applyCorsAndSecurityHeaders,
   sendError,
 } = require('./lib/http');
-const { handleAuthRoute } = require('./routes/auth');
-const { handleSettingsRoute } = require('./routes/settings');
 const { handleAiRoute } = require('./routes/ai');
 const { handleNotificationsRoute } = require('./routes/notifications');
-const { handleSyncRoute } = require('./routes/sync');
 
-const MAX_RAW_BODY_BYTES = 20 * 1024 * 1024; // 20MB for backup payloads & OCR images
+const DEFAULT_MAX_BODY_BYTES = 1 * 1024 * 1024; // 1MB default for JSON API calls
+const IMAGE_OCR_MAX_BODY_BYTES = 20 * 1024 * 1024; // 20MB for base64 image OCR payloads
 
 function resolvePathname(req, forcedPath) {
   let pathname = forcedPath || '';
@@ -28,6 +26,14 @@ function resolvePathname(req, forcedPath) {
   return pathname;
 }
 
+function getMaxBodyBytesForPath(rawUrl) {
+  const pathname = resolvePathname({ url: rawUrl });
+  if (pathname === '/ai/extract-image-text') {
+    return IMAGE_OCR_MAX_BODY_BYTES;
+  }
+  return DEFAULT_MAX_BODY_BYTES;
+}
+
 async function handleApiRequest(req, res, forcedPath) {
   const { isAllowedOrigin } = applyCorsAndSecurityHeaders(req, res);
 
@@ -42,9 +48,12 @@ async function handleApiRequest(req, res, forcedPath) {
     return sendError(res, 403, 'Forbidden', 'Origin không nằm trong danh sách cho phép');
   }
 
-  // Parse string body if received as raw text (with size guard)
+  const pathname = resolvePathname(req, forcedPath);
+  const maxBodyBytes = getMaxBodyBytesForPath(pathname);
+
+  // Parse string body if received as raw text (with per-route size guard)
   if (req.body && typeof req.body === 'string') {
-    if (Buffer.byteLength(req.body, 'utf8') > MAX_RAW_BODY_BYTES) {
+    if (Buffer.byteLength(req.body, 'utf8') > maxBodyBytes) {
       return sendError(res, 413, 'PayloadTooLarge', 'Dung lượng yêu cầu vượt quá giới hạn cho phép');
     }
     try {
@@ -61,53 +70,25 @@ async function handleApiRequest(req, res, forcedPath) {
     req.query = sanitizeObject(req.query);
   }
 
-  const pathname = resolvePathname(req, forcedPath);
-
   try {
     // 1. Health Check (Render healthCheckPath: /health & /api/health)
     if (pathname === '/health' || pathname === '' || pathname === '/') {
-      try {
-        const dbHealth = await checkDbHealth();
-        return res.status(200).json({
-          status: 'ok',
-          service: 'FM Workspace Backend API (Render)',
-          db: dbHealth,
-          timestamp: new Date().toISOString(),
-        });
-      } catch (dbErr) {
-        return res.status(503).json({
-          status: 'error',
-          service: 'FM Workspace Backend API (Render)',
-          db: { connected: false },
-          message: 'Không thể kết nối cơ sở dữ liệu',
-          timestamp: new Date().toISOString(),
-        });
-      }
+      return res.status(200).json({
+        status: 'ok',
+        mode: 'local-first-stateless',
+        service: 'FM Workspace Backend Proxy (Render)',
+        timestamp: new Date().toISOString(),
+      });
     }
 
-    // 2. Auth Routes
-    if (pathname.startsWith('/auth/')) {
-      return await handleAuthRoute(req, res, pathname);
-    }
-
-    // 3. Settings Routes
-    if (pathname.startsWith('/settings/')) {
-      return await handleSettingsRoute(req, res, pathname);
-    }
-
-    // 4. AI Routes
+    // 2. AI Proxy Routes (Stateless — no user account required)
     if (pathname.startsWith('/ai/')) {
       return await handleAiRoute(req, res, pathname);
     }
 
-    // 5. Notifications / SMTP Routes
+    // 3. Notifications / SMTP Relay Routes (Stateless — no user account required)
     if (pathname.startsWith('/notifications/')) {
       return await handleNotificationsRoute(req, res, pathname);
-    }
-
-    // 6. Sync / Backup Routes
-    if (pathname.startsWith('/sync/')) {
-      return await handleSyncRoute(req, res, pathname);
     }
 
     return sendError(
@@ -130,5 +111,7 @@ async function handleApiRequest(req, res, forcedPath) {
 
 module.exports = {
   handleApiRequest,
-  MAX_RAW_BODY_BYTES,
+  getMaxBodyBytesForPath,
+  DEFAULT_MAX_BODY_BYTES,
+  IMAGE_OCR_MAX_BODY_BYTES,
 };

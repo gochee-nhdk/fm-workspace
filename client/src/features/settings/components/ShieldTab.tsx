@@ -7,57 +7,37 @@ import {
   SFDesktopcomputer,
   SFLock,
   SFLockOpen,
-  SFServerRack,
   SFCheckmarkShieldFill,
-  SFCylinderSplit1x2,
   SFKey,
   SFBookmark,
-  SFBolt,
 } from '@/components/ui/AppleIcon';
 import { Button } from '@/components/ui/button';
-import { backupService } from '@/services/backupService';
 import { persistentStorage, StorageStatus } from '@/services/storage/persistentStorage';
-import { ConfirmDeleteDialog } from '@/components/ui/ConfirmDeleteDialog';
 import { AppleLiquidDialog } from '@/components/ui/AppleLiquidDialog';
 import { AppleListbox } from '@/components/ui/AppleListbox';
 import { AppleSwitch } from '@/components/ui/AppleCheckbox';
 import { useSecurityStore } from '@/stores/security-store';
-import { useAuthStore } from '@/stores/auth-store';
-import { useNoteStore } from '@/stores/note-store';
 import toast from 'react-hot-toast';
 
 interface ShieldTabProps {
   storageStatus: StorageStatus;
-  serverHistory: any[];
   lastAutoBackupTime: Date | null;
   isAutoSyncing: boolean;
-  onRefreshStats: () => Promise<void>;
   onRefreshSyncStatus: () => Promise<void>;
 }
 
 export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
   ({
     storageStatus,
-    serverHistory,
     lastAutoBackupTime,
     isAutoSyncing,
-    onRefreshStats,
     onRefreshSyncStatus,
   }) => {
     const [isRequestingPersistence, setIsRequestingPersistence] = useState(false);
     const [showPersistenceGuideModal, setShowPersistenceGuideModal] = useState(false);
-    const [isSyncingServer, setIsSyncingServer] = useState(false);
-    const [isRestoringServer, setIsRestoringServer] = useState(false);
-    const [confirmRestoreServerTarget, setConfirmRestoreServerTarget] = useState<{ backupId?: string } | null>(null);
 
     const { isLockEnabled, setPin, disableLock, autoLockMinutes, setAutoLockMinutes } =
       useSecurityStore();
-    const authMode = useAuthStore((s) => s.authMode);
-    const authUser = useAuthStore((s) => s.user);
-    const isCloudSync = authMode === 'cloud' && Boolean(authUser);
-    const restorableServerHistory = serverHistory.filter(
-      (snap) => snap && snap.id && snap.id !== 'local-emergency-snapshot'
-    );
     const [pinInput, setPinInput] = useState('');
     const [pinConfirmInput, setPinConfirmInput] = useState('');
     const [pinMismatch, setPinMismatch] = useState(false);
@@ -90,267 +70,35 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
       }
     };
 
-    const handleManualServerSync = async () => {
-      if (!isCloudSync) {
-        toast.error('Vui lòng đăng nhập Cloud Sync trong mục Sao lưu để đồng bộ lên máy chủ.');
-        return;
-      }
-      setIsSyncingServer(true);
-      try {
-        const res = await backupService.syncToServer('manual');
-        if (res.success) {
-          toast.success(res.message || '☁️ Đã sao lưu dự phòng tức thời lên máy chủ thành công!');
-        } else {
-          toast.error('Lỗi khi sao lưu lên máy chủ: ' + (res.message || 'Kiểm tra kết nối'));
-        }
-        await onRefreshSyncStatus();
-      } catch (err: any) {
-        toast.error(err?.message || 'Không thể sao lưu lên máy chủ. Vui lòng kiểm tra kết nối mạng.');
-        await onRefreshSyncStatus();
-      } finally {
-        setIsSyncingServer(false);
-      }
-    };
-
-    const executeRestoreLatestServerBackup = async (backupId?: string) => {
-      setConfirmRestoreServerTarget(null);
-      setIsRestoringServer(true);
-      try {
-        const res = await backupService.restoreFromServer(backupId);
-        if (res.success) {
-          toast.success(
-            `🎉 Khôi phục thảm họa thành công! (${res.links} Links, ${res.accounts} TK, ${res.stores} CH, ${res.notes} Ghi chú, ${res.todos || 0} To-do)`
-          );
-          await onRefreshStats();
-          await onRefreshSyncStatus();
-          await useNoteStore.getState().loadNotes().catch((err) => {
-            console.warn('[ShieldTab] Failed to reload notes after restore:', err);
-          });
-        } else {
-          toast.error(`Khôi phục thất bại: ${res.errors[0] || 'Lỗi không xác định'}`);
-        }
-      } catch (err: any) {
-        toast.error(err?.message || 'Lỗi khi khôi phục từ máy chủ.');
-      } finally {
-        setIsRestoringServer(false);
-      }
-    };
-
     return (
       <div className="space-y-6">
-        <div
-          className={`glass-material rounded-[22px] p-6 shadow-xs space-y-4 border ${
-            isCloudSync
-              ? 'border-emerald-500/20 bg-emerald-500/[0.02]'
-              : 'border-black/[0.08] dark:border-white/10'
-          }`}
-        >
+        <div className="glass-material rounded-[22px] p-6 shadow-xs space-y-4 border border-emerald-500/20 bg-emerald-500/[0.02]">
           <div className="flex items-center justify-between pb-3 border-b border-[#e0e0e0] dark:border-white/10 flex-wrap gap-2">
             <div className="flex items-center gap-2">
-              <SFServerRack
-                size={18}
-                className={isCloudSync ? 'text-emerald-600 dark:text-emerald-400' : 'text-[#0071e3] dark:text-[#2997ff]'}
-              />
+              <SFDesktopcomputer size={18} className="text-emerald-600 dark:text-emerald-400" />
               <h3 className="text-[15px] font-semibold text-[#1d1d1f] dark:text-white">
-                Đồng Bộ Kép Đám Mây &amp; Phục Hồi Thảm Họa (Dual-Persistence Shield)
+                Chế Độ Local-First &amp; Sao Lưu Tệp Tin (.fmbackup)
               </h3>
             </div>
-            <div className={`apple-badge-base ${isCloudSync ? 'apple-badge-success' : 'apple-badge-neutral'}`}>
-              {isCloudSync ? <SFCheckmarkShieldFill size={14} className="shrink-0" /> : <SFDesktopcomputer size={14} className="shrink-0" />}
-              <span>{isCloudSync ? 'Cloud Sync (Turso) đang bật' : 'Chế độ Local-First (Thiết bị)'}</span>
+            <div className="apple-badge-base apple-badge-success">
+              <SFCheckmarkShieldFill size={14} className="shrink-0" />
+              <span>100% Cục Bộ • Không Tài Khoản</span>
             </div>
           </div>
 
           <p className="text-[13px] text-[#86868b] dark:text-[#a1a1a6] leading-relaxed">
-            {isCloudSync ? (
-              <>
-                Ứng dụng đang tự động sao lưu ngầm (Auto-Sync) cho tài khoản{' '}
-                <strong className="text-[#1d1d1f] dark:text-white font-semibold">{authUser?.email}</strong> lên máy chủ đám mây Turso. Nếu thiết bị bị mất kết nối hoặc xóa lịch sử trình duyệt, bạn có thể{' '}
-                <strong className="text-[#1d1d1f] dark:text-white font-semibold">
-                  khôi phục toàn bộ dữ liệu chỉ bằng 1 cú nhấp chuột
-                </strong>.
-              </>
-            ) : (
-              <>
-                Bạn đang làm việc ở chế độ{' '}
-                <strong className="text-[#1d1d1f] dark:text-white font-semibold">Local-First</strong> (dữ liệu chỉ lưu cục bộ trong IndexedDB của trình duyệt này). Hãy đăng nhập Cloud Sync ở tab{' '}
-                <strong className="text-[#1d1d1f] dark:text-white font-semibold">Sao lưu</strong> để bật tự động đồng bộ đám mây Turso và phục hồi dữ liệu từ xa.
-              </>
-            )}
+            Toàn bộ dữ liệu (Liên kết, Tài khoản, Cửa hàng, Ghi chú, Việc cần làm và API Key) được lưu hoàn toàn cục bộ trong <strong className="text-[#1d1d1f] dark:text-white font-semibold">IndexedDB của trình duyệt</strong> — không gửi dữ liệu lên tài khoản đám mây. Bạn toàn quyền kiểm soát bằng cách <strong className="text-[#1d1d1f] dark:text-white font-semibold">Xuất / Nhập file <code>.fmbackup</code> hoặc Excel</strong> tại tab Sao lưu.
           </p>
 
-          <div className="rounded-[18px] p-4 sm:p-5 bg-white/70 dark:bg-black/30 backdrop-blur-xl border border-black/[0.06] dark:border-white/[0.08] shadow-[0_2px_12px_rgba(0,0,0,0.03)] dark:shadow-[0_2px_12px_rgba(0,0,0,0.2)] space-y-3.5 transition-colors">
-            <div className="flex items-center justify-between flex-wrap gap-2.5">
-              <div className="flex items-center gap-3">
-                <div
-                  className={`relative flex items-center justify-center w-8 h-8 rounded-full shrink-0 ${
-                    isCloudSync
-                      ? 'bg-[#34c759]/15 dark:bg-[#30d158]/20 text-[#34c759] dark:text-[#30d158]'
-                      : 'bg-[#0071e3]/12 dark:bg-[#2997ff]/15 text-[#0071e3] dark:text-[#2997ff]'
-                  }`}
-                >
-                  {isCloudSync && (
-                    <span
-                      className={`animate-ping absolute inline-flex h-full w-full rounded-full bg-[#34c759] opacity-40 ${
-                        isAutoSyncing ? 'scale-125' : 'scale-90'
-                      }`}
-                    />
-                  )}
-                  {isCloudSync ? (
-                    <SFCheckmarkCircleFill size={16} className="relative z-10" />
-                  ) : (
-                    <SFDesktopcomputer size={16} className="relative z-10" />
-                  )}
-                </div>
-                <div>
-                  <h4 className="text-[13.5px] font-semibold text-[#1d1d1f] dark:text-white leading-tight">
-                    {!isCloudSync
-                      ? 'Chưa bật đồng bộ đám mây (Chỉ lưu cục bộ trên trình duyệt)'
-                      : isAutoSyncing
-                      ? 'Đang tự động đồng bộ ngầm dữ liệu lên đám mây...'
-                      : lastAutoBackupTime
-                      ? `Sao lưu đám mây gần nhất: ${lastAutoBackupTime.toLocaleTimeString('vi-VN')} (${lastAutoBackupTime.toLocaleDateString('vi-VN')})`
-                      : 'Cloud Sync đã sẵn sàng — tự động đồng bộ khi có thay đổi'}
-                  </h4>
-                  <p className="text-[11.5px] text-[#86868b] dark:text-[#a1a1a6] mt-0.5">
-                    {isCloudSync
-                      ? 'Bảo vệ toàn diện không cần thao tác thủ công • Miễn nhiễm lỗi nguồn & sự cố bất ngờ'
-                      : 'Dữ liệu hiện được lưu an toàn trong IndexedDB cục bộ • Nên xuất file .fmbackup định kỳ hoặc bật Cloud Sync'}
-                  </p>
-                </div>
-              </div>
-
-              <div className={`apple-badge-base text-[11px] font-medium py-1 px-2.5 ${isCloudSync ? 'apple-badge-success' : 'apple-badge-warning'}`}>
-                {isCloudSync ? <SFCheckmarkShieldFill size={12} className="shrink-0" /> : <SFClock size={12} className="shrink-0" />}
-                <span>{isCloudSync ? '4 Lớp Bảo Vệ Active' : 'Chưa kích hoạt Cloud'}</span>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-0.5">
-              <div className="p-2.5 sm:p-3 rounded-xl bg-black/[0.025] dark:bg-white/[0.035] border border-black/[0.04] dark:border-white/[0.06] flex items-start gap-2.5">
-                <div className="w-7 h-7 rounded-lg bg-emerald-500/12 text-emerald-600 dark:bg-emerald-400/20 dark:text-emerald-300 flex items-center justify-center shrink-0 mt-0.5">
-                  <SFBolt size={14} />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
-                    Phản ứng tức thì (2 giây)
-                  </div>
-                  <div className="text-[11px] text-[#6e6e73] dark:text-[#a1a1a6] leading-tight mt-0.5">
-                    {isCloudSync
-                      ? 'Tự động sao lưu đám mây sau 2 giây khi gõ ghi chú, sửa liên kết, tải tệp đính kèm.'
-                      : 'Lưu cục bộ tức thì vào IndexedDB (cần đăng nhập Cloud Sync để tự đồng bộ máy chủ).'}
-                  </div>
-                </div>
-              </div>
-
-              <div className="p-2.5 sm:p-3 rounded-xl bg-black/[0.025] dark:bg-white/[0.035] border border-black/[0.04] dark:border-white/[0.06] flex items-start gap-2.5">
-                <div className="w-7 h-7 rounded-lg bg-blue-500/12 text-blue-600 dark:bg-blue-400/20 dark:text-blue-300 flex items-center justify-center shrink-0 mt-0.5">
-                  <SFClock size={14} />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
-                    Nhịp tim định kỳ (3 phút)
-                  </div>
-                  <div className="text-[11px] text-[#6e6e73] dark:text-[#a1a1a6] leading-tight mt-0.5">
-                    {isCloudSync
-                      ? 'Định kỳ quét và tự động chụp snapshot toàn bộ không gian làm việc lên máy chủ.'
-                      : 'Sẽ tự động kích hoạt chụp snapshot định kỳ sau khi đăng nhập tài khoản Cloud Sync.'}
-                  </div>
-                </div>
-              </div>
-
-              <div className="p-2.5 sm:p-3 rounded-xl bg-black/[0.025] dark:bg-white/[0.035] border border-black/[0.04] dark:border-white/[0.06] flex items-start gap-2.5">
-                <div className="w-7 h-7 rounded-lg bg-purple-500/12 text-purple-600 dark:bg-purple-400/20 dark:text-purple-300 flex items-center justify-center shrink-0 mt-0.5">
-                  <SFDesktopcomputer size={14} />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
-                    Vòng đời trang an toàn
-                  </div>
-                  <div className="text-[11px] text-[#6e6e73] dark:text-[#a1a1a6] leading-tight mt-0.5">
-                    Tự động lưu nháp tức thì khi chuyển tab, thu nhỏ app hoặc đóng cửa sổ.
-                  </div>
-                </div>
-              </div>
-
-              <div className="p-2.5 sm:p-3 rounded-xl bg-black/[0.025] dark:bg-white/[0.035] border border-black/[0.04] dark:border-white/[0.06] flex items-start gap-2.5">
-                <div className="w-7 h-7 rounded-lg bg-indigo-500/12 text-indigo-600 dark:bg-indigo-400/20 dark:text-indigo-300 flex items-center justify-center shrink-0 mt-0.5">
-                  <SFCylinderSplit1x2 size={14} />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
-                    {isCloudSync ? 'Lưu trữ kép đa tầng' : 'Lưu trữ cục bộ IndexedDB'}
-                  </div>
-                  <div className="text-[11px] text-[#6e6e73] dark:text-[#a1a1a6] leading-tight mt-0.5">
-                    {isCloudSync
-                      ? 'Lưu đồng thời vào Đám mây Turso + Bộ nhớ trình duyệt IndexedDB + Snapshot tập tin an toàn.'
-                      : 'Hiện chỉ lưu trong bộ nhớ trình duyệt IndexedDB. Đăng nhập Cloud Sync để đồng bộ thêm lên Đám mây Turso.'}
-                  </div>
-                </div>
-              </div>
+          <div className="rounded-[16px] p-3.5 bg-white/70 dark:bg-black/30 border border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between flex-wrap gap-2">
+            <div className="text-[12.5px] text-[#1d1d1f] dark:text-[#f5f5f7]">
+              {isAutoSyncing
+                ? 'Đang cập nhật snapshot an toàn cục bộ...'
+                : lastAutoBackupTime
+                ? `Cập nhật snapshot cục bộ gần nhất: ${lastAutoBackupTime.toLocaleTimeString('vi-VN')} (${lastAutoBackupTime.toLocaleDateString('vi-VN')})`
+                : 'Bộ nhớ cục bộ IndexedDB đang hoạt động ổn định'}
             </div>
           </div>
-
-          <div className="flex flex-wrap items-center gap-2.5 pt-1">
-            <Button
-              variant="glassProminent"
-              size="sm"
-              onClick={() => setConfirmRestoreServerTarget({})}
-              disabled={!isCloudSync || isRestoringServer || restorableServerHistory.length === 0}
-              icon={isRestoringServer ? <SFArrowClockwise size={16} className="animate-spin" /> : <SFCylinderSplit1x2 size={16} />}
-              className="rounded-full px-4"
-            >
-              {isRestoringServer ? 'Đang khôi phục...' : '⚡ Khôi Phục Từ Bản Sao Lưu Máy Chủ Gần Nhất'}
-            </Button>
-
-            <Button
-              variant="glass"
-              size="sm"
-              onClick={handleManualServerSync}
-              disabled={!isCloudSync || isSyncingServer}
-              icon={isSyncingServer ? <SFArrowClockwise size={16} className="animate-spin" /> : <SFServerRack size={16} className={isCloudSync ? 'text-emerald-600 dark:text-emerald-400' : 'text-[#86868b]'} />}
-              className="rounded-full px-4"
-            >
-              {isSyncingServer ? 'Đang sao lưu...' : 'Sao Lưu Ngay Lên Máy Chủ'}
-            </Button>
-          </div>
-
-          {isCloudSync && restorableServerHistory.length > 0 && (
-            <div className="pt-2 space-y-2">
-              <p className="text-[12px] font-medium text-[#555558] dark:text-[#a1a1a6]">
-                Lịch sử sao lưu tự động trên máy chủ:
-              </p>
-              <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
-                {restorableServerHistory.slice(0, 5).map((snap) => (
-                  <div
-                    key={snap.id}
-                    className="flex items-center justify-between p-2.5 rounded-xl bg-black/[0.03] dark:bg-white/[0.04] border border-black/5 dark:border-white/5 text-xs"
-                  >
-                    <div className="flex items-center gap-2">
-                      <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
-                      <div>
-                        <span className="font-semibold text-[#1d1d1f] dark:text-white">
-                          {new Date(snap.created_at).toLocaleString('vi-VN')}
-                        </span>
-                        <span className="text-[#86868b] dark:text-[#a1a1a6] ml-2">
-                          ({snap.backup_type === 'auto' ? 'Tự động' : snap.backup_type === 'snapshot' ? 'Theo giờ' : 'Thủ công'}) •{' '}
-                          {snap.item_counts?.notes || 0} Ghi chú, {snap.item_counts?.links || 0} Links
-                        </span>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmRestoreServerTarget({ backupId: snap.id })}
-                      disabled={isRestoringServer}
-                      className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-[#0071e3]/10 text-[#0071e3] dark:text-[#2997ff] hover:bg-[#0071e3]/20 transition-colors cursor-pointer"
-                    >
-                      Khôi phục bản này
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
         </div>
 
         <div className="glass-material rounded-[22px] p-6 shadow-xs space-y-4">
@@ -550,15 +298,7 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
             <div className="flex items-start gap-2.5">
               <span className="w-5 h-5 rounded-full bg-[#34c759] text-white flex items-center justify-center text-xs font-bold shrink-0 mt-0.5">✓</span>
               <p className="text-[12.5px] text-emerald-600 dark:text-emerald-400 leading-normal">
-                {isCloudSync ? (
-                  <>
-                    <strong>Lá chắn kép tự động:</strong> Dù chưa bật quyền này, tài khoản Cloud Sync của bạn vẫn đang tự động sao lưu lên đám mây Turso.
-                  </>
-                ) : (
-                  <>
-                    <strong>Gợi ý an toàn:</strong> Bạn có thể xuất tệp sao lưu <code>.fmbackup</code> định kỳ hoặc đăng nhập Cloud Sync ở tab Sao lưu để dự phòng thêm trên đám mây.
-                  </>
-                )}
+                <strong>Gợi ý an toàn:</strong> Bạn nên xuất tệp sao lưu <code>.fmbackup</code> định kỳ ở tab Sao lưu để lưu dự phòng trên máy tính hoặc USB.
               </p>
             </div>
           </div>
@@ -837,22 +577,6 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
             </div>
           </div>
         </AppleLiquidDialog>
-
-        <ConfirmDeleteDialog
-          isOpen={Boolean(confirmRestoreServerTarget)}
-          title="Khôi phục dữ liệu từ máy chủ?"
-          message="Khôi phục thảm họa từ máy chủ sẽ ghi đè và đồng bộ lại dữ liệu hiện tại bằng phiên bản đã lưu trữ trên máy chủ. Bạn có chắc chắn muốn tiếp tục?"
-          confirmText="Khôi phục ngay"
-          cancelText="Hủy"
-          variant="warning"
-          onConfirm={() => {
-            if (confirmRestoreServerTarget) {
-              executeRestoreLatestServerBackup(confirmRestoreServerTarget.backupId);
-            }
-          }}
-          onCancel={() => setConfirmRestoreServerTarget(null)}
-          isLoading={isRestoringServer}
-        />
       </div>
     );
   }
