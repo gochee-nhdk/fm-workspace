@@ -105,16 +105,35 @@ export function extractFromGoogleMapsUrl(url: string): { coords?: string; place?
 }
 
 /**
- * Produces the optimal Google Maps embed URL with guaranteed pin marker.
- * Never loads a raw URL into q= to prevent blank maps.
+ * Builds an OpenStreetMap embed URL from lat,lng coordinates (never blocked by X-Frame-Options).
  */
-export function getMapEmbedUrl(address: string, googleMaps?: string, storeCode?: string): { url: string; queryUsed: string; isCoordinates: boolean } {
+export function buildOsmEmbedUrl(coords: string): string | null {
+  const parts = coords.split(',').map((n) => Number(n.trim()));
+  if (parts.length !== 2 || !Number.isFinite(parts[0]) || !Number.isFinite(parts[1])) return null;
+  const [lat, lng] = parts;
+  const delta = 0.004;
+  const bbox = `${(lng - delta).toFixed(6)},${(lat - delta).toFixed(6)},${(lng + delta).toFixed(6)},${(lat + delta).toFixed(6)}`;
+  return `https://www.openstreetmap.org/export/embed.html?bbox=${encodeURIComponent(bbox)}&layer=mapnik&marker=${encodeURIComponent(`${lat},${lng}`)}`;
+}
+
+/**
+ * Produces the optimal map embed URL with guaranteed pin marker.
+ * Uses OpenStreetMap embed for GPS coordinates (immune to Google's X-Frame-Options: sameorigin),
+ * and direct www.google.com/maps?...&output=embed for text addresses.
+ */
+export function getMapEmbedUrl(
+  address: string,
+  googleMaps?: string,
+  storeCode?: string
+): { url: string; osmUrl?: string | null; queryUsed: string; isCoordinates: boolean } {
   const extracted = extractFromGoogleMapsUrl(googleMaps || '');
 
-  // 1. Try GPS coordinates first (most precise, always drops red pin)
+  // 1. GPS coordinates -> OpenStreetMap embed (never blocked by X-Frame-Options)
   if (extracted.coords) {
+    const osmUrl = buildOsmEmbedUrl(extracted.coords);
     return {
-      url: `https://maps.google.com/maps?q=${encodeURIComponent(extracted.coords)}&hl=vi&t=m&z=17&output=embed`,
+      url: osmUrl || `https://www.google.com/maps?q=${encodeURIComponent(extracted.coords)}&hl=vi&t=m&z=17&output=embed`,
+      osmUrl,
       queryUsed: extracted.coords,
       isCoordinates: true,
     };
@@ -124,7 +143,7 @@ export function getMapEmbedUrl(address: string, googleMaps?: string, storeCode?:
   if (address && address.trim()) {
     const cleanAddr = cleanAddressForMap(address, storeCode);
     return {
-      url: `https://maps.google.com/maps?q=${encodeURIComponent(cleanAddr)}&hl=vi&t=m&z=17&output=embed`,
+      url: `https://www.google.com/maps?q=${encodeURIComponent(cleanAddr)}&hl=vi&t=m&z=17&output=embed`,
       queryUsed: cleanAddr,
       isCoordinates: false,
     };
@@ -134,7 +153,7 @@ export function getMapEmbedUrl(address: string, googleMaps?: string, storeCode?:
   if (extracted.place) {
     const query = `${extracted.place}, Việt Nam`;
     return {
-      url: `https://maps.google.com/maps?q=${encodeURIComponent(query)}&hl=vi&t=m&z=17&output=embed`,
+      url: `https://www.google.com/maps?q=${encodeURIComponent(query)}&hl=vi&t=m&z=17&output=embed`,
       queryUsed: query,
       isCoordinates: false,
     };
@@ -144,7 +163,7 @@ export function getMapEmbedUrl(address: string, googleMaps?: string, storeCode?:
   if (storeCode && storeCode.trim()) {
     const fallbackQuery = `Farmers Market ${storeCode.trim()}, Hồ Chí Minh, Việt Nam`;
     return {
-      url: `https://maps.google.com/maps?q=${encodeURIComponent(fallbackQuery)}&hl=vi&t=m&z=16&output=embed`,
+      url: `https://www.google.com/maps?q=${encodeURIComponent(fallbackQuery)}&hl=vi&t=m&z=16&output=embed`,
       queryUsed: fallbackQuery,
       isCoordinates: false,
     };
@@ -152,7 +171,7 @@ export function getMapEmbedUrl(address: string, googleMaps?: string, storeCode?:
 
   // 5. Ultimate fallback: Center on Ho Chi Minh City
   return {
-    url: `https://maps.google.com/maps?q=${encodeURIComponent('Hồ Chí Minh, Việt Nam')}&hl=vi&t=m&z=14&output=embed`,
+    url: `https://www.google.com/maps?q=${encodeURIComponent('Hồ Chí Minh, Việt Nam')}&hl=vi&t=m&z=14&output=embed`,
     queryUsed: 'Hồ Chí Minh, Việt Nam',
     isCoordinates: false,
   };

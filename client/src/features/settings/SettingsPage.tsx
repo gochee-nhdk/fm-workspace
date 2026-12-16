@@ -106,7 +106,7 @@ export const SettingsPage: React.FC = () => {
           </h1>
         </div>
 
-        <div className="max-w-4xl mx-auto flex items-center justify-start overflow-x-auto pb-1 scrollbar-none touch-pan-x w-full">
+        <div className="max-w-4xl mx-auto flex items-center justify-start overflow-x-auto py-1.5 px-1 scrollbar-none touch-pan-x w-full">
           <SegmentedNavigation
             label="Cài đặt hệ thống"
             activeId={activeTab}

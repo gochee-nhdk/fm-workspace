@@ -425,11 +425,11 @@ export const UnifiedWorkspacePage: React.FC = () => {
             />
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+          <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap shrink-0">
             <Button
               variant="liquiGlass"
               size="sm"
-              className="h-[38px] px-3.5 sm:px-4 rounded-full text-[13px] leading-none font-medium"
+              className="h-[38px] px-3.5 sm:px-4 rounded-full text-[13px] leading-none font-medium whitespace-nowrap shrink-0"
               onClick={handleExport}
               icon={<SFArrowUpDocument size={14} className="text-[#0066cc] dark:text-[#2997ff]" />}
               title="Xuất bảng tính hiện tại ra file Excel (.xlsx)"
@@ -440,7 +440,7 @@ export const UnifiedWorkspacePage: React.FC = () => {
             <Button
               variant="liquiGlass"
               size="sm"
-              className="h-[38px] px-3.5 sm:px-4 rounded-full text-[13px] leading-none font-medium"
+              className="h-[38px] px-3.5 sm:px-4 rounded-full text-[13px] leading-none font-medium whitespace-nowrap shrink-0"
               onClick={() => window.dispatchEvent(new CustomEvent('fm:open-import'))}
               icon={<SFArrowDownDocument size={14} className="text-emerald-600 dark:text-emerald-400" />}
               title="Nhập file Excel vào hệ thống"
@@ -450,7 +450,7 @@ export const UnifiedWorkspacePage: React.FC = () => {
 
             <Button
               variant="primary"
-              className="h-[38px] px-4 rounded-full text-[13px] leading-none font-semibold shadow-sm flex-1 sm:flex-initial justify-center"
+              className="h-[38px] px-4 rounded-full text-[13px] leading-none font-semibold shadow-sm flex-1 sm:flex-initial justify-center whitespace-nowrap shrink-0"
               onClick={handleOpenAdd}
               icon={<SFPlus size={15} />}
             >

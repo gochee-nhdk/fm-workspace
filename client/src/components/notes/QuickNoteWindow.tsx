@@ -4435,24 +4435,24 @@ export const QuickNoteWindow: React.FC = () => {
                 </div>
               )}
 
-              {/* 1.5. Apple Window Minimize: Thu nhỏ xuống góc */}
+              {/* 1.5. Apple Window Minimize: Ẩn xuống góc */}
               <button
                 type="button"
                 onClick={handleMinimizeNote}
                 className="hidden sm:flex w-7 h-7 rounded-full items-center justify-center text-[#76767b] hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ease-spring cursor-pointer active:scale-90"
-                title="Thu nhỏ xuống góc (Alt + N để mở lại)"
-                aria-label="Thu nhỏ cửa sổ ghi chú"
+                title="Ẩn xuống góc (Alt + N để mở lại)"
+                aria-label="Ẩn cửa sổ ghi chú"
               >
                 <SFMinus size={13} />
               </button>
 
-              {/* 2. Apple Window Mode Toggle: Phóng to / Thu nhỏ nằm kế bên nút đóng (Chỉ trên Desktop) */}
+              {/* 2. Apple Window Mode Toggle: Đổi kích thước cửa sổ nằm kế bên nút đóng (Chỉ trên Desktop) */}
               <button
                 type="button"
                 onClick={handleToggleCompactMode}
                 className="hidden sm:flex w-7 h-7 rounded-full items-center justify-center text-[#76767b] hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ease-spring cursor-pointer active:scale-90"
-                title={isCompactWindow ? 'Phóng to thành tab chính cố định (Góc dưới phải)' : 'Thu nhỏ thành cửa sổ nhỏ linh động di chuyển'}
-                aria-label={isCompactWindow ? 'Phóng to tab chính' : 'Thu nhỏ cửa sổ'}
+                title={isCompactWindow ? 'Mở rộng kích thước cửa sổ ghi chú' : 'Thu gọn kích thước cửa sổ ghi chú'}
+                aria-label={isCompactWindow ? 'Mở rộng kích thước cửa sổ' : 'Thu gọn kích thước cửa sổ'}
               >
                 {isCompactWindow ? <SFArrowUpLeftAndArrowDownRight size={13.5} /> : <SFArrowDownRightAndArrowUpLeft size={13.5} />}
               </button>
@@ -5844,13 +5844,41 @@ export const QuickNoteWindow: React.FC = () => {
               >
                 ⚡ Sau 30 phút nữa
               </button>
-              <button
-                type="button"
-                onClick={() => handleApplyPresetTime(15, 0)}
-                className="px-3 py-2 rounded-xl text-[12px] font-medium bg-black/[0.03] dark:bg-white/[0.06] hover:bg-amber-500/15 text-[#1d1d1f] dark:text-[#f5f5f7] hover:text-amber-700 dark:hover:text-amber-300 transition-[transform,opacity,background-color,border-color,color,box-shadow] text-left border border-black/[0.06] dark:border-white/10 hover:border-amber-500/30 cursor-pointer shadow-2xs active:scale-[0.98]"
-              >
-                ☀️ Chiều nay 15:00
-              </button>
+              {(() => {
+                const nowDate = new Date();
+                const nowMinutes = nowDate.getHours() * 60 + nowDate.getMinutes();
+                if (nowMinutes < 14 * 60 + 55) {
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => handleApplyPresetTime(15, 0)}
+                      className="px-3 py-2 rounded-xl text-[12px] font-medium bg-black/[0.03] dark:bg-white/[0.06] hover:bg-amber-500/15 text-[#1d1d1f] dark:text-[#f5f5f7] hover:text-amber-700 dark:hover:text-amber-300 transition-[transform,opacity,background-color,border-color,color,box-shadow] text-left border border-black/[0.06] dark:border-white/10 hover:border-amber-500/30 cursor-pointer shadow-2xs active:scale-[0.98]"
+                    >
+                      ☀️ Chiều nay 15:00
+                    </button>
+                  );
+                }
+                if (nowMinutes < 17 * 60 + 55) {
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => handleApplyPresetTime(18, 0)}
+                      className="px-3 py-2 rounded-xl text-[12px] font-medium bg-black/[0.03] dark:bg-white/[0.06] hover:bg-amber-500/15 text-[#1d1d1f] dark:text-[#f5f5f7] hover:text-amber-700 dark:hover:text-amber-300 transition-[transform,opacity,background-color,border-color,color,box-shadow] text-left border border-black/[0.06] dark:border-white/10 hover:border-amber-500/30 cursor-pointer shadow-2xs active:scale-[0.98]"
+                    >
+                      🌆 Cuối ngày 18:00
+                    </button>
+                  );
+                }
+                return (
+                  <button
+                    type="button"
+                    onClick={() => handleApplyPreset(60)}
+                    className="px-3 py-2 rounded-xl text-[12px] font-medium bg-black/[0.03] dark:bg-white/[0.06] hover:bg-amber-500/15 text-[#1d1d1f] dark:text-[#f5f5f7] hover:text-amber-700 dark:hover:text-amber-300 transition-[transform,opacity,background-color,border-color,color,box-shadow] text-left border border-black/[0.06] dark:border-white/10 hover:border-amber-500/30 cursor-pointer shadow-2xs active:scale-[0.98]"
+                  >
+                    ⏱️ Sau 1 giờ nữa
+                  </button>
+                );
+              })()}
               <button
                 type="button"
                 onClick={() => handleApplyPresetTime(9, 0, true)}

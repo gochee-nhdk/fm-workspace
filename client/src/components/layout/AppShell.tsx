@@ -235,10 +235,10 @@ export const AppShell: React.FC = () => {
             </div>
             {!isSidebarCollapsed && (
               <div className="min-w-0 flex-1 flex flex-col justify-center select-none font-sans">
-                <span className="font-extrabold text-[14px] leading-tight tracking-tight text-[#1d1d1f] dark:text-white whitespace-nowrap group-hover:text-[#FAC426] group-active:text-[#E5B01E] dark:group-hover:text-[#FAC426] transition-colors duration-150">
+                <span className="font-extrabold text-[14px] leading-tight tracking-tight text-[#1d1d1f] dark:text-white whitespace-nowrap group-hover:text-[#9A7200] group-active:text-[#7A5900] dark:group-hover:text-[#FAC426] transition-colors duration-150">
                   FARMERS MARKET
                 </span>
-                <span className="text-[9.5px] leading-tight font-bold text-[#0088FF] dark:text-[#0091FF] group-hover:text-[#FAC426] group-active:text-[#E5B01E] dark:group-hover:text-[#FAC426] transition-colors duration-150 tracking-wider uppercase mt-1 whitespace-nowrap">
+                <span className="text-[9.5px] leading-tight font-bold text-[#0066cc] dark:text-[#2997ff] group-hover:text-[#9A7200] group-active:text-[#7A5900] dark:group-hover:text-[#FAC426] transition-colors duration-150 tracking-wider uppercase mt-1 whitespace-nowrap">
                   FM WORKSPACE
                 </span>
               </div>
@@ -492,10 +492,10 @@ export const AppShell: React.FC = () => {
                     <img src="/logo.png" alt="Farmers Market" className="w-full h-full object-cover rounded-full pointer-events-none" />
                   </div>
                   <div className="min-w-0 flex-1 flex flex-col justify-center select-none font-sans">
-                    <span className="font-extrabold text-[14px] leading-tight tracking-tight text-[#1d1d1f] dark:text-white whitespace-nowrap group-hover:text-[#FAC426] transition-colors duration-150">
+                    <span className="font-extrabold text-[14px] leading-tight tracking-tight text-[#1d1d1f] dark:text-white whitespace-nowrap group-hover:text-[#9A7200] dark:group-hover:text-[#FAC426] transition-colors duration-150">
                       FARMERS MARKET
                     </span>
-                    <span className="text-[9.5px] leading-tight font-bold text-[#0088FF] dark:text-[#0091FF] group-hover:text-[#FAC426] transition-colors duration-150 tracking-wider uppercase mt-1 whitespace-nowrap">
+                    <span className="text-[9.5px] leading-tight font-bold text-[#0066cc] dark:text-[#2997ff] group-hover:text-[#9A7200] dark:group-hover:text-[#FAC426] transition-colors duration-150 tracking-wider uppercase mt-1 whitespace-nowrap">
                       FM WORKSPACE
                     </span>
                   </div>

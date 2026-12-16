@@ -43,8 +43,8 @@ export const ThemeSegmentedControl: React.FC = React.memo(() => {
             : 'text-[#6e6e73] dark:text-[#a1a1a6] hover:text-[#1d1d1f] dark:hover:text-white font-medium hover:bg-black/[0.03] dark:hover:bg-white/[0.04]'
         }`}
       >
-        <SFSunMaxFill size={14} className={`transition-colors duration-160 shrink-0 ${theme === 'light' ? 'text-amber-500' : ''}`} />
-        <span className="text-[12px] sm:text-[13px] whitespace-nowrap">Sáng</span>
+        <SFSunMaxFill size={13} className={`transition-colors duration-160 shrink-0 ${theme === 'light' ? 'text-amber-500' : ''}`} />
+        <span className="text-[11px] sm:text-[13px] whitespace-nowrap">Sáng</span>
       </button>
 
       <button
@@ -59,8 +59,8 @@ export const ThemeSegmentedControl: React.FC = React.memo(() => {
             : 'text-[#6e6e73] dark:text-[#a1a1a6] hover:text-[#1d1d1f] dark:hover:text-white font-medium hover:bg-black/[0.03] dark:hover:bg-white/[0.04]'
         }`}
       >
-        <SFMoonFill size={14} className={`transition-colors duration-160 shrink-0 ${theme === 'dark' ? 'text-[#0071e3] dark:text-[#2997ff]' : ''}`} />
-        <span className="text-[12px] sm:text-[13px] whitespace-nowrap">Tối</span>
+        <SFMoonFill size={13} className={`transition-colors duration-160 shrink-0 ${theme === 'dark' ? 'text-[#0071e3] dark:text-[#2997ff]' : ''}`} />
+        <span className="text-[11px] sm:text-[13px] whitespace-nowrap">Tối</span>
       </button>
 
       <button
@@ -75,8 +75,8 @@ export const ThemeSegmentedControl: React.FC = React.memo(() => {
             : 'text-[#6e6e73] dark:text-[#a1a1a6] hover:text-[#1d1d1f] dark:hover:text-white font-medium hover:bg-black/[0.03] dark:hover:bg-white/[0.04]'
         }`}
       >
-        <SFClock size={14} className={`transition-colors duration-160 shrink-0 ${theme === 'auto_time' ? 'text-purple-600 dark:text-purple-400' : ''}`} />
-        <span className="text-[12px] sm:text-[13px] whitespace-nowrap">Theo giờ</span>
+        <SFClock size={13} className={`transition-colors duration-160 shrink-0 ${theme === 'auto_time' ? 'text-purple-600 dark:text-purple-400' : ''}`} />
+        <span className="text-[11px] sm:text-[13px] whitespace-nowrap">Theo giờ</span>
       </button>
 
       <button
@@ -91,8 +91,8 @@ export const ThemeSegmentedControl: React.FC = React.memo(() => {
             : 'text-[#6e6e73] dark:text-[#a1a1a6] hover:text-[#1d1d1f] dark:hover:text-white font-medium hover:bg-black/[0.03] dark:hover:bg-white/[0.04]'
         }`}
       >
-        <SFDesktopcomputer size={14} className={`transition-colors duration-160 shrink-0 ${theme === 'system' ? 'text-emerald-600 dark:text-emerald-400' : ''}`} />
-        <span className="text-[12px] sm:text-[13px] whitespace-nowrap">Hệ thống</span>
+        <SFDesktopcomputer size={13} className={`transition-colors duration-160 shrink-0 ${theme === 'system' ? 'text-emerald-600 dark:text-emerald-400' : ''}`} />
+        <span className="text-[11px] sm:text-[13px] whitespace-nowrap">Hệ thống</span>
       </button>
     </div>
   );

@@ -2853,15 +2853,27 @@ html[data-low-power="true"] .ambient-glow-azure {
 html[data-low-power="true"] .glass-material,
 html[data-low-power="true"] .vision-glass-sidebar,
 html[data-low-power="true"] .sticky-liquid-header,
-html[data-low-power="true"] .liquid-glass-macos27-toast {
-  background-color: rgba(255, 255, 255, 0.96) !important;
+html[data-low-power="true"] .liquid-glass-macos27-toast,
+html[data-low-power="true"] [aria-label="Cửa sổ ghi chú nhanh"],
+html[data-low-power="true"] [role="dialog"] > div:last-child {
+  background-color: #ffffff !important;
+}
+
+html[data-low-power="true"] .sticky-liquid-header {
+  background-color: #f8f9fc !important;
 }
 
 html.dark[data-low-power="true"] .glass-material,
 html.dark[data-low-power="true"] .vision-glass-sidebar,
 html.dark[data-low-power="true"] .sticky-liquid-header,
-html.dark[data-low-power="true"] .liquid-glass-macos27-toast {
-  background-color: rgba(24, 24, 29, 0.96) !important;
+html.dark[data-low-power="true"] .liquid-glass-macos27-toast,
+html.dark[data-low-power="true"] [aria-label="Cửa sổ ghi chú nhanh"],
+html.dark[data-low-power="true"] [role="dialog"] > div:last-child {
+  background-color: #18181f !important;
+}
+
+html.dark[data-low-power="true"] .sticky-liquid-header {
+  background-color: #121216 !important;
 }
 
 
