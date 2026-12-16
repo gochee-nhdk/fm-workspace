@@ -371,7 +371,7 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
                 </div>
 
                 {/* Desktop Table Layout (>= 1024px) */}
-                <div className="hidden lg:block overflow-x-auto scrollbar-thin smooth-scroll-120 overscroll-y-auto">
+                <div className="hidden lg:block overflow-x-auto scrollbar-thin overscroll-y-auto">
                   <table
                     role="grid"
                     aria-label="Bảng Quick Links"
@@ -578,7 +578,7 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
                 </div>
 
                 {/* Desktop Table Layout (>= 1024px) */}
-                <div className="hidden lg:block overflow-x-auto scrollbar-thin smooth-scroll-120 overscroll-y-auto">
+                <div className="hidden lg:block overflow-x-auto scrollbar-thin overscroll-y-auto">
                   <table
                     role="grid"
                     aria-label="Bảng Tài khoản & Phần mềm"
@@ -766,7 +766,7 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
                 </div>
 
                 {/* Desktop Table Layout (>= 1024px) */}
-                <div className="hidden lg:block overflow-x-auto scrollbar-thin smooth-scroll-120 overscroll-y-auto">
+                <div className="hidden lg:block overflow-x-auto scrollbar-thin overscroll-y-auto">
                   <table
                     role="grid"
                     aria-label="Bảng Danh mục Cửa hàng"
