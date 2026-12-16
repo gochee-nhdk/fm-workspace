@@ -17,6 +17,7 @@ import { dataService } from '@/services/dataService';
 import { backupService } from '@/services/backupService';
 import { ConfirmDeleteDialog } from '@/components/ui/ConfirmDeleteDialog';
 import { AppleLiquidDialog } from '@/components/ui/AppleLiquidDialog';
+import { CloseButton } from '@/components/ui/close-button';
 import { AppleCheckbox } from '@/components/ui/AppleCheckbox';
 import { useNoteStore } from '@/stores/note-store';
 import { formatBytes } from '@/lib/utils';
@@ -58,6 +59,7 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
     const [exportPassword, setExportPassword] = useState('');
     const [showExportPassword, setShowExportPassword] = useState(false);
     const [importPassword, setImportPassword] = useState('');
+    const [showImportPassword, setShowImportPassword] = useState(false);
     const [pendingEncryptedBackup, setPendingEncryptedBackup] = useState<FMBackupFile | null>(null);
     const [showPasswordPromptModal, setShowPasswordPromptModal] = useState(false);
 
@@ -652,28 +654,45 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
             setShowPasswordPromptModal(false);
             setPendingEncryptedBackup(null);
             setImportPassword('');
+            setShowImportPassword(false);
           }}
           zIndex={10020}
-          title="Mở Khóa Tệp Sao Lưu"
-          contentClassName="w-full max-w-md p-6 rounded-[24px] bg-white/96 dark:bg-[#1e1e24]/96 border border-black/10 dark:border-white/12 shadow-2xl space-y-4"
+          title="Mở khóa tệp sao lưu"
+          overlayClassName="p-3 sm:p-4"
+          contentClassName="relative w-full max-w-[420px] p-5 sm:p-6 rounded-[24px] bg-white/96 dark:bg-[#1c1c24]/96 backdrop-blur-2xl border border-black/10 dark:border-white/15 shadow-[0_24px_80px_rgba(0,0,0,0.25),inset_0_1.5px_1px_rgba(255,255,255,0.95)] dark:shadow-[0_28px_84px_rgba(0,0,0,0.65),inset_0_1.5px_1px_rgba(255,255,255,0.12)] space-y-4"
         >
-          <div className="flex items-center gap-2.5 text-[#1d1d1f] dark:text-white">
-            <div className="w-10 h-10 rounded-2xl bg-gradient-to-b from-[#0071e3]/15 to-[#0071e3]/5 text-[#0071e3] dark:text-[#2997ff] flex items-center justify-center border border-[#0071e3]/20 shadow-xs">
+          <CloseButton
+            onClick={() => {
+              setShowPasswordPromptModal(false);
+              setPendingEncryptedBackup(null);
+              setImportPassword('');
+              setShowImportPassword(false);
+            }}
+            size="sm"
+            className="absolute top-4 right-4"
+          />
+
+          <div className="flex items-center gap-3 pr-8">
+            <div className="w-10 h-10 rounded-2xl bg-[#0071e3]/12 dark:bg-[#0A84FF]/18 text-[#0071e3] dark:text-[#2997ff] flex items-center justify-center border border-[#0071e3]/20 dark:border-[#0A84FF]/25 shrink-0 shadow-xs">
               <SFLock size={18} />
             </div>
-            <div>
-              <h3 className="font-semibold text-[15px] text-[#1d1d1f] dark:text-white">Mở Khóa Tệp Sao Lưu</h3>
-              <p className="text-xs text-[#86868b] dark:text-[#a1a1a6]">Tệp này được mã hoá bằng AES-GCM 256-bit</p>
+            <div className="min-w-0">
+              <h3 className="font-bold text-[16px] tracking-[-0.015em] text-[#1d1d1f] dark:text-[#f5f5f7] leading-snug">
+                Mở khóa tệp sao lưu
+              </h3>
+              <p className="text-[12px] text-[#6e6e73] dark:text-[#98989f]">
+                Được bảo vệ bằng mã hóa AES-GCM 256-bit
+              </p>
             </div>
           </div>
 
           <p className="text-[13px] text-[#555558] dark:text-[#a1a1a6] leading-relaxed">
-            Vui lòng nhập mật khẩu bạn đã thiết lập khi xuất tệp sao lưu để tiến hành giải mã và nạp dữ liệu:
+            Nhập mật khẩu bạn đã đặt khi xuất tệp để giải mã và khôi phục dữ liệu vào workspace.
           </p>
 
-          <div>
+          <div className="flex items-center h-11 px-4 rounded-full bg-black/[0.04] dark:bg-white/[0.07] border border-black/[0.1] dark:border-white/[0.12] focus-within:border-[#0071e3] dark:focus-within:border-[#0A84FF] focus-within:ring-2 focus-within:ring-[#0071e3]/20 dark:focus-within:ring-[#0A84FF]/25 transition-all">
             <input
-              type="password"
+              type={showImportPassword ? 'text' : 'password'}
               placeholder="Nhập mật khẩu giải mã..."
               value={importPassword}
               onChange={(e) => setImportPassword(e.target.value)}
@@ -683,23 +702,32 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
                 }
               }}
               autoFocus
-              className="w-full px-3.5 py-2.5 rounded-xl text-[13px] bg-black/[0.04] dark:bg-white/10 border border-black/15 dark:border-white/15 outline-none focus:border-[#0071e3] text-[#1d1d1f] dark:text-white font-mono"
+              className="flex-1 min-w-0 bg-transparent border-0 ring-0 outline-none focus:outline-none focus:ring-0 shadow-none text-[16px] sm:text-[13.5px] text-[#1d1d1f] dark:text-[#f5f5f7] placeholder:text-[#8e8e93] dark:placeholder:text-[#636366] font-mono"
             />
+            <button
+              type="button"
+              onClick={() => setShowImportPassword((prev) => !prev)}
+              aria-label={showImportPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+              title={showImportPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+              className="ml-2 w-7 h-7 rounded-full flex items-center justify-center text-[#86868b] hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/[0.1] transition-colors cursor-pointer shrink-0"
+            >
+              {showImportPassword ? <SFEyeSlash size={15} /> : <SFEye size={15} />}
+            </button>
           </div>
 
-          <div className="flex items-center justify-end gap-2 pt-2">
-            <Button
-              variant="ghost"
-              size="sm"
+          <div className="flex items-center justify-end gap-2.5 pt-1">
+            <button
+              type="button"
               onClick={() => {
                 setShowPasswordPromptModal(false);
                 setPendingEncryptedBackup(null);
                 setImportPassword('');
+                setShowImportPassword(false);
               }}
-              className="rounded-full px-4 text-xs"
+              className="h-9 px-4 rounded-full text-[13px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.08] dark:hover:bg-white/[0.14] border border-black/[0.08] dark:border-white/[0.12] transition-all active:scale-[0.97] cursor-pointer"
             >
               Hủy bỏ
-            </Button>
+            </button>
 
             <Button
               variant="glassProminent"
@@ -710,9 +738,9 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
                   executeImportBackup(pendingEncryptedBackup, importPassword.trim());
                 }
               }}
-              className="rounded-full px-5 text-xs font-medium"
+              className="h-9 rounded-full px-5 text-[13px] font-semibold"
             >
-              Giải Mã &amp; Khôi Phục
+              Giải mã &amp; Khôi phục
             </Button>
           </div>
         </AppleLiquidDialog>
