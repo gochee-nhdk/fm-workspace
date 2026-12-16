@@ -410,7 +410,7 @@ export const LocalLockScreen: React.FC = () => {
                     if (recoveryKeyError) setRecoveryKeyError('');
                   }}
                   placeholder="FM-XXXX-XXXX-XXXX-XXXX"
-                  className="w-full px-3 py-1.5 rounded-xl text-[12px] font-mono bg-white dark:bg-black/40 border border-black/10 dark:border-white/15 text-[#1d1d1f] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0071e3]/40"
+                  className="w-full px-3 py-2 sm:py-1.5 rounded-xl text-[16px] sm:text-[12px] font-mono bg-white dark:bg-black/40 border border-black/10 dark:border-white/15 text-[#1d1d1f] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0071e3]/40"
                 />
                 {recoveryKeyError && (
                   <p className="text-[11px] text-rose-500 font-medium">{recoveryKeyError}</p>

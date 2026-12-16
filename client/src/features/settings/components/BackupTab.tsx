@@ -44,7 +44,7 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
     const [isRepairing, setIsRepairing] = useState(false);
     const [confirmResetOpen, setConfirmResetOpen] = useState(false);
     const [confirmSeedRestoreOpen, setConfirmSeedRestoreOpen] = useState(false);
-    const [maskPasswordInExport, setMaskPasswordInExport] = useState(false);
+    const [maskPasswordInExport, setMaskPasswordInExport] = useState(true);
 
     const [isExportingBackup, setIsExportingBackup] = useState(false);
     const [isImportingBackup, setIsImportingBackup] = useState(false);

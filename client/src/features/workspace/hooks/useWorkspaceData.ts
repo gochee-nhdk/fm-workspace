@@ -89,9 +89,10 @@ export function useWorkspaceData() {
       if (type === 'accounts') {
         const updated = reorderList(accounts, sourceId, targetId, position);
         if (!updated) return;
-        setAccounts(updated);
+        const reindexed = updated.map((item, index) => ({ ...item, stt: index + 1 }));
+        setAccounts(reindexed);
         try {
-          await dataService.reorderAccounts(updated);
+          await dataService.reorderAccounts(reindexed);
           toast.success('Đã lưu thứ tự mới!', { id: 'reorder-toast', duration: 1200 });
         } catch {
           toast.error('Không thể lưu thứ tự');
@@ -100,9 +101,10 @@ export function useWorkspaceData() {
       } else if (type === 'links') {
         const updated = reorderList(links, sourceId, targetId, position);
         if (!updated) return;
-        setLinks(updated);
+        const reindexed = updated.map((item, index) => ({ ...item, stt: index + 1 }));
+        setLinks(reindexed);
         try {
-          await dataService.reorderLinks(updated);
+          await dataService.reorderLinks(reindexed);
           toast.success('Đã lưu thứ tự mới!', { id: 'reorder-toast', duration: 1200 });
         } catch {
           toast.error('Không thể lưu thứ tự');
@@ -111,9 +113,10 @@ export function useWorkspaceData() {
       } else if (type === 'stores') {
         const updated = reorderList(stores, sourceId, targetId, position);
         if (!updated) return;
-        setStores(updated);
+        const reindexed = updated.map((item, index) => ({ ...item, stt: index + 1 }));
+        setStores(reindexed);
         try {
-          await dataService.reorderStores(updated);
+          await dataService.reorderStores(reindexed);
           toast.success('Đã lưu thứ tự mới!', { id: 'reorder-toast', duration: 1200 });
         } catch {
           toast.error('Không thể lưu thứ tự');

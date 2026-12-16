@@ -24,6 +24,7 @@ import { useTableDragAndDrop } from './hooks/useTableDragAndDrop';
 import { WorkspaceSearchBar } from './components/WorkspaceSearchBar';
 import { WorkspaceTables } from './components/WorkspaceTables';
 import { BatchActionBar } from './components/BatchActionBar';
+import { sortLinksWithFavorites } from './utils/linkSort';
 
 const TAB_ORDER = ['accounts', 'links', 'stores'] as const;
 
@@ -284,7 +285,7 @@ export const UnifiedWorkspacePage: React.FC = () => {
           (l.link && l.link.toLowerCase().includes(q))
       );
     }
-    return result;
+    return sortLinksWithFavorites(result);
   }, [links, debouncedSearch, selectedCategory, onlyFavorites]);
 
   const filteredAccounts = useMemo(() => {

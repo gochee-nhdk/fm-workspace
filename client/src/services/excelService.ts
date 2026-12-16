@@ -3,16 +3,48 @@ import {
   LinkItem,
   AccountItem,
   StoreItem,
+  QuickNoteItem,
+  QuickNoteColor,
   DuplicateStrategy,
+  ExcelTargetDataset,
   SheetPreview,
   ImportPreviewResult,
 } from '@/types/workspace';
 import { idbGetAll, idbBulkPut, idbPut, STORES } from './storage/indexedDb';
 import { dataService } from './dataService';
 import { noteService } from './noteService';
+import { useNoteStore } from '@/stores/note-store';
 import { sanitizeUrl } from '@/lib/utils';
 
 const MAX_EXCEL_FILE_BYTES = 25 * 1024 * 1024; // 25 MB safety ceiling
+export const DEFAULT_MASK_PASSWORDS = true;
+export const ATTACHMENT_ONLY_NOTE_PLACEHOLDER =
+  '[Ghi chú chứa ảnh/tệp đính kèm — dùng tệp .fmbackup để sao lưu đầy đủ]';
+const VALID_NOTE_COLORS = new Set<QuickNoteColor>(['amber', 'blue', 'emerald', 'purple', 'rose']);
+
+const escapeHtmlText = (raw: string): string =>
+  raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+export const formatNotePlainContentForExcel = (note: Pick<QuickNoteItem, 'content' | 'images'>): string => {
+  const rawHtml = note.content || '';
+  const stripped = rawHtml
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(?:p|div|li|h[1-6])>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  if (stripped) return stripped;
+  const hasMedia =
+    (Array.isArray(note.images) && note.images.length > 0) ||
+    /<img\b|data-file-id=|data-media-type=/i.test(rawHtml);
+  return hasMedia ? ATTACHMENT_ONLY_NOTE_PLACEHOLDER : '';
+};
 
 // Helper to normalize header string for fuzzy matching
 const norm = (str: any): string => {
@@ -20,6 +52,7 @@ const norm = (str: any): string => {
   return String(str)
     .trim()
     .toLowerCase()
+    .replace(/đ/g, 'd')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]/g, '');
@@ -48,8 +81,17 @@ export const shieldFormula = (val: string): string => {
 // Automatic detection of target dataset from sheet name
 export const detectDatasetFromSheetName = (
   sheetName: string
-): 'LINK' | 'ACCOUNT' | 'STORE' | 'IGNORE' => {
+): ExcelTargetDataset => {
   const clean = norm(sheetName);
+  if (clean.includes('tongquan') || clean.includes('summary') || clean.includes('overview')) {
+    return 'IGNORE';
+  }
+  if (clean.includes('vieccanlam') || clean.includes('todo') || clean.includes('checklist')) {
+    return 'TODO';
+  }
+  if (clean.includes('ghichu') || clean === 'note' || clean === 'notes' || clean.includes('quicknote')) {
+    return 'NOTE';
+  }
   if (clean.includes('link') || clean.includes('lienket') || clean.includes('shortcut')) {
     return 'LINK';
   }
@@ -76,11 +118,13 @@ export const detectDatasetFromSheetName = (
 // Automatic detection of target dataset from detected column headers
 export const detectDatasetFromHeaders = (
   headers: string[]
-): 'LINK' | 'ACCOUNT' | 'STORE' | 'IGNORE' => {
+): ExcelTargetDataset => {
   const normHeaders = headers.map(norm);
   let scoreAccount = 0;
   let scoreStore = 0;
   let scoreLink = 0;
+  let scoreNote = 0;
+  let scoreTodo = 0;
 
   for (const h of normHeaders) {
     if (['password', 'matkhau', 'pass', 'pwd', 'username', 'tendangnhap', 'user', 'taikhoan', 'acc', 'login', 'software', 'phanmem'].some(k => h.includes(k))) {
@@ -92,8 +136,16 @@ export const detectDatasetFromHeaders = (
     if (['hangmuc', 'link', 'url', 'duongdan', 'web', 'diachiweb', 'tenlink', 'linktruycap', 'danhmuc'].some(k => h.includes(k))) {
       scoreLink += 2;
     }
+    if (['checklist', 'danhsachviec', 'vieccanlam', 'nhacnho'].some(k => h.includes(k))) {
+      scoreTodo += 3;
+    }
+    if (['tieude', 'noidung', 'thetags', 'daghim', 'mausac'].some(k => h.includes(k))) {
+      scoreNote += 2;
+    }
   }
 
+  if (scoreTodo >= 3 && scoreTodo >= scoreNote) return 'TODO';
+  if (scoreNote >= 4 && scoreNote > scoreLink && scoreNote > scoreAccount && scoreNote > scoreStore) return 'NOTE';
   if (scoreAccount >= 2 && scoreAccount >= scoreStore && scoreAccount >= scoreLink) return 'ACCOUNT';
   if (scoreStore >= 2 && scoreStore >= scoreAccount && scoreStore >= scoreLink) return 'STORE';
   if (scoreLink >= 2) return 'LINK';
@@ -336,6 +388,7 @@ class ExcelService {
     const existingLinks = await idbGetAll<LinkItem>(STORES.LINKS);
     const existingAccounts = await idbGetAll<AccountItem>(STORES.ACCOUNTS);
     const existingStores = await idbGetAll<StoreItem>(STORES.STORES);
+    const existingNotes = await noteService.getAllNotes().catch(() => []);
 
     const sheets: SheetPreview[] = [];
 
@@ -346,7 +399,7 @@ class ExcelService {
       // 1. Try detect by sheet name
       let targetDataset = detectDatasetFromSheetName(sheetName);
       // 2. If sheet name is generic (Sheet1, Data...), auto-detect by column headers!
-      if (targetDataset === 'IGNORE' && extracted.headers.length > 0) {
+      if (targetDataset === 'IGNORE' && extracted.headers.length > 0 && !norm(sheetName).includes('tongquan')) {
         targetDataset = detectDatasetFromHeaders(extracted.headers);
       }
 
@@ -357,7 +410,8 @@ class ExcelService {
         extracted.headers,
         existingLinks,
         existingAccounts,
-        existingStores
+        existingStores,
+        existingNotes
       );
       sheets.push(preview);
     }
@@ -373,12 +427,13 @@ class ExcelService {
   async reanalyzeSheet(
     file: File,
     sheetName: string,
-    newDataset: 'LINK' | 'ACCOUNT' | 'STORE' | 'IGNORE'
+    newDataset: ExcelTargetDataset
   ): Promise<SheetPreview> {
     const workbook = await this.readWorkbook(file);
     const existingLinks = await idbGetAll<LinkItem>(STORES.LINKS);
     const existingAccounts = await idbGetAll<AccountItem>(STORES.ACCOUNTS);
     const existingStores = await idbGetAll<StoreItem>(STORES.STORES);
+    const existingNotes = await noteService.getAllNotes().catch(() => []);
     const worksheet = workbook.Sheets[sheetName];
     const extracted = extractStructuredRows(worksheet);
 
@@ -389,19 +444,21 @@ class ExcelService {
       extracted.headers,
       existingLinks,
       existingAccounts,
-      existingStores
+      existingStores,
+      existingNotes
     );
   }
 
   // Analyze rows for a sheet with designated dataset
   analyzeSheetRows(
     sheetName: string,
-    targetDataset: 'LINK' | 'ACCOUNT' | 'STORE' | 'IGNORE',
+    targetDataset: ExcelTargetDataset,
     rawRows: Record<string, any>[],
     headers: string[] = [],
     existingLinks: LinkItem[] = [],
     existingAccounts: AccountItem[] = [],
-    existingStores: StoreItem[] = []
+    existingStores: StoreItem[] = [],
+    existingNotes: QuickNoteItem[] = []
   ): SheetPreview {
     if (targetDataset === 'IGNORE' || rawRows.length === 0) {
       return {
@@ -598,6 +655,80 @@ class ExcelService {
           isDuplicate,
         });
       });
+    } else if (targetDataset === 'NOTE') {
+      const colTitle = findCol(['tieude', 'title', 'ten', 'name']);
+      const colContent = findCol(['noidung', 'content', 'ghichu', 'note', 'body']);
+      const colTags = findCol(['thetags', 'tags', 'the', 'nhan']);
+      const colColor = findCol(['mausac', 'color', 'mau']);
+      const colPinned = findCol(['daghim', 'pinned', 'ghim']);
+
+      const textNotesExisting = existingNotes.filter((n) => n.noteType !== 'checklist');
+
+      rawRows.forEach((row) => {
+        const title = sanitizeCellInput(colTitle ? row[colTitle] : '', 200);
+        const content = sanitizeCellInput(colContent ? row[colContent] : '', 20000);
+        const tagsRaw = sanitizeCellInput(colTags ? row[colTags] : '', 500);
+        const colorRaw = sanitizeCellInput(colColor ? row[colColor] : 'amber', 30).toLowerCase() as QuickNoteColor;
+        const pinnedRaw = norm(colPinned ? row[colPinned] : '');
+
+        if (!title && !content) {
+          invalidCount++;
+          return;
+        }
+
+        const color: QuickNoteColor = VALID_NOTE_COLORS.has(colorRaw) ? colorRaw : 'amber';
+        const pinned = pinnedRaw === 'co' || pinnedRaw === 'yes' || pinnedRaw === 'true' || pinnedRaw === '1';
+        const tags = tagsRaw
+          ? tagsRaw.split(/[,;]/).map((t) => t.trim()).filter(Boolean)
+          : [];
+
+        const isDuplicate = textNotesExisting.some((ex) => norm(ex.title) === norm(title || 'Ghi chú không tên'));
+        if (isDuplicate) duplicateCount++;
+        validCount++;
+
+        parsedRows.push({
+          title: title || 'Ghi chú không tên',
+          content,
+          tags,
+          color,
+          pinned,
+          isDuplicate,
+        });
+      });
+    } else if (targetDataset === 'TODO') {
+      const colTitle = findCol(['tieude', 'title', 'ten', 'name']);
+      const colChecklist = findCol(['danhsachviec', 'checklist', 'vieccanlam', 'noidung', 'content']);
+      const colColor = findCol(['mausac', 'color', 'mau']);
+      const colPinned = findCol(['daghim', 'pinned', 'ghim']);
+
+      const todoNotesExisting = existingNotes.filter((n) => n.noteType === 'checklist');
+
+      rawRows.forEach((row) => {
+        const title = sanitizeCellInput(colTitle ? row[colTitle] : '', 200);
+        const checklistContent = sanitizeCellInput(colChecklist ? row[colChecklist] : '', 20000);
+        const colorRaw = sanitizeCellInput(colColor ? row[colColor] : 'blue', 30).toLowerCase() as QuickNoteColor;
+        const pinnedRaw = norm(colPinned ? row[colPinned] : '');
+
+        if (!title && !checklistContent) {
+          invalidCount++;
+          return;
+        }
+
+        const color: QuickNoteColor = VALID_NOTE_COLORS.has(colorRaw) ? colorRaw : 'blue';
+        const pinned = pinnedRaw === 'co' || pinnedRaw === 'yes' || pinnedRaw === 'true' || pinnedRaw === '1';
+
+        const isDuplicate = todoNotesExisting.some((ex) => norm(ex.title) === norm(title || 'Danh sách việc'));
+        if (isDuplicate) duplicateCount++;
+        validCount++;
+
+        parsedRows.push({
+          title: title || 'Danh sách việc',
+          checklistContent,
+          color,
+          pinned,
+          isDuplicate,
+        });
+      });
     }
 
     return {
@@ -616,14 +747,23 @@ class ExcelService {
   async executeImport(
     sheets: SheetPreview[],
     strategy: DuplicateStrategy
-  ): Promise<{ importedLinks: number; importedAccounts: number; importedStores: number }> {
+  ): Promise<{
+    importedLinks: number;
+    importedAccounts: number;
+    importedStores: number;
+    importedNotes: number;
+    importedTodos: number;
+  }> {
     const existingLinks = await idbGetAll<LinkItem>(STORES.LINKS);
     const existingAccounts = await idbGetAll<AccountItem>(STORES.ACCOUNTS);
     const existingStores = await idbGetAll<StoreItem>(STORES.STORES);
+    const existingNotes = await noteService.getAllNotes().catch(() => []);
 
     let importedLinks = 0;
     let importedAccounts = 0;
     let importedStores = 0;
+    let importedNotes = 0;
+    let importedTodos = 0;
 
     const now = new Date().toISOString();
 
@@ -751,17 +891,86 @@ class ExcelService {
         if (storesToSave.length > 0) {
           await idbBulkPut(STORES.STORES, storesToSave);
         }
+      } else if (sheet.targetDataset === 'NOTE' || sheet.targetDataset === 'TODO') {
+        const isTodo = sheet.targetDataset === 'TODO';
+        const notesToSave: QuickNoteItem[] = [];
+
+        for (const row of sheet.rows) {
+          const existing = existingNotes.find(
+            (n) => (n.noteType === 'checklist') === isTodo && norm(n.title) === norm(row.title)
+          );
+
+          const htmlContent = isTodo
+            ? '<p><br></p>'
+            : row.content
+            ? row.content
+                .split(/\r?\n/)
+                .map((line: string) => `<p>${escapeHtmlText(line) || '<br>'}</p>`)
+                .join('')
+            : '<p><br></p>';
+
+          if (existing) {
+            if (strategy === 'skip') {
+              continue;
+            } else if (strategy === 'update') {
+              existing.title = row.title;
+              if (isTodo) {
+                existing.checklistContent = row.checklistContent || existing.checklistContent;
+              } else {
+                existing.content = htmlContent;
+                if (Array.isArray(row.tags) && row.tags.length > 0) existing.tags = row.tags;
+              }
+              existing.color = row.color || existing.color;
+              existing.pinned = Boolean(row.pinned);
+              existing.updatedAt = now;
+              await idbPut(STORES.NOTES, existing);
+              if (isTodo) importedTodos++;
+              else importedNotes++;
+              continue;
+            }
+          }
+
+          notesToSave.push({
+            id:
+              typeof crypto !== 'undefined' && crypto.randomUUID
+                ? crypto.randomUUID()
+                : `${isTodo ? 'todo' : 'note'}-${Date.now()}-${Math.random()}`,
+            title: row.title,
+            content: htmlContent,
+            checklistContent: isTodo ? row.checklistContent || '' : '',
+            noteType: isTodo ? 'checklist' : 'note',
+            tags: isTodo ? [] : row.tags || [],
+            color: row.color || (isTodo ? 'blue' : 'amber'),
+            pinned: Boolean(row.pinned),
+            createdAt: now,
+            updatedAt: now,
+          });
+          if (isTodo) importedTodos++;
+          else importedNotes++;
+        }
+
+        if (notesToSave.length > 0) {
+          await idbBulkPut(STORES.NOTES, notesToSave);
+        }
       }
+    }
+
+    if (importedNotes > 0 || importedTodos > 0) {
+      try {
+        const refreshedNotes = await idbGetAll<QuickNoteItem>(STORES.NOTES);
+        noteService.saveLocalStorageNotesDirect(refreshedNotes);
+        await useNoteStore.getState().loadNotes();
+      } catch (_) {}
     }
 
     await dataService.logActivity(
       'import',
       'ALL',
       'import-excel',
-      `Import Excel hoàn tất: ${importedLinks} links, ${importedAccounts} tài khoản, ${importedStores} cửa hàng`
+      `Import Excel hoàn tất: ${importedLinks} links, ${importedAccounts} tài khoản, ${importedStores} cửa hàng, ${importedNotes} ghi chú, ${importedTodos} to-do`
     );
 
-    return { importedLinks, importedAccounts, importedStores };
+    return { importedLinks, importedAccounts, importedStores, importedNotes, importedTodos };
   }
 
   // ==================== EXPORT EXCEL (ENHANCED & PROFESSIONAL) ====================
@@ -793,12 +1002,13 @@ class ExcelService {
       XLSX.utils.book_append_sheet(wb, ws, 'LINK');
       XLSX.writeFile(wb, `FM_Workspace_Links_${new Date().toISOString().slice(0, 10)}.xlsx`);
     } else if (dataset === 'ACCOUNT') {
+      const maskPasswords = options.maskPasswords ?? DEFAULT_MASK_PASSWORDS;
       const items = await dataService.getAccounts();
       const exportRows = items.map((item, idx) => ({
         STT: item.stt ?? idx + 1,
         'Phần mềm': shieldFormula(item.software),
         'Tên đăng nhập': shieldFormula(item.username),
-        'Mật khẩu': shieldFormula(options.maskPasswords ? '••••••••' : (item.password || '')),
+        'Mật khẩu': shieldFormula(maskPasswords ? '••••••••' : (item.password || '')),
         'Đường dẫn': shieldFormula(item.link || ''),
         'Ghi chú': shieldFormula(item.note || ''),
       }));
@@ -998,11 +1208,12 @@ class ExcelService {
     XLSX.utils.book_append_sheet(wb, wsLinks, 'LINK');
 
     // Sheet 3: ACCOUNT
+    const maskPasswords = options.maskPasswords ?? DEFAULT_MASK_PASSWORDS;
     const accRows = accounts.map((item, idx) => ({
       STT: item.stt ?? idx + 1,
       'Phần mềm': shieldFormula(item.software),
       'Tên đăng nhập': shieldFormula(item.username),
-      'Mật khẩu': shieldFormula(options.maskPasswords ? '••••••••' : (item.password || '')),
+      'Mật khẩu': shieldFormula(maskPasswords ? '••••••••' : (item.password || '')),
       'Đường dẫn': shieldFormula(item.link || ''),
       'Ghi chú': shieldFormula(item.note || ''),
     }));
@@ -1039,7 +1250,7 @@ class ExcelService {
     const noteRows = textNotes.map((item, idx) => ({
       STT: idx + 1,
       'Tiêu đề': shieldFormula(item.title || 'Ghi chú không tên'),
-      'Nội dung': shieldFormula((item.content || '').replace(/<[^>]+>/g, '\n').replace(/&nbsp;/g, ' ').trim()),
+      'Nội dung': shieldFormula(formatNotePlainContentForExcel(item)),
       'Thẻ (Tags)': shieldFormula(item.tags?.join(', ') || ''),
       'Màu sắc': shieldFormula(item.color || 'amber'),
       'Đã ghim': item.pinned ? 'Có' : 'Không',

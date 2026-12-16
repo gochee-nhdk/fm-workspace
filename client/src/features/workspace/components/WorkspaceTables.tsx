@@ -1,8 +1,23 @@
 import React, { useRef, useEffect, useCallback } from 'react';
-import { SFLink, SFShieldFill, SFStorefront } from 'sf-symbols-lib';
+import {
+  SFLink,
+  SFShieldFill,
+  SFStorefront,
+  SFStar,
+  SFStarFill,
+  SFArrowUpRightSquare,
+  SFCheckmark,
+  SFSquareOnSquare,
+  SFEye,
+  SFEyeSlash,
+  SFMappinAndEllipse,
+  SFPencil,
+  SFTrash,
+} from 'sf-symbols-lib';
 import { EmptyState } from '@/components/ui/empty-state';
 import { TableSkeleton } from '@/components/ui/loading';
 import { LinkItem, AccountItem, StoreItem } from '@/types/workspace';
+import { sanitizeUrl } from '@/lib/utils';
 import { LinkTableRow } from './LinkTableRow';
 import { AccountTableRow } from './AccountTableRow';
 import { StoreTableRow } from './StoreTableRow';
@@ -247,10 +262,118 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
                 />
               </div>
             ) : (
-              <div className="overflow-x-auto scrollbar-thin smooth-scroll-120 overscroll-y-auto">
-                <table
-                  role="grid"
-                  aria-label="Bảng Quick Links"
+              <>
+                {/* Mobile Card Layout (< 768px) — zero horizontal table scroll */}
+                <div className="md:hidden divide-y divide-black/[0.06] dark:divide-white/[0.08]">
+                  {loading ? (
+                    <div className="p-4 space-y-3">
+                      {[1, 2, 3].map((k) => (
+                        <div key={k} className="h-24 rounded-2xl bg-black/[0.04] dark:bg-white/[0.05] animate-pulse" />
+                      ))}
+                    </div>
+                  ) : (
+                    filteredLinks.map((item) => {
+                      const safeHref = sanitizeUrl(item.link);
+                      return (
+                        <div
+                          key={item.id}
+                          className={`p-3.5 space-y-2.5 transition-colors ${
+                            selectedIds.has(item.id)
+                              ? 'bg-[#0066cc]/[0.07] dark:bg-[#2997ff]/[0.1]'
+                              : 'bg-transparent'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-start gap-2 min-w-0 flex-1">
+                              <button
+                                type="button"
+                                onClick={(e) => onToggleFavorite(item.id, e)}
+                                className="w-10 h-10 -ml-1.5 -mt-1.5 rounded-full flex items-center justify-center shrink-0 active:scale-90 touch-manipulation cursor-pointer"
+                                aria-label={item.favorite ? 'Bỏ yêu thích' : 'Đánh dấu yêu thích'}
+                              >
+                                {item.favorite ? (
+                                  <SFStarFill size={17} className="text-amber-500" />
+                                ) : (
+                                  <SFStar size={17} className="text-[#b0b0b5]" />
+                                )}
+                              </button>
+                              <div className="min-w-0 flex-1">
+                                <p className="text-[14.5px] font-semibold text-[#1d1d1f] dark:text-white leading-snug break-words">
+                                  {item.hangMuc}
+                                </p>
+                                {item.category && (
+                                  <span className="inline-block mt-1 text-[11px] px-2 py-0.5 rounded-full bg-black/[0.05] dark:bg-white/10 text-[#6e6e73] dark:text-[#a1a1a6] font-medium">
+                                    {item.category}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-0.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => onEditLink(item)}
+                                className="w-10 h-10 rounded-full flex items-center justify-center text-[#76767b] hover:bg-black/5 dark:hover:bg-white/10 active:scale-90 touch-manipulation cursor-pointer"
+                                aria-label="Chỉnh sửa"
+                              >
+                                <SFPencil size={15} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onDeleteLink(item)}
+                                className="w-10 h-10 rounded-full flex items-center justify-center text-[#76767b] hover:text-rose-600 hover:bg-rose-500/10 active:scale-90 touch-manipulation cursor-pointer"
+                                aria-label="Xóa link"
+                              >
+                                <SFTrash size={15} />
+                              </button>
+                            </div>
+                          </div>
+
+                          {item.note && (
+                            <p className="text-[12.5px] text-[#6e6e73] dark:text-[#a1a1a6] line-clamp-2 pl-8">
+                              {item.note}
+                            </p>
+                          )}
+
+                          <div className="flex items-center gap-2 pl-8 pt-0.5 flex-wrap">
+                            {safeHref ? (
+                              <>
+                                <a
+                                  href={safeHref}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded-full text-[12.5px] font-semibold bg-[#0071e3] text-white active:scale-95 touch-manipulation"
+                                >
+                                  <span>Mở link</span>
+                                  <SFArrowUpRightSquare size={12} />
+                                </a>
+                                <button
+                                  type="button"
+                                  onClick={() => onCopy(item.link, 'đường dẫn', `link-${item.id}`)}
+                                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-full text-[12.5px] font-medium bg-black/[0.05] dark:bg-white/10 text-[#1d1d1f] dark:text-white active:scale-95 touch-manipulation cursor-pointer"
+                                >
+                                  {copiedKey === `link-${item.id}` ? (
+                                    <SFCheckmark size={13} className="text-[#34c759]" />
+                                  ) : (
+                                    <SFSquareOnSquare size={13} />
+                                  )}
+                                  <span>{copiedKey === `link-${item.id}` ? 'Đã chép' : 'Sao chép'}</span>
+                                </button>
+                              </>
+                            ) : (
+                              <span className="text-xs text-amber-600 dark:text-amber-400 font-medium">Chưa có URL</span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                {/* Desktop Table Layout (>= 768px) */}
+                <div className="hidden md:block overflow-x-auto scrollbar-thin smooth-scroll-120 overscroll-y-auto">
+                  <table
+                    role="grid"
+                    aria-label="Bảng Quick Links"
                   aria-rowcount={filteredLinks.length + 1}
                   aria-multiselectable="true"
                   className="w-full text-left text-[13px] text-[#1d1d1f] dark:text-[#f5f5f7]"
@@ -315,6 +438,7 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
                   </tbody>
                 </table>
               </div>
+              </>
             )}
           </div>
 
@@ -341,10 +465,122 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
                 />
               </div>
             ) : (
-              <div className="overflow-x-auto scrollbar-thin smooth-scroll-120 overscroll-y-auto">
-                <table
-                  role="grid"
-                  aria-label="Bảng Tài khoản & Phần mềm"
+              <>
+                {/* Mobile Card Layout (< 768px) */}
+                <div className="md:hidden divide-y divide-black/[0.06] dark:divide-white/[0.08]">
+                  {loading ? (
+                    <div className="p-4 space-y-3">
+                      {[1, 2, 3].map((k) => (
+                        <div key={k} className="h-28 rounded-2xl bg-black/[0.04] dark:bg-white/[0.05] animate-pulse" />
+                      ))}
+                    </div>
+                  ) : (
+                    filteredAccounts.map((item) => {
+                      const safeHref = sanitizeUrl(item.link);
+                      const isShown = !!showPasswordMap[item.id];
+                      return (
+                        <div key={item.id} className="p-3.5 space-y-2.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0 flex-1">
+                              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" />
+                              <p className="text-[14.5px] font-semibold text-[#1d1d1f] dark:text-white truncate">
+                                {item.software}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-0.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => onEditAccount(item)}
+                                className="w-10 h-10 rounded-full flex items-center justify-center text-[#76767b] hover:bg-black/5 dark:hover:bg-white/10 active:scale-90 touch-manipulation cursor-pointer"
+                                aria-label="Chỉnh sửa"
+                              >
+                                <SFPencil size={15} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onDeleteAccount(item)}
+                                className="w-10 h-10 rounded-full flex items-center justify-center text-[#76767b] hover:text-rose-600 hover:bg-rose-500/10 active:scale-90 touch-manipulation cursor-pointer"
+                                aria-label="Xóa tài khoản"
+                              >
+                                <SFTrash size={15} />
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => onCopy(item.username, 'tài khoản', `user-${item.id}`)}
+                              className="w-full min-h-[40px] flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-black/[0.035] dark:bg-white/[0.06] text-left active:scale-[0.98] touch-manipulation cursor-pointer"
+                            >
+                              <div className="min-w-0">
+                                <span className="block text-[10.5px] text-[#86868b] font-medium">Tài khoản</span>
+                                <span className="block font-mono text-[13px] text-[#1d1d1f] dark:text-white truncate">
+                                  {item.username}
+                                </span>
+                              </div>
+                              {copiedKey === `user-${item.id}` ? (
+                                <SFCheckmark size={14} className="text-[#34c759] shrink-0" />
+                              ) : (
+                                <SFSquareOnSquare size={14} className="text-[#86868b] shrink-0" />
+                              )}
+                            </button>
+
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => onCopy(item.password || '', 'mật khẩu', `pass-${item.id}`)}
+                                className="flex-1 min-w-0 min-h-[40px] flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-black/[0.035] dark:bg-white/[0.06] text-left active:scale-[0.98] touch-manipulation cursor-pointer"
+                              >
+                                <div className="min-w-0">
+                                  <span className="block text-[10.5px] text-[#86868b] font-medium">Mật khẩu</span>
+                                  <span className="block font-mono text-[13px] text-[#1d1d1f] dark:text-white truncate">
+                                    {isShown ? item.password : '••••••••'}
+                                  </span>
+                                </div>
+                                {copiedKey === `pass-${item.id}` ? (
+                                  <SFCheckmark size={14} className="text-[#34c759] shrink-0" />
+                                ) : (
+                                  <SFSquareOnSquare size={14} className="text-[#86868b] shrink-0" />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onTogglePassword(item.id)}
+                                className="w-10 h-10 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] flex items-center justify-center text-[#555558] dark:text-[#d1d1d6] shrink-0 active:scale-90 touch-manipulation cursor-pointer"
+                                aria-label={isShown ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                              >
+                                {isShown ? <SFEyeSlash size={16} /> : <SFEye size={16} />}
+                              </button>
+                            </div>
+                          </div>
+
+                          {item.note && (
+                            <p className="text-[12px] text-[#6e6e73] dark:text-[#a1a1a6] line-clamp-2">{item.note}</p>
+                          )}
+
+                          {safeHref && (
+                            <a
+                              href={safeHref}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded-full text-[12.5px] font-semibold bg-[#0071e3]/12 text-[#0071e3] dark:text-[#2997ff] active:scale-95 touch-manipulation"
+                            >
+                              <span>Trang đăng nhập</span>
+                              <SFArrowUpRightSquare size={12} />
+                            </a>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                {/* Desktop Table Layout (>= 768px) */}
+                <div className="hidden md:block overflow-x-auto scrollbar-thin smooth-scroll-120 overscroll-y-auto">
+                  <table
+                    role="grid"
+                    aria-label="Bảng Tài khoản & Phần mềm"
                   aria-rowcount={filteredAccounts.length + 1}
                   aria-multiselectable="true"
                   className="w-full text-left text-[13px] text-[#1d1d1f] dark:text-white"
@@ -410,6 +646,7 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
                   </tbody>
                 </table>
               </div>
+              </>
             )}
           </div>
 
@@ -436,10 +673,102 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
                 />
               </div>
             ) : (
-              <div className="overflow-x-auto scrollbar-thin smooth-scroll-120 overscroll-y-auto">
-                <table
-                  role="grid"
-                  aria-label="Bảng Danh mục Cửa hàng"
+              <>
+                {/* Mobile Card Layout (< 768px) */}
+                <div className="md:hidden divide-y divide-black/[0.06] dark:divide-white/[0.08]">
+                  {loading ? (
+                    <div className="p-4 space-y-3">
+                      {[1, 2, 3].map((k) => (
+                        <div key={k} className="h-24 rounded-2xl bg-black/[0.04] dark:bg-white/[0.05] animate-pulse" />
+                      ))}
+                    </div>
+                  ) : (
+                    filteredStores.map((item) => {
+                      const safeMaps = sanitizeUrl(item.googleMaps);
+                      return (
+                        <div key={item.id} className="p-3.5 space-y-2.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-2 flex-wrap min-w-0">
+                              <button
+                                type="button"
+                                onClick={() => onCopy(item.storeCode || '', 'mã cửa hàng', `store-code-${item.id}`)}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/12 text-amber-700 dark:text-amber-300 font-bold text-[13px] active:scale-95 touch-manipulation cursor-pointer"
+                              >
+                                <span>{item.storeCode}</span>
+                                {copiedKey === `store-code-${item.id}` ? (
+                                  <SFCheckmark size={12} className="text-[#34c759]" />
+                                ) : (
+                                  <SFSquareOnSquare size={11} />
+                                )}
+                              </button>
+                              {item.type && (
+                                <span className="text-[11px] px-2 py-0.5 rounded-full bg-black/[0.05] dark:bg-white/10 text-[#6e6e73] dark:text-[#a1a1a6] font-medium">
+                                  {item.type}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-0.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => onEditStore(item)}
+                                className="w-10 h-10 rounded-full flex items-center justify-center text-[#76767b] hover:bg-black/5 dark:hover:bg-white/10 active:scale-90 touch-manipulation cursor-pointer"
+                                aria-label="Chỉnh sửa"
+                              >
+                                <SFPencil size={15} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onDeleteStore(item)}
+                                className="w-10 h-10 rounded-full flex items-center justify-center text-[#76767b] hover:text-rose-600 hover:bg-rose-500/10 active:scale-90 touch-manipulation cursor-pointer"
+                                aria-label="Xóa cửa hàng"
+                              >
+                                <SFTrash size={15} />
+                              </button>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => onCopy(item.address || '', 'địa chỉ', `store-${item.id}`)}
+                            className="w-full text-left text-[13.5px] leading-relaxed text-[#1d1d1f] dark:text-[#f5f5f7] active:opacity-75 touch-manipulation cursor-pointer"
+                          >
+                            {item.address}
+                          </button>
+
+                          <div className="flex items-center gap-2 flex-wrap pt-0.5">
+                            {(item.googleMaps || item.address) && (
+                              <button
+                                type="button"
+                                onClick={() => onPreviewMapStore(item)}
+                                className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded-full text-[12.5px] font-semibold bg-[#0071e3] text-white active:scale-95 touch-manipulation cursor-pointer"
+                              >
+                                <SFMappinAndEllipse size={12} />
+                                <span>Xem bản đồ</span>
+                              </button>
+                            )}
+                            {safeMaps && (
+                              <a
+                                href={safeMaps}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-full text-[12.5px] font-medium bg-black/[0.05] dark:bg-white/10 text-[#1d1d1f] dark:text-white active:scale-95 touch-manipulation"
+                              >
+                                <span>Google Maps</span>
+                                <SFArrowUpRightSquare size={12} />
+                              </a>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                {/* Desktop Table Layout (>= 768px) */}
+                <div className="hidden md:block overflow-x-auto scrollbar-thin smooth-scroll-120 overscroll-y-auto">
+                  <table
+                    role="grid"
+                    aria-label="Bảng Danh mục Cửa hàng"
                   aria-rowcount={filteredStores.length + 1}
                   aria-multiselectable="true"
                   className="w-full text-left text-[13px] text-[#1d1d1f] dark:text-white"
@@ -503,6 +832,7 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
                   </tbody>
                 </table>
               </div>
+              </>
             )}
           </div>
         </div>

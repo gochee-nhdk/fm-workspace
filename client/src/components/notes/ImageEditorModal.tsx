@@ -1645,7 +1645,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
       aria-modal="true"
       aria-label="Chỉnh sửa hình ảnh Apple Markup"
       className={cn(
-        "fixed inset-0 z-[10020] flex flex-col bg-black/85 backdrop-blur-3xl select-none overflow-hidden will-change-[transform,opacity] [transform:translateZ(0)]",
+        "fixed inset-0 h-[100dvh] max-h-[100dvh] pb-[env(safe-area-inset-bottom,0px)] z-[10020] flex flex-col bg-black/85 backdrop-blur-3xl select-none overflow-hidden will-change-[transform,opacity] [transform:translateZ(0)]",
         isExiting ? "liquid-backdrop-exit pointer-events-none" : "liquid-backdrop-enter pointer-events-auto"
       )}
     >
@@ -1679,7 +1679,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
             setSelectedAnnotationId(null);
           }
         }}
-        className="flex-1 w-full relative flex items-center justify-center overflow-hidden p-5 sm:p-7"
+        className="flex-1 w-full relative flex items-center justify-center overflow-hidden p-4 sm:p-7 touch-none"
         style={{
           cursor:
             activeTool === 'select'
@@ -2117,8 +2117,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
       </main>
 
       {/* ────────────────── BOTTOM FLOATING MARKUP TOOLBAR (Apple Liquid Glass Capsule) ────────────────── */}
-      <footer className="min-h-[76px] sm:min-h-[84px] flex flex-col items-center justify-center px-3 sm:px-4 pb-3 pt-1 shrink-0 z-30">
-        <div className="flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-full bg-[#16161a]/75 dark:bg-white/[0.08] backdrop-blur-3xl border border-white/15 shadow-[0_20px_60px_rgba(0,0,0,0.65),inset_0_1px_0.5px_rgba(255,255,255,0.28)] text-white flex-wrap justify-center">
+      <footer className="min-h-[72px] sm:min-h-[84px] flex flex-col items-center justify-center px-3 sm:px-4 pb-[calc(env(safe-area-inset-bottom,0px)+0.75rem)] pt-1 shrink-0 z-30">
+        <div className="flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-full bg-[#16161a]/75 dark:bg-white/[0.08] backdrop-blur-3xl border border-white/15 shadow-[0_20px_60px_rgba(0,0,0,0.65),inset_0_1px_0.5px_rgba(255,255,255,0.28)] text-white flex-nowrap overflow-x-auto scrollbar-none max-w-[calc(100vw-24px)] justify-start sm:flex-wrap sm:overflow-visible sm:justify-center touch-pan-x">
           {/* Primary Markup Tools — Uniform h-8 w-8 Circular Controls */}
           <div className="flex items-center gap-0.5">
             {/* Tool 1: Con trỏ chọn & di chuyển (Select) */}

@@ -3882,12 +3882,9 @@ export const QuickNoteWindow: React.FC = () => {
         style={
           isMobileScreen
             ? {
-                left: 0,
-                right: 0,
-                bottom: 0,
-                top: 'max(0.5rem, env(safe-area-inset-top, 0px))',
+                inset: 0,
                 width: '100vw',
-                height: 'calc(100% - max(0.5rem, env(safe-area-inset-top, 0px)))',
+                height: '100dvh',
                 transformOrigin: 'bottom center',
               }
             : {
@@ -3901,7 +3898,7 @@ export const QuickNoteWindow: React.FC = () => {
         className={cn(
           "fixed z-[9990] bg-white/95 dark:bg-[#181822]/95 backdrop-blur-xl flex flex-col overflow-hidden font-sans select-none [transform:translateZ(0)]",
           isMobileScreen
-            ? "rounded-t-[28px] rounded-b-none border border-black/[0.08] dark:border-white/15 border-b-0 max-w-none max-h-none shadow-[0_-12px_40px_rgba(0,0,0,0.22)] pb-[env(safe-area-inset-bottom,0px)]"
+            ? "rounded-none border-0 max-w-none max-h-[100dvh] shadow-none pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)]"
             : cn(
                 "max-w-[calc(100vw-32px)] max-h-[calc(100vh-32px)]",
                 isCompactWindow

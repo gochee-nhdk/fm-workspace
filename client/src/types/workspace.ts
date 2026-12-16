@@ -45,9 +45,11 @@ export interface ActivityLogItem {
 
 export type DuplicateStrategy = 'skip' | 'update' | 'duplicate';
 
+export type ExcelTargetDataset = 'LINK' | 'ACCOUNT' | 'STORE' | 'NOTE' | 'TODO' | 'IGNORE';
+
 export interface SheetPreview {
   sheetName: string;
-  targetDataset: 'LINK' | 'ACCOUNT' | 'STORE' | 'IGNORE';
+  targetDataset: ExcelTargetDataset;
   totalRows: number;
   validCount: number;
   invalidCount: number;

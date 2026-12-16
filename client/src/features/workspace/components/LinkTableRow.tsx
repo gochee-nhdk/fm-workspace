@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef } from 'react';
 import {
   SFLine3Horizontal,
   SFStar,
@@ -49,13 +49,13 @@ export const LinkTableRow = React.memo<LinkTableRowProps>(({
   onEdit,
   onDelete,
 }) => {
-  const [canDrag, setCanDrag] = useState(false);
+  const dragHandlePressedRef = useRef(false);
 
   return (
     <tr
-      draggable={canDrag}
+      draggable={true}
       onDragStart={(e) => {
-        if (!canDrag) {
+        if (!dragHandlePressedRef.current) {
           e.preventDefault();
           return;
         }
@@ -65,7 +65,7 @@ export const LinkTableRow = React.memo<LinkTableRowProps>(({
       onDragLeave={(e) => onDragLeave(item.id, e)}
       onDrop={(e) => onDrop(item.id, e)}
       onDragEnd={() => {
-        setCanDrag(false);
+        dragHandlePressedRef.current = false;
         onDragEnd();
       }}
       className={`content-auto transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-200 ease-spring group relative ${
@@ -115,12 +115,13 @@ export const LinkTableRow = React.memo<LinkTableRowProps>(({
       <td className="px-4 py-3 font-semibold text-[#1d1d1f] dark:text-white min-w-[140px] max-w-[220px]">
         <div className="flex items-center gap-2 truncate">
           <span
-            onMouseDown={() => setCanDrag(true)}
-            onMouseUp={() => setCanDrag(false)}
-            onTouchStart={() => setCanDrag(true)}
-            onTouchEnd={() => setCanDrag(false)}
-            className="opacity-30 group-hover:opacity-60 hover:opacity-100 cursor-grab active:cursor-grabbing text-[#8e8e93] hover:text-[#0066cc] dark:hover:text-[#2997ff] transition-[transform,opacity,background-color,border-color,color,box-shadow] p-0.5 rounded touch-manipulation shrink-0"
-            title="Kéo thả để sắp xếp thứ tự tùy ý"
+            data-drag-handle="true"
+            onMouseDown={() => { dragHandlePressedRef.current = true; }}
+            onMouseUp={() => { dragHandlePressedRef.current = false; }}
+            onPointerDown={() => { dragHandlePressedRef.current = true; }}
+            onPointerUp={() => { dragHandlePressedRef.current = false; }}
+            className="opacity-40 group-hover:opacity-80 hover:opacity-100 cursor-grab active:cursor-grabbing text-[#8e8e93] hover:text-[#0066cc] dark:hover:text-[#2997ff] transition-[transform,opacity,background-color,border-color,color,box-shadow] p-1 rounded touch-none select-none shrink-0"
+            title="Kéo thả để sắp xếp thứ tự tùy ý (hoặc Alt + ↑ / ↓)"
           >
             <SFLine3Horizontal size={13} />
           </span>

@@ -13,7 +13,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { CloseButton } from '@/components/ui/close-button';
 import { AppleLiquidDialog } from '@/components/ui/AppleLiquidDialog';
-import { ImportPreviewResult, DuplicateStrategy } from '@/types/workspace';
+import { ImportPreviewResult, DuplicateStrategy, ExcelTargetDataset } from '@/types/workspace';
 import toast from 'react-hot-toast';
 
 interface ExcelImportModalProps {
@@ -102,7 +102,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
   };
 
   // Change target dataset for a sheet and dynamically re-analyze all rows
-  const handleSheetMappingChange = async (sheetIndex: number, newDataset: 'LINK' | 'ACCOUNT' | 'STORE' | 'IGNORE') => {
+  const handleSheetMappingChange = async (sheetIndex: number, newDataset: ExcelTargetDataset) => {
     if (!previewData || !selectedFile) return;
 
     try {
@@ -137,10 +137,14 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
       const result = await excelService.executeImport(previewData.sheets, duplicateStrategy);
 
       const totalImported =
-        result.importedLinks + result.importedAccounts + result.importedStores;
+        result.importedLinks +
+        result.importedAccounts +
+        result.importedStores +
+        result.importedNotes +
+        result.importedTodos;
 
       toast.success(
-        `Import thành công! Đã nạp ${totalImported} bản ghi (${result.importedLinks} links, ${result.importedAccounts} tài khoản, ${result.importedStores} cửa hàng).`
+        `Import thành công! Đã nạp ${totalImported} bản ghi (${result.importedLinks} links, ${result.importedAccounts} tài khoản, ${result.importedStores} cửa hàng, ${result.importedNotes} ghi chú, ${result.importedTodos} việc cần làm).`
       );
 
       onSuccess();
@@ -285,13 +289,15 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                           onChange={(e) =>
                             handleSheetMappingChange(
                               idx,
-                              e.target.value as 'LINK' | 'ACCOUNT' | 'STORE' | 'IGNORE'
+                              e.target.value as ExcelTargetDataset
                             )
                           }
                         >
                           <option value="LINK">Dataset: LINK (Liên kết)</option>
                           <option value="ACCOUNT">Dataset: ACCOUNT (Tài khoản)</option>
                           <option value="STORE">Dataset: DS CH (Cửa hàng)</option>
+                          <option value="NOTE">Dataset: GHI CHÚ (Quick Notes)</option>
+                          <option value="TODO">Dataset: VIỆC CẦN LÀM (To-Do)</option>
                           <option value="IGNORE">Bỏ qua (Không import)</option>
                         </select>
                       </div>

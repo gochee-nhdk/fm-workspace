@@ -81,7 +81,7 @@ export const ImageEditorHeader: React.FC<ImageEditorHeaderProps> = React.memo(
     const displayTitle = formatEditorTitle(imageName);
 
     return (
-      <header className="h-14 sm:h-16 grid grid-cols-3 items-center px-4 sm:px-6 border-b border-white/10 shrink-0 z-30">
+      <header className="h-14 sm:h-16 grid grid-cols-3 items-center px-3 sm:px-6 border-b border-white/10 shrink-0 z-30">
         <div className="flex items-center gap-2.5 min-w-0 justify-self-start">
           <div className="w-8 h-8 rounded-full bg-white/10 text-white flex items-center justify-center shrink-0">
             <SFPhoto size={16} />
@@ -175,7 +175,7 @@ export const ImageEditorHeader: React.FC<ImageEditorHeaderProps> = React.memo(
             type="button"
             onClick={onDownload}
             aria-label="Tải ảnh về máy"
-            className={cn('hidden sm:flex', HEADER_ACTION_BTN_CLASS, SPRING_HEADER_BTN)}
+            className={cn('flex', HEADER_ACTION_BTN_CLASS, SPRING_HEADER_BTN)}
             title="Tải ảnh về máy"
           >
             <SFArrowDownToLine size={15} />

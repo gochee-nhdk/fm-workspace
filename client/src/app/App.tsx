@@ -129,12 +129,11 @@ export default function App() {
       </Suspense>
       <Analytics />
       <Toaster
-          position="top-right"
+          position="bottom-center"
           gutter={6}
           containerClassName="apple-toaster-container"
           containerStyle={{
-            top: 76,
-            right: 24,
+            bottom: 'calc(env(safe-area-inset-bottom, 0px) + 20px)',
             zIndex: 99999,
           }}
           toastOptions={{

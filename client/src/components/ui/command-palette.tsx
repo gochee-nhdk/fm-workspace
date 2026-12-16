@@ -75,56 +75,25 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const [links, setLinks] = useState<LinkItem[]>([]);
   const [accounts, setAccounts] = useState<AccountItem[]>([]);
   const [stores, setStores] = useState<StoreItem[]>([]);
-  const [selectedIndex, setSelectedIndex] = useState<number>(-1);
+  const [selectedIndex, setSelectedIndex] = useState<number>(0);
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
 
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const hoverTimeoutRef = useRef<number | null>(null);
   const navigate = useNavigate();
   const theme = useUiStore((s) => s.theme);
   const isDarkTheme = resolveTheme(theme) === 'dark';
 
   const handleItemMouseEnter = (idx: number) => {
-    if (hoverTimeoutRef.current) {
-      clearTimeout(hoverTimeoutRef.current);
-      hoverTimeoutRef.current = null;
-    }
     setSelectedIndex(idx);
   };
-
-  const handleItemMouseLeave = () => {
-    if (hoverTimeoutRef.current) {
-      clearTimeout(hoverTimeoutRef.current);
-    }
-    hoverTimeoutRef.current = window.setTimeout(() => {
-      setSelectedIndex(-1);
-      hoverTimeoutRef.current = null;
-    }, 40);
-  };
-
-  const resetSelectionImmediate = () => {
-    if (hoverTimeoutRef.current) {
-      clearTimeout(hoverTimeoutRef.current);
-      hoverTimeoutRef.current = null;
-    }
-    setSelectedIndex(-1);
-  };
-
-  useEffect(() => {
-    return () => {
-      if (hoverTimeoutRef.current) {
-        clearTimeout(hoverTimeoutRef.current);
-      }
-    };
-  }, []);
 
   // Handle open data refresh & focus
   useEffect(() => {
     if (!isOpen) return;
     setQuery('');
     setActiveCategory('all');
-    setSelectedIndex(-1);
+    setSelectedIndex(0);
     dataService.getLinks().then(setLinks).catch(() => {});
     dataService.getAccounts().then(setAccounts).catch(() => {});
     dataService.getStores().then(setStores).catch(() => {});
@@ -151,21 +120,19 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     onClose();
   }, [isClosing, onClose]);
 
-  // Reset scroll and selection whenever query or category changes
-  useEffect(() => {
-    setSelectedIndex(-1);
-    listRef.current?.scrollTo({ top: 0 });
-  }, [query, activeCategory]);
-
-  const saveRecentTerm = (term: string) => {
+  const saveRecentTerm = useCallback((term: string) => {
     if (!term || term.trim().length < 2) return;
     try {
       const clean = term.trim();
-      const updated = [clean, ...recentSearches.filter((t) => t.toLowerCase() !== clean.toLowerCase())].slice(0, 5);
-      setRecentSearches(updated);
-      localStorage.setItem('fm_spotlight_recent', JSON.stringify(updated));
+      setRecentSearches((prev) => {
+        const updated = [clean, ...prev.filter((t) => t.toLowerCase() !== clean.toLowerCase())].slice(0, 5);
+        try {
+          localStorage.setItem('fm_spotlight_recent', JSON.stringify(updated));
+        } catch {}
+        return updated;
+      });
     } catch {}
-  };
+  }, []);
 
   const clearRecentSearches = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -466,6 +433,47 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     return { results: list, counts: countsObj };
   }, [query, activeCategory, links, accounts, stores, systemActions, navItems]);
 
+  // Reset scroll and highlight first item whenever query, category, or result count changes
+  useEffect(() => {
+    setSelectedIndex(results.length > 0 ? 0 : -1);
+    listRef.current?.scrollTo({ top: 0 });
+  }, [query, activeCategory, results.length]);
+
+  const handleExecute = useCallback(
+    (item: any) => {
+      if (query.trim()) {
+        saveRecentTerm(query.trim());
+      } else if (item.label) {
+        saveRecentTerm(item.label);
+      }
+
+      if (item.action) {
+        item.action();
+        return;
+      }
+
+      if (item.type === 'link') {
+        if (item.url && /^https?:\/\//i.test(item.url.trim())) {
+          window.open(item.url.trim(), '_blank', 'noopener,noreferrer');
+        } else {
+          navigate(`/?tab=links&q=${encodeURIComponent(item.label || '')}`);
+        }
+      } else if (item.type === 'account') {
+        navigate(`/?tab=accounts&q=${encodeURIComponent(item.label || '')}`);
+      } else if (item.type === 'store') {
+        if (item.mapsUrl && /^https?:\/\//i.test(item.mapsUrl.trim())) {
+          window.open(item.mapsUrl.trim(), '_blank', 'noopener,noreferrer');
+        } else {
+          navigate(`/?tab=stores&q=${encodeURIComponent(item.tag || item.label || '')}`);
+        }
+      } else if (item.type === 'nav') {
+        navigate(item.path);
+      }
+      handleClose();
+    },
+    [query, saveRecentTerm, navigate, handleClose]
+  );
+
   // Popular search suggestions
   const popularTags = ['FM09', 'POS', 'Bravo', 'Kho Hub', 'Google Drive', 'Excel'];
 
@@ -486,6 +494,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
         handleClose();
       } else if (e.key === 'Tab') {
         e.preventDefault();
@@ -500,10 +509,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         }
       } else if (e.key === 'ArrowDown') {
         e.preventDefault();
-        if (hoverTimeoutRef.current) {
-          clearTimeout(hoverTimeoutRef.current);
-          hoverTimeoutRef.current = null;
-        }
         setSelectedIndex((prev) => {
           if (results.length === 0) return -1;
           if (prev < 0) return 0;
@@ -511,32 +516,24 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         });
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
-        if (hoverTimeoutRef.current) {
-          clearTimeout(hoverTimeoutRef.current);
-          hoverTimeoutRef.current = null;
-        }
         setSelectedIndex((prev) => {
           if (results.length === 0) return -1;
           if (prev <= 0) return results.length - 1;
           return prev - 1;
         });
       } else if (e.key === 'Home') {
-        if (document.activeElement !== inputRef.current && results.length > 0) {
+        if (results.length > 0) {
           e.preventDefault();
           setSelectedIndex(0);
         }
       } else if (e.key === 'End') {
-        if (document.activeElement !== inputRef.current && results.length > 0) {
+        if (results.length > 0) {
           e.preventDefault();
           setSelectedIndex(results.length - 1);
         }
       } else if (e.key === 'Enter') {
         e.preventDefault();
-        if (hoverTimeoutRef.current) {
-          clearTimeout(hoverTimeoutRef.current);
-          hoverTimeoutRef.current = null;
-        }
-        const targetIdx = selectedIndex >= 0 ? selectedIndex : 0;
+        const targetIdx = selectedIndex >= 0 && selectedIndex < results.length ? selectedIndex : 0;
         if (results[targetIdx]) {
           handleExecute(results[targetIdx]);
         }
@@ -551,7 +548,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
     window.addEventListener('keydown', handleKeyDown, true);
     return () => window.removeEventListener('keydown', handleKeyDown, true);
-  }, [isOpen, isClosing, results, selectedIndex, activeCategory, handleClose]);
+  }, [isOpen, isClosing, results, selectedIndex, activeCategory, handleClose, handleExecute]);
 
   // Keep keyboard-selected result scrolled into view
   useEffect(() => {
@@ -560,42 +557,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     activeBtn?.scrollIntoView({ block: 'nearest' });
   }, [selectedIndex]);
 
-  const handleExecute = (item: any) => {
-    if (query.trim()) {
-      saveRecentTerm(query.trim());
-    } else if (item.label) {
-      saveRecentTerm(item.label);
-    }
-
-    if (item.action) {
-      item.action();
-      return;
-    }
-
-    if (item.type === 'link') {
-      if (item.url && /^https?:\/\//i.test(item.url.trim())) {
-        window.open(item.url.trim(), '_blank', 'noopener,noreferrer');
-      } else {
-        navigate(`/?tab=links&q=${encodeURIComponent(item.label || '')}`);
-      }
-    } else if (item.type === 'account') {
-      navigate(`/?tab=accounts&q=${encodeURIComponent(item.label || '')}`);
-    } else if (item.type === 'store') {
-      if (item.mapsUrl && /^https?:\/\//i.test(item.mapsUrl.trim())) {
-        window.open(item.mapsUrl.trim(), '_blank', 'noopener,noreferrer');
-      } else {
-        navigate(`/?tab=stores&q=${encodeURIComponent(item.tag || item.label || '')}`);
-      }
-    } else if (item.type === 'nav') {
-      navigate(item.path);
-    }
-    handleClose();
-  };
-
   if (!isMounted) return null;
 
   return createPortal(
-    <div className="fixed inset-0 z-[10000] flex items-start justify-center pt-[calc(env(safe-area-inset-top,0px)+1rem)] sm:pt-28 p-3 sm:p-4 pb-[env(safe-area-inset-bottom,0px)]">
+    <div className="fixed inset-0 z-[10000] flex items-start justify-center pt-[calc(env(safe-area-inset-top,0px)+0.75rem)] sm:pt-24 px-3 sm:px-4 pb-[env(safe-area-inset-bottom,0px)]">
       {/* Liquid Glass Dynamic Backdrop with Smooth Fade */}
       <div
         className={cn(
@@ -611,14 +576,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         aria-modal="true"
         aria-label="Tìm kiếm nhanh Spotlight"
         className={cn(
-          'relative w-full max-w-2xl sm:max-w-[720px] max-h-[calc(100dvh-2rem)] sm:max-h-[calc(100dvh-8rem)] bg-white/98 dark:bg-[#1e1e24]/98 rounded-[24px] shadow-[0_32px_90px_rgba(0,0,0,0.35),0_10px_30px_rgba(0,0,0,0.12),inset_0_1.5px_1px_rgba(255,255,255,1)] dark:shadow-[0_36px_100px_rgba(0,0,0,0.85),0_12px_36px_rgba(0,0,0,0.6),inset_0_1.5px_1px_rgba(255,255,255,0.15)] border border-black/10 dark:border-white/15 overflow-hidden z-10 flex flex-col',
+          'relative w-[calc(100vw-24px)] sm:w-full max-w-2xl sm:max-w-[720px] max-h-[calc(100dvh-1.5rem)] sm:max-h-[calc(100dvh-8rem)] bg-white/98 dark:bg-[#1e1e24]/98 rounded-[24px] shadow-[0_32px_90px_rgba(0,0,0,0.35),0_10px_30px_rgba(0,0,0,0.12),inset_0_1.5px_1px_rgba(255,255,255,1)] dark:shadow-[0_36px_100px_rgba(0,0,0,0.85),0_12px_36px_rgba(0,0,0,0.6),inset_0_1.5px_1px_rgba(255,255,255,0.15)] border border-black/10 dark:border-white/15 overflow-hidden z-10 flex flex-col',
           isClosing ? 'liquid-droplet-exit' : 'liquid-droplet-enter'
         )}
       >
         {/* Seamless Search Bar Header */}
         <div
-          onMouseEnter={resetSelectionImmediate}
-          className="flex items-center gap-3.5 px-5 py-4 border-b border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1e1e24]"
+          className="flex items-center gap-3 px-4 sm:px-5 py-3.5 sm:py-4 border-b border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1e1e24]"
         >
           <div className="w-8 h-8 rounded-xl bg-[#0071e3]/10 dark:bg-[#2997ff]/15 text-[#0066cc] dark:text-[#2997ff] flex items-center justify-center shrink-0">
             <SFMagnifyingglass size={16} />
@@ -641,30 +605,33 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             style={{ outline: 'none', boxShadow: 'none', border: 'none', caretColor: '#0071e3' }}
           />
 
-          {/* Right Controls: Result Count + Clear + Clean Close (X) Button */}
+          {/* Right Controls: Result Count + Clear text pill + Dedicated Close (X) Button */}
           <div className="flex items-center gap-1.5 shrink-0">
             {query && (
               <>
                 <span className="hidden sm:inline-flex px-2 py-0.5 text-[11px] font-medium rounded-full bg-black/5 dark:bg-white/10 text-[#76767b] dark:text-[#a1a1a6]">
                   {results.length} kết quả
                 </span>
-                <CloseButton
+                <button
+                  type="button"
                   onClick={() => {
                     setQuery('');
                     inputRef.current?.focus();
                   }}
-                  size="xs"
-                  label="Xoá nội dung"
-                  title="Xoá nội dung"
-                />
+                  className="px-2.5 py-1 rounded-full text-[11.5px] font-semibold bg-black/[0.05] dark:bg-white/10 hover:bg-black/[0.1] dark:hover:bg-white/15 text-[#555558] dark:text-[#d1d1d6] transition-colors cursor-pointer active:scale-95 touch-manipulation"
+                  aria-label="Xóa từ khóa tìm kiếm"
+                  title="Xóa từ khóa tìm kiếm"
+                >
+                  Xóa
+                </button>
               </>
             )}
 
-            {/* Dedicated Close Button */}
+            {/* Dedicated Modal Close Button */}
             <CloseButton
               onClick={handleClose}
               size="sm"
-              className="ml-1"
+              className="ml-0.5"
               title="Đóng tìm kiếm (Esc)"
             />
           </div>
@@ -725,12 +692,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         {/* Content Body */}
         <div
           ref={listRef}
-          onMouseLeave={handleItemMouseLeave}
           className="flex-1 min-h-0 max-h-[420px] sm:max-h-[460px] overflow-y-auto p-3 space-y-1 scroll-smooth"
         >
           {/* Quick Suggestions & Recent Searches (when query is empty) */}
           {!query && (
-            <div className="px-2 pt-1 pb-2 space-y-3" onMouseEnter={resetSelectionImmediate}>
+            <div className="px-2 pt-1 pb-2 space-y-3">
               {/* Recent Searches */}
               {recentSearches.length > 0 && (
                 <div>
@@ -791,7 +757,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           {/* Results Header when searching */}
           {query && (
             <div
-              onMouseEnter={resetSelectionImmediate}
               className="px-2 pt-1 pb-1 text-[11px] font-bold text-[#1d1d1f] dark:text-white uppercase tracking-wider flex items-center justify-between"
             >
               <span>
@@ -815,7 +780,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                     data-cp-index={idx}
                     onClick={() => handleExecute(item)}
                     onMouseEnter={() => handleItemMouseEnter(idx)}
-                    onMouseLeave={handleItemMouseLeave}
                     className={cn(
                       'w-full flex items-center gap-3 px-3 py-2 rounded-xl text-left active:scale-[0.985] transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ease-spring group cursor-pointer',
                       isSelected
@@ -902,7 +866,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
         {/* Footer Navigation Bar - Desktop Keyboard Shortcuts Only */}
         <div
-          onMouseEnter={resetSelectionImmediate}
           className="hidden sm:flex px-5 py-2.5 border-t border-black/[0.06] dark:border-white/10 bg-[#f5f5f7]/90 dark:bg-[#18181c]/90 items-center justify-between text-[11px] text-[#636366] dark:text-[#a1a1a6]"
         >
           <div className="flex items-center gap-2.5 flex-wrap">

@@ -134,38 +134,42 @@ export function useTableDragAndDrop(
   const handleDragOver = useCallback(
     (id: string, e: React.DragEvent) => {
       e.preventDefault();
-      if (!draggedId || draggedId === id) return;
+      const sourceId = draggedIdRef.current || draggedId;
+      if (!sourceId || sourceId === id) return;
+      e.dataTransfer.dropEffect = 'move';
       const rect = e.currentTarget.getBoundingClientRect();
       const isBottom = e.clientY > rect.top + rect.height / 2;
       const pos = isBottom ? 'bottom' : 'top';
-      if (dragOverId !== id || dropPosition !== pos) {
+      if (dragOverIdRef.current !== id || dropPositionRef.current !== pos) {
         dragOverIdRef.current = id;
         dropPositionRef.current = pos;
         setDragOverId(id);
         setDropPosition(pos);
       }
     },
-    [draggedId, dragOverId, dropPosition]
+    [draggedId]
   );
 
   const handleDragLeave = useCallback(
     (id: string, e: React.DragEvent) => {
       if (e.currentTarget.contains(e.relatedTarget as Node)) return;
-      if (dragOverId === id) {
+      if (dragOverIdRef.current === id) {
         dragOverIdRef.current = null;
         dropPositionRef.current = null;
         setDragOverId(null);
         setDropPosition(null);
       }
     },
-    [dragOverId]
+    []
   );
 
   const handleDrop = useCallback(
     (id: string, e: React.DragEvent) => {
       e.preventDefault();
-      if (draggedId && draggedId !== id && dropPosition) {
-        onReorder(activeTab, draggedId, id, dropPosition);
+      const sourceId = draggedIdRef.current || draggedId || e.dataTransfer.getData('text/plain');
+      const pos = dropPositionRef.current || dropPosition || 'bottom';
+      if (sourceId && sourceId !== id) {
+        onReorder(activeTab, sourceId, id, pos);
       }
       resetDragState();
     },
