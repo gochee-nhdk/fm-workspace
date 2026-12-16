@@ -73,10 +73,14 @@ const OVERALL_TIME_BUDGET_MS = 20000;
 const MAX_AI_ATTEMPTS = 3;
 const SAFE_MODEL_NAME_RE = /^[a-zA-Z0-9._-]{1,120}$/;
 
+const conversationInteractionsCache = new Map();
+const MAX_INTERACTIONS_CACHE_SIZE = 200;
+const INTERACTIONS_TTL_MS = 6 * 60 * 60 * 1000;
+
 const FALLBACK_STABLE_FLASH_MODELS = [
+  'gemini-4-hydrogen',
+  'gemini-3.5-flash-lite',
   'gemini-2.5-flash',
-  'gemini-2.0-flash',
-  'gemini-2.0-flash-lite',
 ];
 
 const EXCLUDED_GEMINI_MODEL_TOKENS = [
@@ -123,6 +127,7 @@ const extractImageTextSchema = z.object({
 const chatSchema = z.object({
   message: z.string().min(1, 'Tin nhắn không được để trống').max(50000),
   conversationId: z.string().max(120).optional(),
+  previousInteractionId: z.string().max(200).optional(),
   apiKeys: z.array(z.string().max(500)).max(20).optional(),
   apiKey: z.string().max(500).optional(),
 });
@@ -156,7 +161,8 @@ function isStableFlashGeminiModel(name) {
   if (!SAFE_MODEL_NAME_RE.test(clean)) return false;
   const lower = clean.toLowerCase();
   if (!lower.startsWith('gemini-')) return false;
-  if (!lower.includes('flash')) return false;
+  const isGen4Fast = /^gemini-4(?:\.\d+)?-(?:hydrogen|neon|carbon)(?:-|$)/.test(lower);
+  if (!isGen4Fast && !lower.includes('flash')) return false;
   for (const token of EXCLUDED_GEMINI_MODEL_TOKENS) {
     if (lower.includes(token)) return false;
   }
@@ -174,13 +180,25 @@ function sortGeminiModelsNewestFirst(models) {
     const vB = parseVer(b);
     if (vB !== vA) return vB - vA;
 
+    const getGen4Rank = (name) => {
+      const l = (name || '').toLowerCase();
+      if (l.includes('hydrogen')) return 0;
+      if (l.includes('neon')) return 1;
+      if (l.includes('carbon')) return 2;
+      return 3;
+    };
+    if (vA >= 4 && vB >= 4) {
+      const rA = getGen4Rank(a);
+      const rB = getGen4Rank(b);
+      if (rA !== rB) return rA - rB;
+    }
+
     const aIsLite = (a || '').toLowerCase().includes('lite') ? 1 : 0;
     const bIsLite = (b || '').toLowerCase().includes('lite') ? 1 : 0;
     if (aIsLite !== bIsLite) return aIsLite - bIsLite;
 
-    // Prefer canonical alias (e.g. gemini-2.5-flash) over dated/numbered revision (e.g. gemini-2.5-flash-001)
-    const aIsCanonical = /^gemini-\d+(?:\.\d+)?-flash(?:-lite)?$/i.test(a) ? 0 : 1;
-    const bIsCanonical = /^gemini-\d+(?:\.\d+)?-flash(?:-lite)?$/i.test(b) ? 0 : 1;
+    const aIsCanonical = /^gemini-\d+(?:\.\d+)?-(?:hydrogen|neon|carbon|flash(?:-lite)?)$/i.test(a) ? 0 : 1;
+    const bIsCanonical = /^gemini-\d+(?:\.\d+)?-(?:hydrogen|neon|carbon|flash(?:-lite)?)$/i.test(b) ? 0 : 1;
     if (aIsCanonical !== bIsCanonical) return aIsCanonical - bIsCanonical;
 
     return (a || '').localeCompare(b || '');
@@ -188,8 +206,20 @@ function sortGeminiModelsNewestFirst(models) {
 }
 
 function buildGeminiGenerationConfig(model, options = {}) {
-  const { temperature = 0.2, maxOutputTokens = 2048, responseMimeType } = options;
+  const { temperature = 0.2, maxOutputTokens = 2048, responseMimeType, thinkingLevel = 'low' } = options;
+  const isGen4Or35 = /^gemini-(?:4|3\.5)/i.test(model || '');
   const is25 = /^gemini-2\.5/i.test(model || '');
+  if (isGen4Or35) {
+    const effectiveTokens =
+      maxOutputTokens && maxOutputTokens <= 16
+        ? maxOutputTokens
+        : Math.max(maxOutputTokens || 2048, 4096);
+    return {
+      maxOutputTokens: effectiveTokens,
+      ...(responseMimeType ? { responseMimeType } : {}),
+      thinkingConfig: { thinkingLevel },
+    };
+  }
   return {
     temperature,
     ...(maxOutputTokens ? { maxOutputTokens } : {}),
@@ -1119,7 +1149,12 @@ async function handleAiRoute(req, res, pathname) {
       return sendError(res, 400, 'ValidationError', parseZodError(parsed.error));
     }
 
-    const { message, conversationId, apiKeys, apiKey } = parsed.data;
+    const { message, conversationId, previousInteractionId, apiKeys, apiKey } = parsed.data;
+    const convId = conversationId || `conv_${Date.now()}`;
+    const cachedConv = conversationInteractionsCache.get(convId);
+    const activePrevInteractionId =
+      previousInteractionId ||
+      (cachedConv && Date.now() - cachedConv.timestamp < INTERACTIONS_TTL_MS ? cachedConv.interactionId : undefined);
     const uniqueKeys = await resolveCandidateKeys(req, { apiKeys, apiKey });
     const geminiKeys = uniqueKeys.filter(
       (k) => k.startsWith('AIzaSy') || k.startsWith('AQ.') || (!k.startsWith('sk-') && k.length >= 20)
@@ -1151,6 +1186,66 @@ async function handleAiRoute(req, res, pathname) {
         }
         attempts++;
         try {
+          const systemPrompt =
+            'Bạn là Trợ lý AI Cấp cao chuyên trách Thu mua & Merchandising cho Farmers Market (Việt Nam). Hãy trả lời súc tích, chuyên nghiệp bằng tiếng Việt.';
+
+          // Tier 1: Interactions API (Stateful multi-turn via previous_interaction_id) for standard Gemini API keys
+          if (!isVertexExpressKey(validKey) && /^gemini-(?:4|3\.5|2\.5)/i.test(chatModel)) {
+            try {
+              const interRes = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'x-goog-api-key': validKey,
+                },
+                body: JSON.stringify({
+                  model: chatModel,
+                  input: message,
+                  system_instruction: systemPrompt,
+                  ...(activePrevInteractionId ? { previous_interaction_id: activePrevInteractionId } : {}),
+                  generation_config: {
+                    thinking_level: 'low',
+                    max_output_tokens: 4096,
+                  },
+                }),
+                signal: AbortSignal.timeout(Math.min(PER_ATTEMPT_TIMEOUT_MS, remaining)),
+              });
+              if (interRes.ok) {
+                const interData = await interRes.json();
+                const outputs = Array.isArray(interData?.outputs) ? interData.outputs : [];
+                const replyText = outputs
+                  .filter((o) => o && (o.type === 'text' || typeof o.text === 'string'))
+                  .map((o) => o.text || '')
+                  .join('')
+                  .trim();
+                if (replyText) {
+                  if (interData.id) {
+                    if (conversationInteractionsCache.size >= MAX_INTERACTIONS_CACHE_SIZE && !conversationInteractionsCache.has(convId)) {
+                      const oldest = conversationInteractionsCache.keys().next().value;
+                      if (oldest) conversationInteractionsCache.delete(oldest);
+                    }
+                    conversationInteractionsCache.set(convId, {
+                      interactionId: interData.id,
+                      timestamp: Date.now(),
+                    });
+                  }
+                  setCachedWorkingModel(validKey, chatModel);
+                  return res.status(200).json({
+                    success: true,
+                    response: replyText,
+                    model: chatModel,
+                    conversationId: convId,
+                    interactionId: interData.id || null,
+                    apiMode: 'interactions',
+                  });
+                }
+              }
+            } catch (_) {
+              // Fallback smoothly to generateContent below
+            }
+          }
+
+          // Tier 2: generateContent fallback
           const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(chatModel)}:generateContent`;
           const chatRes = await fetch(url, {
             method: 'POST',
@@ -1163,7 +1258,7 @@ async function handleAiRoute(req, res, pathname) {
               systemInstruction: {
                 parts: [
                   {
-                    text: 'Bạn là Trợ lý AI Cấp cao chuyên trách Thu mua & Merchandising cho Farmers Market (Việt Nam). Hãy trả lời súc tích, chuyên nghiệp bằng tiếng Việt.',
+                    text: systemPrompt,
                   },
                 ],
               },
@@ -1182,7 +1277,7 @@ async function handleAiRoute(req, res, pathname) {
               success: true,
               response: replyText,
               model: chatModel,
-              conversationId: conversationId || `conv_${Date.now()}`,
+              conversationId: convId,
             });
           } else {
             const errJson = await chatRes.json().catch(() => ({}));

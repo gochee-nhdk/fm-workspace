@@ -10,6 +10,7 @@ import {
   type GeminiKeyStatus,
   type AIProvider,
 } from './writingToolsService';
+import { FALLBACK_STABLE_FLASH_MODELS as FALLBACK_FLASH_MODELS } from './geminiModelRegistry';
 
 export interface KeyProbeResult {
   success: boolean;
@@ -27,7 +28,6 @@ export interface FeatureCapabilitySummary {
 }
 
 const PROBE_TIMEOUT_MS = 10_000;
-const FALLBACK_FLASH_MODELS = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.0-flash-lite'];
 const MAX_CONCURRENT_PROBES = 3;
 const AUTO_SCAN_STALE_MS = 2 * 60 * 1000; // 2 min on visibility return
 const QUOTA_COOLDOWN_MS = 60 * 1000; // 60s before re-probing 429

@@ -1,3 +1,4 @@
+import { sealLocalSecret, unsealLocalSecret } from './localSecretVault';
 import React from 'react';
 import axios, { AxiosError } from 'axios';
 import { noteService } from './noteService';
@@ -76,7 +77,9 @@ function getLocalSmtp(): StoredSmtpConfig | null {
   try {
     const raw = localStorage.getItem(LOCAL_SMTP_KEY);
     if (!raw) return null;
-    return JSON.parse(raw);
+    const unsealed = unsealLocalSecret(raw);
+    if (!unsealed) return null;
+    return JSON.parse(unsealed);
   } catch (_) {
     return null;
   }
@@ -84,7 +87,7 @@ function getLocalSmtp(): StoredSmtpConfig | null {
 
 function saveLocalSmtp(config: StoredSmtpConfig): void {
   try {
-    localStorage.setItem(LOCAL_SMTP_KEY, JSON.stringify(config));
+    localStorage.setItem(LOCAL_SMTP_KEY, sealLocalSecret(JSON.stringify(config)));
   } catch (_) {}
 }
 

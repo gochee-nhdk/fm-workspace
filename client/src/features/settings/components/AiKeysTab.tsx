@@ -109,7 +109,6 @@ export const AiKeysTab: React.FC = React.memo(() => {
     setIsAddingKey(true);
     try {
       const newItem = addGeminiKey(key);
-      setStoredGeminiKey(key);
       setGeminiKeys(getGeminiKeysPool());
       setNewKeyInput('');
       toast.success(`Đã thêm ${newItem.name} — Đang kiểm tra trạng thái thực tế...`);

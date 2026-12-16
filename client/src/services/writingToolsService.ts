@@ -1,4 +1,11 @@
 import { api } from '@/lib/api';
+import {
+  FALLBACK_STABLE_FLASH_MODELS,
+  isStableFlashGeminiModel,
+  sortGeminiModelsNewestFirst,
+  buildGeminiGenerationConfig,
+} from './geminiModelRegistry';
+import { sealLocalSecret, unsealLocalSecret } from './localSecretVault';
 
 export type WritingToolAction =
   | 'summarize'
@@ -178,6 +185,12 @@ export const sanitizeAiWritingOutput = (rawText: string): string => {
 };
 
 export const detectProvider = (key: string): AIProvider => {
+  const clean = (key || '').trim();
+  if (!clean) return 'gemini';
+  if (clean.startsWith('sk-ant-')) return 'claude';
+  if (clean.startsWith('sk-proj-')) return 'openai';
+  if (clean.startsWith('sk-deepseek-') || clean.startsWith('sk-')) return 'deepseek';
+  if (clean.startsWith('AIza') || clean.startsWith('AQ.')) return 'gemini';
   return 'gemini';
 };
 
@@ -185,24 +198,29 @@ export const getStoredGeminiKey = (): string => {
   const pool = getGeminiKeysPool();
   const activePrimary = pool.find((k) => k.isActive && k.key.trim().length > 0 && !k.key.includes('••••'));
   if (activePrimary) return activePrimary.key.trim();
-  const rawSingle = localStorage.getItem(GEMINI_KEY_STORAGE) || localStorage.getItem('gemini_api_key') || '';
+  const rawSingle =
+    unsealLocalSecret(localStorage.getItem(GEMINI_KEY_STORAGE)) ||
+    unsealLocalSecret(localStorage.getItem('gemini_api_key')) ||
+    '';
   if (rawSingle && !rawSingle.includes('••••')) return rawSingle.trim();
   return '';
 };
 
 export const setStoredGeminiKey = (key: string): void => {
   const trimmed = key.trim();
-  localStorage.setItem(GEMINI_KEY_STORAGE, trimmed);
+  if (!trimmed) return;
+  localStorage.setItem(GEMINI_KEY_STORAGE, sealLocalSecret(trimmed));
   const pool = getGeminiKeysPool();
   if (pool.length === 0) {
-    if (trimmed) {
-      addGeminiKey(trimmed, 'Khóa chính (Mặc định)');
-    }
-  } else {
-    // Update first key or add
-    pool[0].key = trimmed;
-    saveGeminiKeysPool(pool);
+    addGeminiKey(trimmed, 'Khóa chính (Mặc định)');
+    return;
   }
+  const existing = pool.find((k) => k.key === trimmed);
+  if (existing) {
+    saveGeminiKeysPool(pool);
+    return;
+  }
+  addGeminiKey(trimmed);
 };
 
 /**
@@ -212,7 +230,8 @@ export const getGeminiKeysPool = (): GeminiKeyItem[] => {
   try {
     const raw = localStorage.getItem(GEMINI_KEYS_POOL_STORAGE);
     if (raw) {
-      const parsed = JSON.parse(raw);
+      const unsealed = unsealLocalSecret(raw);
+      const parsed = JSON.parse(unsealed);
       if (Array.isArray(parsed) && parsed.length > 0) {
         return parsed;
       }
@@ -220,13 +239,14 @@ export const getGeminiKeysPool = (): GeminiKeyItem[] => {
   } catch (_) {}
 
   // Auto-migration from legacy single key
-  const legacyKey = localStorage.getItem(GEMINI_KEY_STORAGE);
+  const legacyKey = unsealLocalSecret(localStorage.getItem(GEMINI_KEY_STORAGE));
   if (legacyKey && legacyKey.trim()) {
     const initialPool: GeminiKeyItem[] = [
       {
         id: 'key_primary',
         name: 'Khóa chính (Mặc định)',
         key: legacyKey.trim(),
+        provider: detectProvider(legacyKey.trim()),
         isActive: true,
         status: 'unchecked',
       },
@@ -243,12 +263,12 @@ export const getGeminiKeysPool = (): GeminiKeyItem[] => {
  */
 export const saveGeminiKeysPool = (pool: GeminiKeyItem[]): void => {
   try {
-    localStorage.setItem(GEMINI_KEYS_POOL_STORAGE, JSON.stringify(pool));
+    localStorage.setItem(GEMINI_KEYS_POOL_STORAGE, sealLocalSecret(JSON.stringify(pool)));
     const activePrimary = pool.find((k) => k.isActive && k.key.trim().length > 0 && !k.key.includes('••••'));
     if (activePrimary) {
-      localStorage.setItem(GEMINI_KEY_STORAGE, activePrimary.key.trim());
+      localStorage.setItem(GEMINI_KEY_STORAGE, sealLocalSecret(activePrimary.key.trim()));
     } else if (pool.length > 0 && pool[0].key.trim() && !pool[0].key.includes('••••')) {
-      localStorage.setItem(GEMINI_KEY_STORAGE, pool[0].key.trim());
+      localStorage.setItem(GEMINI_KEY_STORAGE, sealLocalSecret(pool[0].key.trim()));
     }
   } catch (_) {}
   if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
@@ -525,38 +545,7 @@ const callBackendWritingTool = async (
   }
 };
 
-const EXCLUDED_GEMINI_MODEL_TOKENS = [
-  'preview',
-  'exp',
-  'thinking',
-  'pro',
-  'tts',
-  'image',
-  'live',
-  'embedding',
-  'robotics',
-  'computer-use',
-];
-
-const FALLBACK_STABLE_FLASH_MODELS = [
-  'gemini-2.5-flash',
-  'gemini-2.0-flash',
-  'gemini-2.0-flash-lite',
-];
-
-/**
- * Chỉ chấp nhận các mô hình Gemini Flash ổn định (gemini-2.5-flash, gemini-2.0-flash, *-flash-lite).
- * Loại bỏ preview, exp, thinking, pro, tts, image, live, embedding, robotics, computer-use.
- */
-export const isStableFlashGeminiModel = (name: string): boolean => {
-  if (!name || typeof name !== 'string') return false;
-  const clean = name.trim();
-  if (!/^[a-zA-Z0-9._-]{1,120}$/.test(clean)) return false;
-  const lower = clean.toLowerCase();
-  if (!lower.startsWith('gemini-')) return false;
-  if (!lower.includes('flash')) return false;
-  return !EXCLUDED_GEMINI_MODEL_TOKENS.some((token) => lower.includes(token));
-};
+export { isStableFlashGeminiModel, sortGeminiModelsNewestFirst, buildGeminiGenerationConfig };
 
 /**
  * Trích xuất văn bản thuần từ phản hồi Gemini candidates, bỏ qua hoàn toàn các thought parts.
@@ -571,48 +560,7 @@ export const extractGeminiCandidateText = (data: any): string => {
     .trim();
 };
 
-const buildGeminiGenerationConfig = (
-  model: string,
-  options: { temperature?: number; maxOutputTokens?: number; responseMimeType?: string } = {}
-) => {
-  const { temperature = 0.2, maxOutputTokens = 2048, responseMimeType } = options;
-  const is25 = /^gemini-2\.5/i.test(model || '');
-  return {
-    temperature,
-    ...(maxOutputTokens ? { maxOutputTokens } : {}),
-    ...(responseMimeType ? { responseMimeType } : {}),
-    ...(is25 ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
-  };
-};
 
-/**
- * Lọc các mô hình Gemini Flash ổn định và sắp xếp theo phiên bản mới nhất trước (2.5 > 2.0 > 1.5, non-lite trước lite).
- */
-export const sortGeminiModelsNewestFirst = (models: string[]): string[] => {
-  const stable = Array.from(new Set((models || []).filter(isStableFlashGeminiModel)));
-  return stable.sort((a, b) => {
-    const extractVersion = (name: string): number => {
-      const match = name.match(/gemini-(\d+(?:\.\d+)?)/i) || name.match(/(\d+(?:\.\d+)?)/);
-      return match ? parseFloat(match[1]) : 0;
-    };
-    const verA = extractVersion(a);
-    const verB = extractVersion(b);
-    if (verB !== verA) {
-      return verB - verA;
-    }
-    const aIsLite = a.toLowerCase().includes('lite') ? 1 : 0;
-    const bIsLite = b.toLowerCase().includes('lite') ? 1 : 0;
-    if (aIsLite !== bIsLite) {
-      return aIsLite - bIsLite;
-    }
-    const aIsCanonical = /^gemini-\d+(?:\.\d+)?-flash(?:-lite)?$/i.test(a) ? 0 : 1;
-    const bIsCanonical = /^gemini-\d+(?:\.\d+)?-flash(?:-lite)?$/i.test(b) ? 0 : 1;
-    if (aIsCanonical !== bIsCanonical) {
-      return aIsCanonical - bIsCanonical;
-    }
-    return a.localeCompare(b);
-  });
-};
 
 const dynamicModelCache = new Map<string, { models: string[]; timestamp: number }>();
 
@@ -759,7 +707,9 @@ export const testGeminiApiKey = async (
 
   // 1. Kiểm tra xác thực tức thì qua endpoint ListModels của Google (Zero RPM quota consumed)
   try {
-    const listRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${cleanKey}`);
+    const listRes = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
+      headers: { 'x-goog-api-key': cleanKey },
+    });
     if (listRes.ok) {
       const data = await listRes.json();
       const models: any[] = data.models || [];
@@ -772,7 +722,7 @@ export const testGeminiApiKey = async (
         ? sortGeminiModelsNewestFirst(supported)
         : [...FALLBACK_STABLE_FLASH_MODELS];
 
-      const bestModel = sorted[0] || 'gemini-2.5-flash';
+      const bestModel = sorted[0] || 'gemini-4-hydrogen';
       try {
         localStorage.setItem('gemini_preferred_model', bestModel);
       } catch (_) {}
@@ -806,15 +756,19 @@ export const testGeminiApiKey = async (
     // Nếu gặp lỗi mạng / CORS thì chuyển sang bước 2 ping trực tiếp
   }
 
-  // 2. Ping trực tiếp mô hình gemini-2.0-flash (chuẩn GA) nếu bước 1 không phản hồi
+  // 2. Ping trực tiếp mô hình Gemini thế hệ mới (x-goog-api-key header, không gắn ?key= lên URL)
   try {
-    const pingUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${cleanKey}`;
+    const fallbackPingModel = FALLBACK_STABLE_FLASH_MODELS[0] || 'gemini-4-hydrogen';
+    const pingUrl = `https://generativelanguage.googleapis.com/v1beta/models/${fallbackPingModel}:generateContent`;
     const res = await fetch(pingUrl, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': cleanKey,
+      },
       body: JSON.stringify({
         contents: [{ parts: [{ text: 'OK' }] }],
-        generationConfig: { maxOutputTokens: 5 },
+        generationConfig: buildGeminiGenerationConfig(fallbackPingModel, { maxOutputTokens: 5 }),
       }),
     });
 
@@ -822,8 +776,8 @@ export const testGeminiApiKey = async (
       return {
         success: true,
         isQuota: false,
-        message: 'Khóa API hoạt động chính xác! (Mô hình: gemini-2.0-flash)',
-        model: 'gemini-2.0-flash',
+        message: `Khóa API hoạt động chính xác! (Mô hình: ${fallbackPingModel})`,
+        model: fallbackPingModel,
       };
     }
 
@@ -1924,10 +1878,13 @@ export const refineOcrLinesWithAi = async (
       for (const model of models) {
         if (signal?.aborted) return null;
         try {
-          const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
           const res = await fetch(url, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': apiKey,
+            },
             body: JSON.stringify({
               systemInstruction: { parts: [{ text: systemInstruction }] },
               contents: [{ parts: [{ text: prompt }] }],

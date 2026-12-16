@@ -246,6 +246,58 @@ function isPrivateOrReservedIPv4Octets(a, b, c, d) {
   return false;
 }
 
+function expandIPv6(ip) {
+  const withoutZone = ip.split('%')[0].toLowerCase();
+  if (!withoutZone || !withoutZone.includes(':')) return null;
+
+  let working = withoutZone;
+  const lastColon = working.lastIndexOf(':');
+  const tail = working.slice(lastColon + 1);
+  if (tail.includes('.')) {
+    if (!net.isIPv4(tail)) return null;
+    const octets = tail.split('.').map(Number);
+    const high = ((octets[0] << 8) | octets[1]).toString(16);
+    const low = ((octets[2] << 8) | octets[3]).toString(16);
+    working = `${working.slice(0, lastColon)}:${high}:${low}`;
+  }
+
+  const doubleColonParts = working.split('::');
+  if (doubleColonParts.length > 2) return null;
+
+  const left = doubleColonParts[0] ? doubleColonParts[0].split(':') : [];
+  const right = doubleColonParts.length === 2 && doubleColonParts[1] ? doubleColonParts[1].split(':') : [];
+
+  let groups;
+  if (doubleColonParts.length === 2) {
+    const missing = 8 - (left.length + right.length);
+    if (missing < 1) return null;
+    groups = [...left, ...Array(missing).fill('0'), ...right];
+  } else {
+    if (left.length !== 8) return null;
+    groups = left;
+  }
+
+  const nums = [];
+  for (const g of groups) {
+    if (!/^[0-9a-f]{1,4}$/.test(g)) return null;
+    nums.push(parseInt(g, 16));
+  }
+  return nums;
+}
+
+function isAlternativeIpNotation(host) {
+  const clean = String(host || '').trim().toLowerCase().replace(/\.+$/, '');
+  if (!clean) return false;
+  if (/^(0x[0-9a-f]+|\d+)$/.test(clean)) return true;
+  const parts = clean.split('.');
+  if (parts.length >= 2 && parts.length <= 4 && parts.every((p) => /^(0x[0-9a-f]+|\d+)$/.test(p))) {
+    const isStandardDecimalIPv4 =
+      parts.length === 4 && parts.every((p) => /^(0|[1-9]\d{0,2})$/.test(p) && Number(p) <= 255);
+    if (!isStandardDecimalIPv4) return true;
+  }
+  return false;
+}
+
 function isPrivateOrReservedIp(ip) {
   if (!ip || typeof ip !== 'string') return true;
   const cleaned = ip.trim().toLowerCase().replace(/^\[|\]$/g, '');
@@ -255,23 +307,32 @@ function isPrivateOrReservedIp(ip) {
   }
   const withoutZone = cleaned.split('%')[0];
   if (net.isIPv6(withoutZone)) {
-    if (withoutZone === '::' || withoutZone === '::1') return true;
-    if (
-      withoutZone.startsWith('fc') ||
-      withoutZone.startsWith('fd') ||
-      withoutZone.startsWith('fe8') ||
-      withoutZone.startsWith('fe9') ||
-      withoutZone.startsWith('fea') ||
-      withoutZone.startsWith('feb') ||
-      withoutZone.startsWith('ff')
-    ) {
-      return true;
+    const g = expandIPv6(withoutZone);
+    if (!g) return true;
+
+    const allZeroFirst5 = g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0;
+    if (allZeroFirst5 && g[5] === 0 && g[6] === 0 && g[7] === 0) return true;
+    if (allZeroFirst5 && g[5] === 0 && g[6] === 0 && g[7] === 1) return true;
+    if (allZeroFirst5 && g[5] === 0xffff) {
+      return isPrivateOrReservedIPv4Octets(g[6] >> 8, g[6] & 0xff, g[7] >> 8, g[7] & 0xff);
     }
-    const v4Match = withoutZone.match(/::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-    if (v4Match && net.isIPv4(v4Match[1])) {
-      const [a, b, c, d] = v4Match[1].split('.').map(Number);
-      return isPrivateOrReservedIPv4Octets(a, b, c, d);
+    if (allZeroFirst5 && g[5] === 0) {
+      return isPrivateOrReservedIPv4Octets(g[6] >> 8, g[6] & 0xff, g[7] >> 8, g[7] & 0xff);
     }
+    if (g[0] === 0x0064 && g[1] === 0xff9b) {
+      if (g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0) {
+        return isPrivateOrReservedIPv4Octets(g[6] >> 8, g[6] & 0xff, g[7] >> 8, g[7] & 0xff);
+      }
+      if (g[2] === 0x0001) return true;
+    }
+    if (g[0] === 0x2002) {
+      if (isPrivateOrReservedIPv4Octets(g[1] >> 8, g[1] & 0xff, g[2] >> 8, g[2] & 0xff)) return true;
+    }
+    if ((g[0] & 0xfe00) === 0xfc00) return true;
+    if ((g[0] & 0xffc0) === 0xfe80 || (g[0] & 0xffc0) === 0xfec0) return true;
+    if ((g[0] & 0xff00) === 0xff00) return true;
+    if (g[0] === 0x0100 && g[1] === 0 && g[2] === 0 && g[3] === 0) return true;
+    if (g[0] === 0x2001 && g[1] === 0x0db8) return true;
     return false;
   }
   return true;
@@ -293,6 +354,9 @@ async function assertSafeSmtpHost(host) {
     normalized.endsWith('.arpa')
   ) {
     return { safe: false, reason: 'Máy chủ SMTP không hợp lệ hoặc thuộc mạng nội bộ.' };
+  }
+  if (isAlternativeIpNotation(normalized)) {
+    return { safe: false, reason: 'Không cho phép định dạng địa chỉ IP rút gọn/bát phân/thập lục phân.' };
   }
   if (net.isIP(normalized)) {
     if (isPrivateOrReservedIp(normalized)) {
