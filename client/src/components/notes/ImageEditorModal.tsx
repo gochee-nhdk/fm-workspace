@@ -1960,7 +1960,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                 </div>
 
                 {/* Bold & Italic */}
-                <div className="flex items-center gap-0.5 pr-1.5 border-r border-white/12">
+                <div className="flex items-center gap-1 pr-1.5 border-r border-white/12">
                   <button
                     type="button"
                     onClick={handleToggleBold}
@@ -1971,8 +1971,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                       'w-7 h-7 rounded-full flex items-center justify-center',
                       SPRING_ICON_BTN,
                       isBold
-                        ? 'bg-[#0A84FF]/28 text-[#60A5FA] ring-1 ring-[#0A84FF]/45'
-                        : 'text-white/75 hover:text-white hover:bg-white/12'
+                        ? 'bg-white/22 text-white shadow-2xs'
+                        : 'text-white/65 hover:text-white hover:bg-white/10'
                     )}
                   >
                     <SFBold size={12} />
@@ -1987,8 +1987,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                       'w-7 h-7 rounded-full flex items-center justify-center',
                       SPRING_ICON_BTN,
                       isItalic
-                        ? 'bg-[#0A84FF]/28 text-[#60A5FA] ring-1 ring-[#0A84FF]/45'
-                        : 'text-white/75 hover:text-white hover:bg-white/12'
+                        ? 'bg-white/22 text-white shadow-2xs'
+                        : 'text-white/65 hover:text-white hover:bg-white/10'
                     )}
                   >
                     <SFItalic size={12} />
@@ -2582,127 +2582,86 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                   </div>
                 </button>
 
-                {/* Apple Dark Pro Studio Color Popover */}
+                {/* Apple Minimalist Dark Studio Color Popover (No redundant headers/labels) */}
                 {colorPickerPresence.shouldRender && (
                   <div className="absolute bottom-full mb-3 left-1/2 -translate-x-1/2 z-50">
                     <div
                       className={cn(
-                        "w-[288px] rounded-[22px] bg-[#16161b]/95 backdrop-blur-3xl border border-white/15 shadow-[0_28px_72px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.18)] p-4 text-white select-none",
+                        "w-[264px] rounded-[20px] bg-[#16161b]/95 backdrop-blur-3xl border border-white/15 shadow-[0_24px_64px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.18)] p-3 space-y-2.5 text-white select-none",
                         colorPickerPresence.isExiting ? "apple-picker-close-up" : "apple-picker-open-up"
                       )}
                     >
-                      <div className="flex items-center justify-between pb-3 mb-3.5 border-b border-white/10">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <span
-                            className="w-4 h-4 rounded-full border border-white/30 shadow-[0_0_12px_rgba(255,255,255,0.22)] shrink-0"
-                            style={{ backgroundColor: selectedColor }}
-                          />
-                          <div className="flex flex-col leading-tight min-w-0">
-                            <span className="text-[13px] font-semibold tracking-tight text-white">
-                              Bảng màu
-                            </span>
-                            <span className="text-[10.5px] font-mono text-white/45 uppercase tracking-wider">
-                              {selectedColor.toUpperCase()}
-                            </span>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setIsColorPickerOpen(false)}
-                          aria-label="Đóng bảng màu"
-                          title="Đóng"
-                          className={cn(
-                            "w-7 h-7 rounded-full flex items-center justify-center bg-white/[0.06] text-white/60 hover:text-white hover:bg-white/[0.14]",
-                            SPRING_ICON_BTN
-                          )}
+                      {/* Row 1: 9 Quick Swatches */}
+                      <div className="grid grid-cols-9 gap-1.5 py-0.5">
+                        {PRESET_COLORS.map((col) => {
+                          const isSelected = selectedColor.toLowerCase() === col.hex.toLowerCase();
+                          return (
+                            <button
+                              key={col.hex}
+                              type="button"
+                              onClick={() => handleColorChange(col.hex)}
+                              aria-label={`Chọn màu ${col.name}`}
+                              aria-pressed={isSelected}
+                              className={cn(
+                                "w-5.5 h-5.5 rounded-full relative flex items-center justify-center border",
+                                SPRING_SWATCH_BTN,
+                                isSelected
+                                  ? "scale-110 border-white/90 ring-2 ring-[#0A84FF] ring-offset-2 ring-offset-[#16161b] shadow-[0_0_10px_rgba(10,132,255,0.5)]"
+                                  : "border-white/20 hover:scale-110 hover:border-white/55"
+                              )}
+                              style={{ backgroundColor: col.hex }}
+                              title={col.name}
+                            />
+                          );
+                        })}
+                      </div>
+
+                      {/* Row 2: Compact Spectrum Swatch + HEX Input + Eyedropper Icon */}
+                      <div className="flex items-center gap-1.5 pt-2.5 border-t border-white/10">
+                        <label
+                          className="w-8 h-8 rounded-[10px] overflow-hidden border border-white/20 shrink-0 cursor-pointer shadow-[inset_0_1px_1px_rgba(255,255,255,0.25)] block touch-manipulation transition-transform duration-200 ease-spring hover:scale-[1.05] active:scale-[0.94]"
+                          title="Chọn màu quang phổ"
                         >
-                          <SFXmark size={11} />
-                        </button>
-                      </div>
-
-                      {/* Quick Swatches Grid (9 standard colors) */}
-                      <div className="space-y-2.5 mb-3.5">
-                        <span className="text-[10.5px] uppercase tracking-[0.06em] text-white/50 font-semibold block">
-                          Màu sắc tiêu chuẩn
-                        </span>
-                        <div className="grid grid-cols-9 gap-1.5 py-0.5">
-                          {PRESET_COLORS.map((col) => {
-                            const isSelected = selectedColor.toLowerCase() === col.hex.toLowerCase();
-                            return (
-                              <button
-                                key={col.hex}
-                                type="button"
-                                onClick={() => handleColorChange(col.hex)}
-                                aria-label={`Chọn màu ${col.name}`}
-                                aria-pressed={isSelected}
-                                className={cn(
-                                  "w-6 h-6 rounded-full relative flex items-center justify-center border",
-                                  SPRING_SWATCH_BTN,
-                                  isSelected
-                                    ? "scale-110 border-white/90 ring-2 ring-[#0A84FF] ring-offset-2 ring-offset-[#16161b] shadow-[0_0_12px_rgba(10,132,255,0.5)]"
-                                    : "border-white/20 hover:scale-110 hover:border-white/55"
-                                )}
-                                style={{ backgroundColor: col.hex }}
-                                title={col.name}
-                              />
-                            );
-                          })}
+                          <input
+                            type="color"
+                            aria-label="Chọn màu từ dải quang phổ"
+                            value={/^#[0-9A-Fa-f]{6}$/.test(selectedColor) ? selectedColor : '#EF4444'}
+                            onChange={(e) => handleColorChange(e.target.value.toUpperCase())}
+                            className="w-full h-full p-0 border-0 bg-transparent cursor-pointer [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:border-0"
+                          />
+                        </label>
+                        <div className="flex-1 flex items-center gap-1 h-8 px-2.5 rounded-[10px] bg-white/[0.07] border border-white/12 focus-within:border-[#0A84FF] focus-within:bg-white/[0.1] focus-within:ring-2 focus-within:ring-[#0A84FF]/30 transition-all">
+                          <span className="text-[11.5px] font-mono font-semibold text-white/40 select-none">
+                            #
+                          </span>
+                          <input
+                            type="text"
+                            aria-label="Mã màu HEX"
+                            maxLength={6}
+                            value={customHexInput.replace('#', '').toUpperCase()}
+                            onChange={(e) => {
+                              const cleaned = e.target.value.replace(/[^0-9A-Fa-f]/g, '').toUpperCase().slice(0, 6);
+                              const val = '#' + cleaned;
+                              setCustomHexInput(val);
+                              if (cleaned.length === 6) {
+                                handleColorChange(val);
+                              } else if (cleaned.length === 3) {
+                                const expanded =
+                                  '#' +
+                                  cleaned[0] +
+                                  cleaned[0] +
+                                  cleaned[1] +
+                                  cleaned[1] +
+                                  cleaned[2] +
+                                  cleaned[2];
+                                handleColorChange(expanded);
+                              }
+                            }}
+                            onBlur={() => setCustomHexInput(selectedColor.toUpperCase())}
+                            className="w-full p-0 border-0 ring-0 focus:ring-0 focus:border-0 focus:outline-none shadow-none bg-transparent text-[12.5px] font-mono uppercase tracking-wider text-white placeholder:text-white/30"
+                            placeholder="EF4444"
+                          />
                         </div>
-                      </div>
-
-                      {/* Native Full Spectrum Gradient Picker & Unified Single-Border HEX Input */}
-                      <div className="flex flex-col gap-2.5 pt-3 border-t border-white/10">
-                        <span className="text-[10.5px] uppercase tracking-[0.06em] text-white/50 font-semibold block">
-                          Tùy biến quang phổ & HEX
-                        </span>
-                        <div className="flex items-center gap-2">
-                          <label
-                            className="w-10 h-10 rounded-xl overflow-hidden border border-white/20 shrink-0 cursor-pointer shadow-[inset_0_1px_1px_rgba(255,255,255,0.25)] block touch-manipulation transition-transform duration-200 ease-spring hover:scale-[1.04] active:scale-[0.94]"
-                            title="Nhấp để mở bảng màu gradient tự do"
-                          >
-                            <input
-                              type="color"
-                              aria-label="Chọn màu từ dải quang phổ"
-                              value={/^#[0-9A-Fa-f]{6}$/.test(selectedColor) ? selectedColor : '#EF4444'}
-                              onChange={(e) => handleColorChange(e.target.value.toUpperCase())}
-                              className="w-full h-full p-0 border-0 bg-transparent cursor-pointer [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:border-0"
-                            />
-                          </label>
-                          <div className="flex-1 flex items-center gap-1.5 h-10 px-3 rounded-xl bg-white/[0.07] border border-white/12 focus-within:border-[#0A84FF] focus-within:bg-white/[0.1] focus-within:ring-2 focus-within:ring-[#0A84FF]/30 transition-all">
-                            <span className="text-[12px] font-mono font-semibold text-white/45 select-none">
-                              #
-                            </span>
-                            <input
-                              type="text"
-                              aria-label="Mã màu HEX"
-                              maxLength={6}
-                              value={customHexInput.replace('#', '').toUpperCase()}
-                              onChange={(e) => {
-                                const cleaned = e.target.value.replace(/[^0-9A-Fa-f]/g, '').toUpperCase().slice(0, 6);
-                                const val = '#' + cleaned;
-                                setCustomHexInput(val);
-                                if (cleaned.length === 6) {
-                                  handleColorChange(val);
-                                } else if (cleaned.length === 3) {
-                                  const expanded =
-                                    '#' +
-                                    cleaned[0] +
-                                    cleaned[0] +
-                                    cleaned[1] +
-                                    cleaned[1] +
-                                    cleaned[2] +
-                                    cleaned[2];
-                                  handleColorChange(expanded);
-                                }
-                              }}
-                              onBlur={() => setCustomHexInput(selectedColor.toUpperCase())}
-                              className="w-full p-0 border-0 ring-0 focus:ring-0 focus:border-0 focus:outline-none shadow-none bg-transparent text-[13px] font-mono uppercase tracking-wider text-white placeholder:text-white/30"
-                              placeholder="EF4444"
-                            />
-                          </div>
-                        </div>
-
-                        {/* EyeDropper Pipette Tool — ONLY rendered when browser supports EyeDropper API */}
                         {supportsEyeDropper && (
                           <button
                             type="button"
@@ -2718,14 +2677,14 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                                 // User cancelled eyedropper
                               }
                             }}
-                            aria-label="Hút màu từ ảnh hoặc màn hình"
+                            aria-label="Hút màu từ màn hình"
                             className={cn(
-                              "w-full h-9 flex items-center justify-center gap-2 px-3 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] border border-white/12 text-[12px] font-medium text-white/95 touch-manipulation transition-[transform,background-color,border-color,box-shadow] duration-200 ease-spring hover:scale-[1.01] active:scale-[0.97] cursor-pointer"
+                              "w-8 h-8 rounded-[10px] flex items-center justify-center shrink-0 bg-white/[0.08] hover:bg-white/[0.16] border border-white/12 text-[#38BDF8]",
+                              SPRING_ICON_BTN
                             )}
-                            title="Bút hút màu từ bất kỳ điểm nào trên màn hình"
+                            title="Hút màu từ màn hình"
                           >
-                            <SFEyedropper size={14} className="text-[#38BDF8]" />
-                            <span>Hút màu từ ảnh / màn hình</span>
+                            <SFEyedropper size={14} />
                           </button>
                         )}
                       </div>
@@ -2944,38 +2903,19 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                       <SFSparkles size={14} />
                     </button>
 
-                    {/* Text Effects Menu — Apple Dark Studio Glass */}
+                    {/* Text Effects Menu — Minimalist Apple Dark Studio Glass (No redundant box header) */}
                     {textEffectsPresence.shouldRender && (
                       <div
                         className={cn(
-                          "absolute bottom-full mb-2.5 right-0 w-[288px] rounded-[22px] bg-[#16161b]/95 backdrop-blur-3xl border border-white/15 shadow-[0_28px_72px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.18)] p-4 z-50 text-white",
+                          "absolute bottom-full mb-2.5 right-0 w-[264px] rounded-[20px] bg-[#16161b]/95 backdrop-blur-3xl border border-white/15 shadow-[0_24px_64px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.18)] p-2.5 z-50 text-white",
                           textEffectsPresence.isExiting ? "apple-popover-close-br" : "apple-popover-br"
                         )}
                       >
-                        <div className="flex items-center justify-between pb-3 mb-3 border-b border-white/10 text-[13px] font-semibold">
-                          <span className="flex items-center gap-2">
-                            <SFSparkles size={13} className="text-[#38BDF8]" />
-                            <span>Hiệu ứng chữ văn bản</span>
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => setIsTextEffectsOpen(false)}
-                            aria-label="Đóng hiệu ứng chữ"
-                            title="Đóng"
-                            className={cn(
-                              "w-7 h-7 rounded-full flex items-center justify-center bg-white/[0.06] text-white/60 hover:text-white hover:bg-white/[0.14]",
-                              SPRING_ICON_BTN
-                            )}
-                          >
-                            <SFXmark size={11} />
-                          </button>
-                        </div>
-
-                        <div className="flex flex-col gap-2.5 text-[11.5px]">
+                        <div className="flex flex-col gap-2 text-[11.5px]">
                           {/* 1. Drop Shadow Controls */}
                           <div className="flex flex-col gap-1.5 p-2.5 rounded-xl bg-white/[0.05] border border-white/10">
                             <div className="flex items-center justify-between font-medium text-white/95">
-                              <span>Đổ bóng chữ</span>
+                              <span>Đổ bóng</span>
                               <AppleSwitch
                                 checked={textEffects.shadowEnabled || false}
                                 onChange={(checked) =>
@@ -3039,7 +2979,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                           {/* 2. Text Outline / Stroke Controls */}
                           <div className="flex flex-col gap-1.5 p-2.5 rounded-xl bg-white/[0.05] border border-white/10">
                             <div className="flex items-center justify-between font-medium text-white/95">
-                              <span>Viền chữ (Stroke)</span>
+                              <span>Viền chữ</span>
                               <AppleSwitch
                                 checked={textEffects.strokeEnabled || false}
                                 onChange={(checked) =>
@@ -3085,7 +3025,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                           {/* 3. Text Blur Controls */}
                           <div className="flex flex-col gap-1.5 p-2.5 rounded-xl bg-white/[0.05] border border-white/10">
                             <div className="flex items-center justify-between font-medium text-white/95">
-                              <span>Làm mờ chữ (Blur)</span>
+                              <span>Làm mờ</span>
                               <AppleSwitch
                                 checked={textEffects.blurEnabled || false}
                                 onChange={(checked) =>
