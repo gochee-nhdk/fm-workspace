@@ -61,7 +61,7 @@ export function distToSegment(p: Point, v: Point, w: Point): number {
 
 export const MIN_TEXT_BOX_WIDTH = 48;
 const DEFAULT_FONT_FAMILY =
-  '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  '"SF Pro Display", "SF Pro Text", "SF Pro", -apple-system, BlinkMacSystemFont, sans-serif';
 
 export function getCanvasInvScale(canvas: HTMLCanvasElement | null): number {
   if (!canvas || canvas.width <= 0) return 1;
@@ -218,10 +218,11 @@ export function isHitResizeHandle(
   const ctx = canvas?.getContext('2d');
   if (!ctx) return false;
   const invScale = getCanvasInvScale(canvas);
-  const pad = 6 * invScale;
+  const padX = 10 * invScale;
+  const padY = 6 * invScale;
   const { textW, textH } = measureTextBox(ctx, t);
-  const handleX = t.x + textW + pad;
-  const handleY = t.y + textH + pad;
+  const handleX = t.x + textW + padX;
+  const handleY = t.y + textH + padY;
   return Math.hypot(pt.x - handleX, pt.y - handleY) <= 14 * invScale;
 }
 
@@ -233,10 +234,11 @@ export function isHitTextCloseBtn(
   const ctx = canvas?.getContext('2d');
   if (!ctx) return false;
   const invScale = getCanvasInvScale(canvas);
-  const pad = 6 * invScale;
+  const padX = 10 * invScale;
+  const padY = 6 * invScale;
   const { textW } = measureTextBox(ctx, t);
-  const closeX = t.x + textW + pad;
-  const closeY = t.y - pad;
+  const closeX = t.x + textW + padX;
+  const closeY = t.y - padY;
   return Math.hypot(pt.x - closeX, pt.y - closeY) <= 14 * invScale;
 }
 
@@ -539,41 +541,48 @@ export function renderEditorCanvas(params: {
       } else if (item.type === 'text') {
         const t = item as TextAnnotation;
         const { textW, textH } = measureTextBox(ctx, t);
+        const padX = 10 * invScale;
+        const padY = 6 * invScale;
+        const boxX = t.x - padX;
+        const boxY = t.y - padY;
+        const boxW = textW + padX * 2;
+        const boxH = textH + padY * 2;
+
+        // Unified Apple #0A84FF selection frame (1:1 match with inline editing DOM box)
+        ctx.fillStyle = 'rgba(10, 132, 255, 0.06)';
         ctx.beginPath();
-        ctx.roundRect(
-          t.x - pad,
-          t.y - pad,
-          textW + pad * 2,
-          textH + pad * 2,
-          8 * invScale
-        );
+        ctx.roundRect(boxX, boxY, boxW, boxH, 10 * invScale);
+        ctx.fill();
+
+        ctx.strokeStyle = '#0A84FF';
+        ctx.lineWidth = 1.5 * invScale;
         ctx.stroke();
 
-        // Bottom-right circular resize handle (12px screen diameter, Apple style)
+        // Bottom-right circular resize handle (exact 12px Apple Keynote handle)
         const handleRadius = 6 * invScale;
         ctx.fillStyle = '#FFFFFF';
         ctx.beginPath();
-        ctx.arc(t.x + textW + pad, t.y + textH + pad, handleRadius, 0, Math.PI * 2);
+        ctx.arc(boxX + boxW, boxY + boxH, handleRadius, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = '#007AFF';
-        ctx.lineWidth = 1.5 * invScale;
+        ctx.strokeStyle = '#0A84FF';
+        ctx.lineWidth = 2 * invScale;
         ctx.stroke();
 
-        // Top-right close/delete badge (18px screen diameter)
-        const closeX = t.x + textW + pad;
-        const closeY = t.y - pad;
-        const closeRadius = 9 * invScale;
-        ctx.fillStyle = '#FF3B30';
+        // Top-right Apple Dark Studio close badge (16px diameter, subtle & cohesive)
+        const closeX = boxX + boxW;
+        const closeY = boxY;
+        const closeRadius = 8 * invScale;
+        ctx.fillStyle = 'rgba(22, 22, 27, 0.92)';
         ctx.beginPath();
         ctx.arc(closeX, closeY, closeRadius, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = '#FFFFFF';
-        ctx.lineWidth = 1.5 * invScale;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+        ctx.lineWidth = 1.2 * invScale;
         ctx.stroke();
 
-        const crossHalf = 3.2 * invScale;
-        ctx.strokeStyle = '#FFFFFF';
-        ctx.lineWidth = 1.8 * invScale;
+        const crossHalf = 2.8 * invScale;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+        ctx.lineWidth = 1.5 * invScale;
         ctx.lineCap = 'round';
         ctx.beginPath();
         ctx.moveTo(closeX - crossHalf, closeY - crossHalf);

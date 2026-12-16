@@ -194,6 +194,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
   const [isInlineColorOpen, setIsInlineColorOpen] = useState<boolean>(false);
   const inlineColorRef = useRef<HTMLDivElement>(null);
   const inlineBoxContainerRef = useRef<HTMLDivElement>(null);
+  const inlineTextValueRef = useRef<string>('');
+  const isInlineComposingRef = useRef<boolean>(false);
 
   // Apple Liquid Glass popover spring enter/exit lifecycle
   const inlineColorPresence = useAnimatedPresence(
@@ -401,10 +403,12 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     img.src = image.url;
   }, [isOpen, image.url]);
 
-  // Focus inline textarea when newly opened (not on every keystroke/drag)
+  // Focus inline textarea when newly opened & initialize uncontrolled IME value ref
   const activeInlineTextIdKey = activeInlineText ? `${activeInlineText.id || 'new'}` : null;
   useEffect(() => {
     if (activeInlineTextIdKey && inlineTextareaRef.current) {
+      inlineTextValueRef.current = activeInlineText?.text ?? '';
+      isInlineComposingRef.current = false;
       inlineTextareaRef.current.focus();
     }
   }, [activeInlineTextIdKey]);
@@ -1324,7 +1328,9 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     nextAnnotations: Annotation[];
   } => {
     if (!activeInlineText) return { created: null, nextAnnotations: annotations };
-    const trimmed = activeInlineText.text.trim();
+    const rawValue =
+      inlineTextareaRef.current?.value ?? inlineTextValueRef.current ?? activeInlineText.text;
+    const trimmed = rawValue.trim();
     let created: TextAnnotation | null = null;
     let nextAnnotations = annotations;
 
@@ -2075,51 +2081,59 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
               </div>
             );
 
-            const isInlineEmpty = activeInlineText.text.length === 0;
-
             return (
               <div
                 ref={inlineBoxContainerRef}
                 className="fixed z-50 select-none will-change-transform"
                 style={{
-                  left: inlineScreenPos.x - 8,
-                  top: inlineScreenPos.y - 8,
+                  left: inlineScreenPos.x - 10,
+                  top: inlineScreenPos.y - 6,
                 }}
                 onClick={(e) => e.stopPropagation()}
               >
                 {toolbarEl}
 
-                {/* Apple Keynote / Preview Markup Selection Frame (z-10, always below toolbar z-30 & popover z-50) */}
+                {/* Unified Apple #0A84FF Selection Frame — 1:1 identical to Canvas Selected Mode */}
                 <div
-                  style={{ width: boxScreenWidth + 16 }}
-                  className={cn(
-                    'relative z-10 rounded-[10px] border-[1.5px] border-[#0A84FF] shadow-[0_0_0_1px_rgba(255,255,255,0.55),0_10px_28px_rgba(0,0,0,0.22)] px-2.5 py-1.5 transition-[background-color,box-shadow] duration-150',
-                    isInlineEmpty
-                      ? 'bg-[#16161b]/65 backdrop-blur-md'
-                      : 'bg-[#0A84FF]/[0.05]'
-                  )}
+                  style={{ width: boxScreenWidth + 20 }}
+                  className="relative z-10 rounded-[10px] border-[1.5px] border-[#0A84FF] bg-[#0A84FF]/[0.06] shadow-[0_0_0_1px_rgba(255,255,255,0.45),0_8px_24px_rgba(0,0,0,0.16)] px-2.5 py-1.5"
                 >
-                  {/* Top-Center Apple Dark Glass Drag Handle Pill */}
+                  {/* Top-Center Slim Apple Dark Glass Drag Handle Pill */}
                   <div
                     onMouseDown={(e) => startInlineDrag(e, 'move')}
                     onTouchStart={(e) => startInlineDrag(e, 'move')}
                     title="Kéo để di chuyển hộp văn bản"
-                    className="absolute -top-3 left-1/2 -translate-x-1/2 h-4 px-2.5 rounded-full bg-[#16161b]/95 hover:bg-[#0A84FF] border border-white/25 shadow-[0_4px_12px_rgba(0,0,0,0.45)] flex items-center justify-center gap-1 cursor-grab active:cursor-grabbing z-10 touch-none transition-[transform,background-color] duration-150 ease-spring hover:scale-105 active:scale-95"
+                    className="absolute -top-2.5 left-1/2 -translate-x-1/2 h-3.5 px-2 rounded-full bg-[#16161b]/92 hover:bg-[#0A84FF] border border-white/25 shadow-[0_3px_10px_rgba(0,0,0,0.4)] flex items-center justify-center gap-0.5 cursor-grab active:cursor-grabbing z-10 touch-none transition-[transform,background-color] duration-150 ease-spring hover:scale-105 active:scale-95"
                   >
-                    <span className="w-1 h-1 rounded-full bg-white/85" />
-                    <span className="w-1 h-1 rounded-full bg-white/85" />
-                    <span className="w-1 h-1 rounded-full bg-white/85" />
+                    <span className="w-[3px] h-[3px] rounded-full bg-white/85" />
+                    <span className="w-[3px] h-[3px] rounded-full bg-white/85" />
+                    <span className="w-[3px] h-[3px] rounded-full bg-white/85" />
                   </div>
 
-                  {/* WYSIWYG Textarea */}
+                  {/* Uncontrolled WYSIWYG Textarea — 100% native Vietnamese Telex / VNI / IME composition */}
                   <textarea
+                    key={activeInlineTextIdKey || 'new'}
                     ref={inlineTextareaRef}
-                    value={activeInlineText.text}
-                    onChange={(e) =>
-                      setActiveInlineText({ ...activeInlineText, text: e.target.value })
-                    }
+                    defaultValue={activeInlineText.text}
+                    onCompositionStart={() => {
+                      isInlineComposingRef.current = true;
+                    }}
+                    onCompositionEnd={(e) => {
+                      isInlineComposingRef.current = false;
+                      const val = e.currentTarget.value;
+                      inlineTextValueRef.current = val;
+                      setActiveInlineText((prev) => (prev ? { ...prev, text: val } : null));
+                    }}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      inlineTextValueRef.current = val;
+                      if (!isInlineComposingRef.current) {
+                        setActiveInlineText((prev) => (prev ? { ...prev, text: val } : null));
+                      }
+                    }}
                     placeholder="Nhập văn bản..."
                     rows={wrappedRowCount}
+                    spellCheck={false}
                     style={{
                       color: selectedColor,
                       fontSize: `${computedFontSizePx}px`,
@@ -2141,9 +2155,9 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                           ? `blur(${(textEffects.blurRadius || 0) * canvasScale}px)`
                           : undefined,
                     }}
-                    className="block w-full p-0 m-0 border-0 ring-0 focus:ring-0 focus:outline-none shadow-none bg-transparent resize-none placeholder:text-white/75 placeholder:font-medium overflow-hidden"
+                    className="block w-full p-0 m-0 border-0 ring-0 focus:ring-0 focus:outline-none shadow-none bg-transparent resize-none placeholder:text-[#0A84FF]/55 placeholder:font-medium overflow-hidden"
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !isInlineComposingRef.current) {
                         e.preventDefault();
                         commitActiveInlineText();
                       } else if (e.key === 'Escape') {
@@ -2157,20 +2171,20 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                     }}
                   />
 
-                  {/* Right-Edge Circular Resize Handle (Width) */}
+                  {/* Right-Edge Slim Pill Resize Handle (Width — Apple Keynote style, never crowds corner dot) */}
                   <div
                     onMouseDown={(e) => startInlineDrag(e, 'resize-x')}
                     onTouchStart={(e) => startInlineDrag(e, 'resize-x')}
                     title="Kéo ngang để thay đổi chiều rộng"
-                    className="absolute -right-[6px] top-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-white border-[2px] border-[#0A84FF] shadow-[0_2px_6px_rgba(0,0,0,0.38)] cursor-ew-resize z-10 touch-none transition-transform duration-150 ease-spring hover:scale-125 active:scale-95"
+                    className="absolute -right-[4px] top-1/2 -translate-y-1/2 w-[7px] h-4 rounded-full bg-white border-[1.5px] border-[#0A84FF] shadow-[0_2px_6px_rgba(0,0,0,0.3)] cursor-ew-resize z-10 touch-none transition-transform duration-150 ease-spring hover:scale-125 active:scale-95"
                   />
 
-                  {/* Bottom-Right Corner Circular Resize Handle (Width & Font Size) */}
+                  {/* Bottom-Right Corner Circular Resize Handle (Width & Font Size — exact 12px match with Canvas) */}
                   <div
                     onMouseDown={(e) => startInlineDrag(e, 'resize-xy')}
                     onTouchStart={(e) => startInlineDrag(e, 'resize-xy')}
                     title="Kéo góc để thay đổi chiều rộng và cỡ chữ"
-                    className="absolute -right-[6px] -bottom-[6px] w-3 h-3 rounded-full bg-white border-[2px] border-[#0A84FF] shadow-[0_2px_6px_rgba(0,0,0,0.38)] cursor-nwse-resize z-10 touch-none transition-transform duration-150 ease-spring hover:scale-125 active:scale-95"
+                    className="absolute -right-[6px] -bottom-[6px] w-3 h-3 rounded-full bg-white border-[2px] border-[#0A84FF] shadow-[0_2px_6px_rgba(0,0,0,0.35)] cursor-nwse-resize z-10 touch-none transition-transform duration-150 ease-spring hover:scale-125 active:scale-95"
                   />
                 </div>
               </div>
