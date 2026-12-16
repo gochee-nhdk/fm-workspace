@@ -301,25 +301,180 @@ async function verifySmtpConnection(host, primaryPort, user, pass, resolvedAddre
   return { ok: false, error: lastErr };
 }
 
-function buildReminderEmailHtml({ content = '', taskText = '', noteTitle = '' }) {
-  const safeContent = escapeHtml(content || '');
-  const safeTaskText = escapeHtml(taskText || '');
+function formatVietnamTimestamp(date = new Date()) {
+  try {
+    return new Intl.DateTimeFormat('vi-VN', {
+      timeZone: 'Asia/Ho_Chi_Minh',
+      weekday: 'long',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).format(date);
+  } catch (_) {
+    return date.toISOString().slice(0, 16).replace('T', ' ');
+  }
+}
+
+function buildReminderEmailHtml({ content = '', taskText = '', noteTitle = '', subject = '' }) {
+  const safeContent = escapeHtml(content || '').replace(/\r?\n/g, '<br />');
+  const safeTaskText = escapeHtml(taskText || '').replace(/\r?\n/g, '<br />');
   const safeNoteTitle = escapeHtml(noteTitle || '');
-  return `
-      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e5e5ea; border-radius: 16px; background-color: #ffffff;">
-        <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 20px; border-bottom: 1px solid #f2f2f7; padding-bottom: 16px;">
-          <h2 style="margin: 0; color: #1d1d1f; font-size: 18px; font-weight: 700;">FM WORKSPACE</h2>
-        </div>
-        <div style="color: #1d1d1f; font-size: 14px; line-height: 1.6;">
-          ${safeContent ? `<p>${safeContent}</p>` : ''}
-          ${safeTaskText ? `<div style="background-color: #f5f5f7; padding: 14px 18px; border-radius: 12px; margin: 16px 0; border-left: 4px solid #0071e3;"><strong style="color: #0071e3;">Nội dung việc cần làm:</strong><p style="margin: 6px 0 0 0; font-size: 15px;">${safeTaskText}</p></div>` : ''}
-          ${safeNoteTitle ? `<p style="color: #86868b; font-size: 12px; margin-top: 20px;">Ghi chú liên quan: <strong>${safeNoteTitle}</strong></p>` : ''}
-        </div>
-        <div style="margin-top: 24px; padding-top: 16px; border-top: 1px solid #f2f2f7; color: #86868b; font-size: 11px; text-align: center;">
-          Farmers Market Vietnam • Trợ Lý Thu Mua Workspace
-        </div>
-      </div>
-    `;
+  const rawMeta = `${subject || ''} ${noteTitle || ''}`.toLowerCase();
+
+  const isOverdue = /quá hạn|overdue/i.test(rawMeta);
+  const isTestEmail = /kiểm tra|test/i.test(rawMeta);
+
+  const badge = isOverdue
+    ? { label: 'QUÁ HẠN', bg: '#fff1f2', border: '#fecdd3', color: '#be123c', dot: '#e11d48' }
+    : isTestEmail
+    ? { label: 'KẾT NỐI THÀNH CÔNG', bg: '#ecfdf5', border: '#bbf7d0', color: '#15803d', dot: '#16a34a' }
+    : { label: 'NHẮC VIỆC', bg: '#eff6ff', border: '#bfdbfe', color: '#0071e3', dot: '#0071e3' };
+
+  const heroTitle =
+    safeNoteTitle ||
+    (safeTaskText ? safeTaskText.slice(0, 120) : 'Thông báo từ FM Workspace');
+
+  const preheaderText = escapeHtml(
+    (taskText || content || noteTitle || 'Thông báo từ Hệ Thống Trợ Lý Thu Mua Farmers Market').slice(0, 140)
+  );
+  const sentAtLabel = escapeHtml(formatVietnamTimestamp());
+  const workspaceUrl = 'https://fm-workspace.vercel.app';
+  const logoUrl = `${workspaceUrl}/logo.png`;
+
+  return `<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="color-scheme" content="light" />
+  <meta name="supported-color-schemes" content="light" />
+  <title>${heroTitle}</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f5f5f7;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;">
+  <div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;font-size:1px;line-height:1px;color:#f5f5f7;">
+    ${preheaderText}
+  </div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f5f5f7;width:100%;margin:0;padding:0;">
+    <tr>
+      <td align="center" style="padding:36px 16px 40px 16px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:580px;width:100%;background-color:#ffffff;border-radius:24px;border:1px solid #e5e5ea;overflow:hidden;box-shadow:0 10px 30px rgba(0,0,0,0.04);">
+          <!-- Farmers Market × Apple Accent Hairline -->
+          <tr>
+            <td style="height:4px;line-height:4px;font-size:0;background:linear-gradient(90deg,#16a34a 0%,#34c759 48%,#0071e3 100%);">&nbsp;</td>
+          </tr>
+
+          <!-- Brand Header -->
+          <tr>
+            <td style="padding:28px 32px 20px 32px;border-bottom:1px solid #f2f2f7;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td valign="middle" style="padding:0;">
+                    <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+                      <tr>
+                        <td valign="middle" style="padding-right:12px;">
+                          <img src="${logoUrl}" width="40" height="40" alt="FM" style="display:block;width:40px;height:40px;border-radius:10px;border:1px solid #e8e8ed;object-fit:cover;" />
+                        </td>
+                        <td valign="middle">
+                          <div style="font-family:-apple-system,BlinkMacSystemFont,'SF Pro Display','Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:16px;font-weight:700;letter-spacing:-0.02em;color:#1d1d1f;line-height:1.2;">
+                            FM Workspace
+                          </div>
+                          <div style="font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:10.5px;font-weight:600;letter-spacing:0.07em;color:#6e6e73;text-transform:uppercase;margin-top:3px;">
+                            Farmers Market Vietnam &bull; Trợ Lý Thu Mua
+                          </div>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                  <td align="right" valign="middle" style="padding-left:12px;">
+                    <span style="display:inline-block;padding:5px 11px;border-radius:980px;background-color:${badge.bg};border:1px solid ${badge.border};font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:10.5px;font-weight:700;letter-spacing:0.05em;color:${badge.color};white-space:nowrap;">
+                      <span style="display:inline-block;width:6px;height:6px;border-radius:50%;background-color:${badge.dot};vertical-align:middle;margin-right:5px;"></span>${badge.label}
+                    </span>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Hero Title & Content -->
+          <tr>
+            <td style="padding:28px 32px 12px 32px;">
+              <h1 style="margin:0 0 8px 0;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Display','Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:22px;font-weight:700;line-height:1.3;letter-spacing:-0.025em;color:#1d1d1f;">
+                ${heroTitle}
+              </h1>
+              <div style="font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:12.5px;color:#86868b;margin-bottom:22px;">
+                ${sentAtLabel} (GMT+7)
+              </div>
+
+              ${safeContent ? `<p style="margin:0 0 20px 0;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.68;color:#3a3a3c;">${safeContent}</p>` : ''}
+
+              ${safeTaskText ? `
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 22px 0;background-color:#f5f5f7;border-radius:16px;border:1px solid #e8e8ed;">
+                <tr>
+                  <td style="padding:18px 20px;">
+                    <div style="font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:#15803d;margin-bottom:6px;">
+                      Đầu việc cần thực hiện
+                    </div>
+                    <div style="font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15.5px;font-weight:600;line-height:1.5;color:#1d1d1f;">
+                      ${safeTaskText}
+                    </div>
+                  </td>
+                </tr>
+              </table>` : ''}
+            </td>
+          </tr>
+
+          <!-- Metadata Details (Apple Inset Summary) -->
+          <tr>
+            <td style="padding:0 32px 24px 32px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-top:1px solid #f0f0f5;border-bottom:1px solid #f0f0f5;">
+                ${safeNoteTitle ? `
+                <tr>
+                  <td style="padding:11px 0;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:12.5px;color:#86868b;width:38%;vertical-align:top;">
+                    Ghi chú liên quan
+                  </td>
+                  <td align="right" style="padding:11px 0;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:12.5px;font-weight:600;color:#1d1d1f;vertical-align:top;">
+                    ${safeNoteTitle}
+                  </td>
+                </tr>` : ''}
+                <tr>
+                  <td style="padding:11px 0;${safeNoteTitle ? 'border-top:1px solid #f5f5f7;' : ''}font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:12.5px;color:#86868b;width:38%;vertical-align:top;">
+                    Đơn vị vận hành
+                  </td>
+                  <td align="right" style="padding:11px 0;${safeNoteTitle ? 'border-top:1px solid #f5f5f7;' : ''}font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:12.5px;font-weight:600;color:#15803d;vertical-align:top;">
+                    Farmers Market Vietnam
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Apple Pill CTA -->
+          <tr>
+            <td align="center" style="padding:4px 32px 32px 32px;">
+              <a href="${workspaceUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:12px 28px;border-radius:980px;background-color:#0071e3;color:#ffffff;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:14px;font-weight:600;text-decoration:none;letter-spacing:-0.01em;">
+                Mở FM Workspace &rarr;
+              </a>
+            </td>
+          </tr>
+        </table>
+
+        <!-- Minimalist Apple Footer -->
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:580px;width:100%;margin-top:20px;">
+          <tr>
+            <td align="center" style="font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:11.5px;line-height:1.6;color:#86868b;padding:0 16px;">
+              Email được gửi tự động qua Gmail SMTP từ hệ thống <strong>FM Workspace</strong> (Local-First).<br />
+              &copy; Farmers Market Vietnam &bull; Trợ Lý Thu Mua Workspace
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
 }
 
 function mapSmtpErrorMessage(err) {
@@ -448,7 +603,7 @@ async function handleNotificationsRoute(req, res, pathname) {
       subject || `[FM Workspace] Nhắc việc: ${taskText || noteTitle || 'Thông báo từ hệ thống'}`
     );
 
-    const mailHtml = buildReminderEmailHtml({ content, taskText, noteTitle });
+    const mailHtml = buildReminderEmailHtml({ content, taskText, noteTitle, subject: mailSubject });
 
     let lastSendErr = null;
     const ports = getSmtpPortCandidates(primaryPort);
