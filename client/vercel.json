@@ -1,8 +1,13 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "installCommand": "if [ -f client/package.json ]; then npm --prefix client install --legacy-peer-deps; else npm install --legacy-peer-deps; fi",
+  "installCommand": "if [ -f client/package.json ]; then npm --prefix server install --omit=dev && npm --prefix client install --legacy-peer-deps; else npm install --legacy-peer-deps; fi",
   "buildCommand": "if [ -f client/package.json ]; then npm --prefix client run build && rm -rf dist && cp -r client/dist dist; else npm run build; fi",
   "outputDirectory": "dist",
+  "functions": {
+    "api/**/*.js": {
+      "maxDuration": 30
+    }
+  },
   "headers": [
     {
       "source": "/(.*)",
@@ -36,7 +41,7 @@
   ],
   "rewrites": [
     {
-      "source": "/(.*)",
+      "source": "/((?!api/).*)",
       "destination": "/index.html"
     }
   ]

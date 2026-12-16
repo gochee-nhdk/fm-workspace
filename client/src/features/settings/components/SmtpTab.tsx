@@ -47,15 +47,21 @@ export const SmtpTab: React.FC = React.memo(() => {
   }, [loadSmtp]);
 
   const handleSaveSmtp = async () => {
-    if (!smtpEmail.trim() || !smtpPassword.trim()) {
+    const cleanEmail = smtpEmail.trim();
+    const isSameConfiguredAccount =
+      smtpStatus.configured &&
+      Boolean(smtpStatus.fullUser) &&
+      smtpStatus.fullUser!.trim().toLowerCase() === cleanEmail.toLowerCase();
+
+    if (!cleanEmail || (!smtpPassword.trim() && !isSameConfiguredAccount)) {
       toast.error('Vui lòng nhập Email Gmail và Mật khẩu ứng dụng (App Password 16 ký tự)');
       return;
     }
     setIsSavingSmtp(true);
     try {
       const res = await reminderService.configureSmtp({
-        user: smtpEmail.trim(),
-        pass: smtpPassword.trim(),
+        user: cleanEmail,
+        pass: smtpPassword.trim() || undefined,
         senderName: smtpSenderName.trim(),
       });
       if (res.success) {
@@ -103,19 +109,21 @@ export const SmtpTab: React.FC = React.memo(() => {
   };
 
   const handleTestSendFromSettings = async () => {
-    if (!testRecipient.trim()) {
+    const recipient = testRecipient.trim();
+    if (!recipient) {
       toast.error('Vui lòng nhập email người nhận thử nghiệm');
       return;
     }
+    reminderService.setPreferredEmail(recipient);
     setIsSendingTest(true);
     try {
       const res = await reminderService.sendAutomatedEmail({
-        to: testRecipient.trim(),
+        to: recipient,
         noteTitle: 'Kiểm tra hệ thống gửi mail tự động',
         content: 'Xin chào! Đây là email kiểm tra tính năng thông báo tự động từ Hệ Thống Trợ Lý Thu Mua Farmers Market.',
       });
       if (res.success) {
-        toast.success(`✉️ Đã gửi email thực tế tới ${testRecipient}! Hãy kiểm tra hộp thư đến (hoặc thư mục Spam).`, { duration: 6500 });
+        toast.success(`✉️ Đã gửi email thực tế tới ${recipient}! Hãy kiểm tra hộp thư đến (hoặc thư mục Spam).`, { duration: 6500 });
       } else {
         toast.error(
           sanitizeUserErrorMessage(
@@ -197,7 +205,11 @@ export const SmtpTab: React.FC = React.memo(() => {
             <div className="relative flex items-center">
               <input
                 type={showSmtpPassword ? 'text' : 'password'}
-                placeholder="16 ký tự (vd: abcd efgh ijkl mnop)"
+                placeholder={
+                  smtpStatus.configured
+                    ? 'Đã lưu (để trống để giữ nguyên, hoặc nhập 16 ký tự mới)'
+                    : '16 ký tự (vd: abcd efgh ijkl mnop)'
+                }
                 value={smtpPassword}
                 onChange={(e) => setSmtpPassword(e.target.value)}
                 className="w-full px-3.5 py-2 pr-10 rounded-xl text-[13px] bg-white/90 dark:bg-white/10 border border-black/12 dark:border-white/15 outline-none focus:border-[#0088FF] dark:focus:border-[#0091FF] focus:ring-2 focus:ring-[#0088FF]/25 text-[#1d1d1f] dark:text-white font-mono tracking-wider transition-[border-color,box-shadow] duration-180 ease-spring"
@@ -247,6 +259,7 @@ export const SmtpTab: React.FC = React.memo(() => {
               className="flex-1 px-3 py-1.5 rounded-xl text-[12px] bg-white/90 dark:bg-white/10 border border-black/12 dark:border-white/15 outline-none focus:border-[#0088FF] dark:focus:border-[#0091FF] focus:ring-2 focus:ring-[#0088FF]/25 text-[#1d1d1f] dark:text-white transition-[border-color,box-shadow] duration-180 ease-spring"
             />
             <Button
+              type="button"
               variant="glass"
               size="sm"
               onClick={handleTestSendFromSettings}
@@ -261,6 +274,7 @@ export const SmtpTab: React.FC = React.memo(() => {
           <div className="flex items-center gap-2">
             {smtpStatus.configured && (
               <Button
+                type="button"
                 variant="glass"
                 size="sm"
                 onClick={() => setConfirmDisconnectSmtpOpen(true)}
@@ -272,6 +286,7 @@ export const SmtpTab: React.FC = React.memo(() => {
             )}
 
             <Button
+              type="button"
               variant="glassProminent"
               size="sm"
               onClick={handleSaveSmtp}

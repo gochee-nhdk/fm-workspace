@@ -1,8 +1,9 @@
 import React from 'react';
+import axios, { AxiosError } from 'axios';
 import { noteService } from './noteService';
 import { QuickNoteItem, TaskReminder, EmailProviderType } from '@/types/workspace';
 import { useNoteStore } from '@/stores/note-store';
-import { api, COLD_START_TIMEOUT_MS, formatApiErrorMessage } from '@/lib/api';
+import { api, COLD_START_TIMEOUT_MS, formatApiErrorMessage, getApiBaseUrl } from '@/lib/api';
 import toast from 'react-hot-toast';
 
 const PREFERRED_EMAIL_KEY = 'fm_user_preferred_reminder_email';
@@ -114,6 +115,58 @@ function stripHtmlToText(html?: string | null): string {
 export const playAppleChime = () => {
   // Silent no-op: sound effects disabled across app
 };
+
+function isJsonApiPayload(data: unknown): data is Record<string, any> {
+  return Boolean(data && typeof data === 'object' && !Array.isArray(data));
+}
+
+/**
+ * Dispatch SMTP relay calls to same-origin `/api/notifications/*` first (Vercel Serverless Functions
+ * allow outbound SMTP ports 465/587 with zero cold start, whereas Render Free blocks outbound SMTP).
+ * Automatically falls back to `VITE_API_URL` only when same-origin `/api` is unavailable.
+ */
+async function postSmtpEndpoint<T = Record<string, any>>(
+  endpointPath: '/notifications/verify-smtp' | '/notifications/send-reminder-email',
+  payload: Record<string, unknown>
+): Promise<T> {
+  const sameOriginUrl = `/api${endpointPath}`;
+  const externalBase = getApiBaseUrl();
+  const hasExternalBackend = externalBase !== '/api';
+
+  try {
+    const res = await axios.post(sameOriginUrl, payload, {
+      timeout: 32000,
+      headers: { 'Content-Type': 'application/json' },
+    });
+    if (isJsonApiPayload(res.data) && 'success' in res.data) {
+      return res.data as T;
+    }
+    // Same-origin returned non-JSON (e.g. SPA HTML fallback) — try external backend if configured
+    if (!hasExternalBackend) {
+      throw new Error('Máy chủ gửi thư chưa phản hồi đúng định dạng JSON.');
+    }
+  } catch (err: unknown) {
+    const axErr = err as AxiosError<any>;
+    const status = axErr?.response?.status;
+    const data = axErr?.response?.data;
+
+    // Real JSON API error from same-origin SMTP handler (e.g. 400 invalid App Password, 429 rate limit)
+    if (isJsonApiPayload(data) && 'success' in data) {
+      throw err;
+    }
+    // No external fallback available or non-fallback error
+    if (!hasExternalBackend || (status !== undefined && status !== 404 && status !== 405 && status < 500)) {
+      throw err;
+    }
+  }
+
+  const fallbackRes = await api.post(endpointPath, payload, {
+    timeout: COLD_START_TIMEOUT_MS,
+    suppressErrorToast: true,
+    showWakeupToast: true,
+  });
+  return fallbackRes.data as T;
+}
 
 class ReminderService {
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -374,20 +427,35 @@ class ReminderService {
    */
   async configureSmtp(config: {
     user: string;
-    pass: string;
+    pass?: string;
     host?: string;
     port?: number;
     senderName?: string;
   }): Promise<{ success: boolean; message: string; configured?: boolean }> {
+    const existingLocal = getLocalSmtp();
     const cleanUser = config.user.trim();
-    const cleanPass = config.pass.trim().replace(/\s+/g, '');
+    const rawPass = (config.pass || '').trim().replace(/\s+/g, '');
+    const canReuseSavedPass =
+      !rawPass &&
+      Boolean(existingLocal?.pass) &&
+      existingLocal?.user?.trim().toLowerCase() === cleanUser.toLowerCase();
+    const cleanPass = rawPass || (canReuseSavedPass ? existingLocal!.pass : '');
+
+    if (!cleanPass) {
+      return {
+        success: false,
+        message: 'Vui lòng nhập Mật khẩu ứng dụng (Google App Password 16 ký tự).',
+      };
+    }
+
     const cleanHost = config.host || 'smtp.gmail.com';
-    const cleanPort = Number(config.port) || 587;
+    const cleanPort = Number(config.port) || 465;
     const cleanSender = config.senderName || 'Trợ Lý Thu Mua • Farmers Market';
 
-    // 1. Verify credentials live against stateless SMTP relay (65s timeout for Render Free cold start)
+    // 1. Verify credentials live against SMTP relay (same-origin Vercel Function first -> Render fallback)
+    let verifiedPort = cleanPort;
     try {
-      await api.post(
+      const verifyRes = await postSmtpEndpoint<{ success?: boolean; smtpPort?: number }>(
         '/notifications/verify-smtp',
         {
           user: cleanUser,
@@ -395,13 +463,11 @@ class ReminderService {
           host: cleanHost,
           port: cleanPort,
           senderName: cleanSender,
-        },
-        {
-          timeout: COLD_START_TIMEOUT_MS,
-          suppressErrorToast: true,
-          showWakeupToast: true,
         }
       );
+      if (verifyRes?.smtpPort && Number.isFinite(verifyRes.smtpPort)) {
+        verifiedPort = verifyRes.smtpPort;
+      }
     } catch (verifyErr: unknown) {
       return {
         success: false,
@@ -417,7 +483,7 @@ class ReminderService {
       user: cleanUser,
       pass: cleanPass,
       host: cleanHost,
-      port: cleanPort,
+      port: verifiedPort,
       senderName: cleanSender,
       configured: true,
     });
@@ -451,19 +517,28 @@ class ReminderService {
     taskText?: string;
   }): Promise<{ success: boolean; message?: string; configured?: boolean }> {
     const local = getLocalSmtp();
+    if (!local || !local.user || !local.pass) {
+      return {
+        success: false,
+        configured: false,
+        message: 'Chưa có thông tin Gmail và Mật khẩu ứng dụng trong Cài đặt → Gửi mail.',
+      };
+    }
     try {
       const payload = {
         ...options,
-        smtpConfig: local || undefined,
+        smtpConfig: {
+          ...local,
+          port: local.port || 465,
+        },
       };
-      const res = await api.post('/notifications/send-reminder-email', payload, {
-        timeout: COLD_START_TIMEOUT_MS,
-        suppressErrorToast: true,
-        showWakeupToast: true,
-      });
+      const resData = await postSmtpEndpoint<{ success?: boolean; message?: string }>(
+        '/notifications/send-reminder-email',
+        payload
+      );
       return {
-        success: res.data?.success ?? true,
-        message: res.data?.message || 'Đã gửi email thông báo thành công',
+        success: resData?.success ?? true,
+        message: resData?.message || 'Đã gửi email thông báo thành công',
         configured: true,
       };
     } catch (err: unknown) {
