@@ -2746,7 +2746,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                     {fontDropdownPresence.shouldRender && (
                       <div
                         className={cn(
-                          "absolute bottom-full mb-2.5 left-0 w-56 rounded-2xl bg-[#16161b]/95 backdrop-blur-3xl border border-white/15 shadow-[0_24px_60px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.16)] py-1.5 z-50 text-white",
+                          "absolute bottom-full mb-2.5 left-0 w-56 rounded-2xl bg-[#16161b]/95 backdrop-blur-3xl border border-white/15 shadow-[0_24px_60px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.16)] p-1.5 space-y-0.5 overflow-hidden z-50 text-white",
                           fontDropdownPresence.isExiting ? "apple-popover-close-bl" : "apple-popover-bl"
                         )}
                       >
@@ -2761,9 +2761,9 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                                 setIsFontDropdownOpen(false);
                               }}
                               className={cn(
-                                "w-full text-left px-3 py-2 text-[12px] flex items-center justify-between touch-manipulation transition-[background-color,color,transform] duration-150 ease-spring active:scale-[0.98] cursor-pointer",
+                                "w-full text-left px-2.5 py-2 rounded-[10px] text-[12px] flex items-center justify-between gap-2 touch-manipulation transition-[background-color,color,transform] duration-150 ease-spring active:scale-[0.98] cursor-pointer",
                                 isSelected
-                                  ? "bg-[#007AFF] text-white font-medium"
+                                  ? "bg-[#007AFF] text-white font-medium shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]"
                                   : "text-white/85 hover:bg-white/10"
                               )}
                               style={{ fontFamily: f.value }}
