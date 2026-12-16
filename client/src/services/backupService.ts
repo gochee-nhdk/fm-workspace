@@ -989,17 +989,22 @@ async function importFullBackup(
 }
 
 /**
- * Generate full backup payload object without triggering a file download.
- * Used for automated background server sync.
+ * Generate backup payload object without triggering a file download.
+ * Set `includeAttachments: false` for lightweight automated snapshots in `FM_AUTO_SNAPSHOTS_DB`
+ * so heavy binary attachments remain solely in `STORES.ATTACHMENTS` and are never duplicated 3x.
  */
-async function generateBackupPayload(): Promise<{ payloadStr: string; checksum: string; itemCounts: any }> {
+async function generateBackupPayload(
+  options: { includeAttachments?: boolean } = {}
+): Promise<{ payloadStr: string; checksum: string; itemCounts: any }> {
+  const includeAttachments = options.includeAttachments !== false;
+
   const [links, accounts, stores, allNotes, rawActivities, rawAttachments] = await Promise.all([
     idbGetAll<LinkItem>(STORES.LINKS),
     idbGetAll<AccountItem>(STORES.ACCOUNTS),
     idbGetAll<StoreItem>(STORES.STORES),
     noteService.getAllNotes(),
     idbGetAll<ActivityLogItem>(STORES.ACTIVITIES),
-    idbGetAll<StoredAttachment>(STORES.ATTACHMENTS),
+    includeAttachments ? idbGetAll<StoredAttachment>(STORES.ATTACHMENTS) : Promise.resolve([] as StoredAttachment[]),
   ]);
 
   const textNotes = allNotes.filter((n) => n.noteType !== 'checklist');
@@ -1008,39 +1013,43 @@ async function generateBackupPayload(): Promise<{ payloadStr: string; checksum: 
   const attachments: SerializedAttachment[] = [];
   const seenAttachmentHashes = new Map<string, string>();
   const exportAttachmentIdRemap = new Map<string, string>();
-  for (const att of rawAttachments) {
-    try {
-      if (!att.blob && !att.dataUrl) continue;
-      let dataBase64 = '';
-      if (att.blob) {
-        dataBase64 = await blobToBase64(att.blob);
-      } else if (att.dataUrl) {
-        const parts = att.dataUrl.split(',');
-        dataBase64 = parts[1] ?? '';
-      }
-      if (!dataBase64) continue;
-      const hash = att.hash || (await sha256Hex(dataBase64));
-      const existingCanonicalId = seenAttachmentHashes.get(hash);
-      if (existingCanonicalId) {
-        if (att.id && att.id !== existingCanonicalId) {
-          exportAttachmentIdRemap.set(att.id, existingCanonicalId);
+  if (includeAttachments) {
+    for (const att of rawAttachments) {
+      try {
+        if (!att.blob && !att.dataUrl) continue;
+        let dataBase64 = '';
+        if (att.blob) {
+          dataBase64 = await blobToBase64(att.blob);
+        } else if (att.dataUrl) {
+          const parts = att.dataUrl.split(',');
+          dataBase64 = parts[1] ?? '';
         }
-        continue;
-      }
-      seenAttachmentHashes.set(hash, att.id);
-      attachments.push({
-        id: att.id,
-        name: att.name,
-        type: att.type,
-        size: att.size,
-        dataBase64,
-        hash,
-        createdAt: att.createdAt,
-      });
-    } catch (_) {}
+        if (!dataBase64) continue;
+        const hash = att.hash || (await sha256Hex(dataBase64));
+        const existingCanonicalId = seenAttachmentHashes.get(hash);
+        if (existingCanonicalId) {
+          if (att.id && att.id !== existingCanonicalId) {
+            exportAttachmentIdRemap.set(att.id, existingCanonicalId);
+          }
+          continue;
+        }
+        seenAttachmentHashes.set(hash, att.id);
+        attachments.push({
+          id: att.id,
+          name: att.name,
+          type: att.type,
+          size: att.size,
+          dataBase64,
+          hash,
+          createdAt: att.createdAt,
+        });
+      } catch (_) {}
+    }
   }
 
-  const remappedNotes = rewriteNotesAttachmentIds(allNotes, exportAttachmentIdRemap);
+  const remappedNotes = includeAttachments
+    ? rewriteNotesAttachmentIds(allNotes, exportAttachmentIdRemap)
+    : allNotes;
   const settings = collectExportSettings();
 
   const payload: FMBackupPayload = {

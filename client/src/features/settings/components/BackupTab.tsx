@@ -305,22 +305,30 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
             Hỗ trợ mã hóa bảo mật cấp cao bằng mật khẩu cá nhân để bảo vệ 100% dữ liệu trước các sự cố rò rỉ.
           </p>
 
-          <div className="p-3.5 rounded-xl bg-black/[0.03] dark:bg-white/[0.04] border border-black/5 dark:border-white/5 space-y-2">
-            <div className="flex items-center justify-between">
-              <label className="text-[12px] font-semibold text-[#1d1d1f] dark:text-white flex items-center gap-1.5">
+          <div className="p-3.5 rounded-xl bg-black/[0.03] dark:bg-white/[0.04] border border-black/5 dark:border-white/5 space-y-2.5">
+            <div className="flex items-center justify-between flex-wrap gap-1.5">
+              <label
+                htmlFor="fm-backup-export-password"
+                className="text-[12px] font-semibold text-[#1d1d1f] dark:text-white flex items-center gap-1.5"
+              >
                 <SFLock size={13} className="text-[#0071e3]" />
-                Mật khẩu bảo vệ file sao lưu (Tùy chọn mã hoá AES-GCM-256):
+                Mật khẩu bảo vệ file sao lưu (Khuyến nghị mã hoá AES-GCM-256):
               </label>
-              {exportPassword && (
+              {exportPassword.trim() ? (
                 <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
-                  🔒 Đã bật mã hoá
+                  🔒 Đã bật mã hoá AES-GCM-256
+                </span>
+              ) : (
+                <span className="text-[11px] text-amber-600 dark:text-amber-400 font-medium">
+                  ⚠️ Chưa đặt mật khẩu mã hoá
                 </span>
               )}
             </div>
             <div className="relative flex items-center">
               <input
+                id="fm-backup-export-password"
                 type={showExportPassword ? 'text' : 'password'}
-                placeholder="Để trống nếu không mã hoá, hoặc nhập mật khẩu bảo mật..."
+                placeholder="Khuyến nghị nhập mật khẩu để mã hoá AES-GCM-256 (để trống nếu xuất không mã hoá)..."
                 value={exportPassword}
                 onChange={(e) => setExportPassword(e.target.value)}
                 className="w-full px-3.5 py-2 pr-10 rounded-xl text-[12.5px] bg-white/90 dark:bg-white/10 border border-black/10 dark:border-white/12 outline-none focus:border-[#0088FF] dark:focus:border-[#0091FF] focus:ring-2 focus:ring-[#0088FF]/25 text-[#1d1d1f] dark:text-white font-mono transition-[border-color,box-shadow] duration-180 ease-spring"
@@ -335,6 +343,20 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
                 {showExportPassword ? <SFEyeSlash size={15} /> : <SFEye size={15} />}
               </button>
             </div>
+            {!exportPassword.trim() && counts.accounts > 0 && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 px-3 py-2 rounded-lg bg-amber-500/10 dark:bg-amber-500/15 border border-amber-500/25 text-[11.5px] text-amber-800 dark:text-amber-300 leading-relaxed"
+              >
+                <SFShieldFill size={13} className="shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                <span>
+                  <strong>Khuyến nghị bảo mật:</strong> Workspace hiện có{' '}
+                  <strong>{counts.accounts} tài khoản</strong> chứa mật khẩu. Nếu xuất file không đặt mật khẩu,
+                  dữ liệu trong <code className="font-mono">.fmbackup</code> sẽ lưu ở dạng văn bản thuần — nên đặt
+                  mật khẩu mã hoá <strong>AES-GCM-256</strong> trước khi tải xuống hoặc chia sẻ.
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">

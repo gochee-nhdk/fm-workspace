@@ -65,6 +65,19 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
       };
     }, []);
 
+    const openPinSetupModal = () => {
+      setPinInput('');
+      setPinConfirmInput('');
+      setPinMismatch(false);
+      setShowPinSetupModal(true);
+    };
+
+    const openPinRemoveModal = () => {
+      setPinRemoveInput('');
+      setPinRemoveMismatch(false);
+      setShowPinRemoveModal(true);
+    };
+
     const handleRequestPersistentStorage = async () => {
       setIsRequestingPersistence(true);
       try {
@@ -176,13 +189,9 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
                 checked={isLockEnabled}
                 onChange={(enable) => {
                   if (enable) {
-                    setPinInput('');
-                    setPinConfirmInput('');
-                    setShowPinSetupModal(true);
+                    openPinSetupModal();
                   } else {
-                    setPinRemoveInput('');
-                    setPinRemoveMismatch(false);
-                    setShowPinRemoveModal(true);
+                    openPinRemoveModal();
                   }
                 }}
                 title={isLockEnabled ? 'Tắt khóa bảo vệ bằng mã PIN' : 'Bật khóa bảo vệ bằng mã PIN'}
@@ -214,10 +223,11 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
               />
             </div>
 
-            <div className="flex items-center gap-2.5">
+            <div className="relative z-10 flex items-center gap-2.5">
               {isLockEnabled ? (
                 <>
                   <Button
+                    type="button"
                     variant="glass"
                     size="sm"
                     onClick={() => {
@@ -230,13 +240,10 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
                     Đổi PIN
                   </Button>
                   <Button
+                    type="button"
                     variant="danger"
                     size="sm"
-                    onClick={() => {
-                      setPinRemoveInput('');
-                      setPinRemoveMismatch(false);
-                      setShowPinRemoveModal(true);
-                    }}
+                    onClick={openPinRemoveModal}
                     icon={<SFLockOpen size={14} />}
                   >
                     Gỡ PIN
@@ -244,13 +251,10 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
                 </>
               ) : (
                 <Button
+                  type="button"
                   variant="glassProminent"
                   size="sm"
-                  onClick={() => {
-                    setPinInput('');
-                    setPinConfirmInput('');
-                    setShowPinSetupModal(true);
-                  }}
+                  onClick={openPinSetupModal}
                   icon={<SFKey size={15} />}
                 >
                   Cài mã PIN

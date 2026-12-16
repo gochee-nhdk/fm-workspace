@@ -97,7 +97,7 @@ export const SettingsPage: React.FC = () => {
   }, [loadStats, loadStorageAndSyncStatus]);
 
   return (
-    <div className="w-full pb-[calc(env(safe-area-inset-bottom,0px)+5.5rem)]">
+    <div className="w-full pb-[calc(env(safe-area-inset-bottom,0px)+8rem)]">
       <div className="sticky-liquid-header -mx-4 sm:-mx-5 lg:-mx-6 px-4 sm:px-5 lg:px-6 pt-4 sm:pt-5 lg:pt-6 pb-3.5 space-y-3.5">
         <div className="max-w-4xl mx-auto">
           <h1 className="text-[24px] sm:text-[28px] font-semibold tracking-tight text-[#1d1d1f] dark:text-white flex items-center gap-2.5">

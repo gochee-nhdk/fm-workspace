@@ -253,8 +253,11 @@ class AutoBackupManager {
       if (type !== 'auto' || stale) {
         try {
           // Dynamic import avoids circular dependency (backupService -> noteService -> autoBackupManager)
+          // Exclude binary attachments so auto-snapshots stay lightweight (few hundred KB) and never duplicate heavy blobs 3x
           const { backupService } = await import('./backupService');
-          const { payloadStr, checksum, itemCounts } = await backupService.generateBackupPayload();
+          const { payloadStr, checksum, itemCounts } = await backupService.generateBackupPayload({
+            includeAttachments: false,
+          });
           const latest = (await listAutoSnapshots())[0];
           if (!latest || latest.checksum !== checksum) {
             await saveAutoSnapshot({
