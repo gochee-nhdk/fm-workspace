@@ -2,7 +2,7 @@ import React from 'react';
 import { noteService } from './noteService';
 import { QuickNoteItem, TaskReminder, EmailProviderType } from '@/types/workspace';
 import { useNoteStore } from '@/stores/note-store';
-import { api } from '@/lib/api';
+import { api, COLD_START_TIMEOUT_MS, formatApiErrorMessage } from '@/lib/api';
 import toast from 'react-hot-toast';
 
 const PREFERRED_EMAIL_KEY = 'fm_user_preferred_reminder_email';
@@ -190,20 +190,30 @@ class ReminderService {
     const cleanPort = Number(config.port) || 587;
     const cleanSender = config.senderName || 'Trợ Lý Thu Mua • Farmers Market';
 
-    // 1. Verify credentials live against stateless SMTP relay
+    // 1. Verify credentials live against stateless SMTP relay (65s timeout for Render Free cold start)
     try {
-      await api.post('/notifications/verify-smtp', {
-        user: cleanUser,
-        pass: cleanPass,
-        host: cleanHost,
-        port: cleanPort,
-        senderName: cleanSender,
-      });
-    } catch (verifyErr: any) {
-      const errMsg = verifyErr.response?.data?.message || verifyErr.message;
+      await api.post(
+        '/notifications/verify-smtp',
+        {
+          user: cleanUser,
+          pass: cleanPass,
+          host: cleanHost,
+          port: cleanPort,
+          senderName: cleanSender,
+        },
+        {
+          timeout: COLD_START_TIMEOUT_MS,
+          suppressErrorToast: true,
+          showWakeupToast: true,
+        }
+      );
+    } catch (verifyErr: unknown) {
       return {
         success: false,
-        message: errMsg || 'Xác thực tài khoản gửi email thất bại. Vui lòng kiểm tra lại Google App Password.',
+        message: formatApiErrorMessage(
+          verifyErr,
+          'Xác thực tài khoản gửi email thất bại. Vui lòng kiểm tra lại Google App Password.'
+        ),
       };
     }
 
@@ -251,19 +261,25 @@ class ReminderService {
         ...options,
         smtpConfig: local || undefined,
       };
-      const res = await api.post('/notifications/send-reminder-email', payload);
+      const res = await api.post('/notifications/send-reminder-email', payload, {
+        timeout: COLD_START_TIMEOUT_MS,
+        suppressErrorToast: true,
+        showWakeupToast: true,
+      });
       return {
         success: res.data?.success ?? true,
         message: res.data?.message || 'Đã gửi email thông báo thành công',
         configured: true,
       };
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.warn('sendAutomatedEmail dispatch error:', err);
-      const serverMsg = err.response?.data?.message;
       return {
         success: false,
         configured: Boolean(local),
-        message: serverMsg || 'Không thể kết nối máy chủ gửi email. Vui lòng kiểm tra lại mạng hoặc App Password.',
+        message: formatApiErrorMessage(
+          err,
+          'Không thể kết nối máy chủ gửi email. Vui lòng kiểm tra lại mạng hoặc App Password.'
+        ),
       };
     }
   }

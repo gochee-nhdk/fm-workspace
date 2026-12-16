@@ -9,6 +9,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { ConfirmDeleteDialog } from '@/components/ui/ConfirmDeleteDialog';
 import { reminderService } from '@/services/reminderService';
+import { formatApiErrorMessage, sanitizeUserErrorMessage } from '@/lib/api';
 import toast from 'react-hot-toast';
 
 export const SmtpTab: React.FC = React.memo(() => {
@@ -62,8 +63,22 @@ export const SmtpTab: React.FC = React.memo(() => {
         setSmtpPassword('');
         await loadSmtp();
       } else {
-        toast.error(res.message, { duration: 6500 });
+        toast.error(
+          sanitizeUserErrorMessage(
+            res.message,
+            'Không thể xác thực cấu hình SMTP. Vui lòng kiểm tra lại kết nối mạng hoặc App Password.'
+          ),
+          { duration: 6500 }
+        );
       }
+    } catch (err) {
+      toast.error(
+        formatApiErrorMessage(
+          err,
+          'Không thể xác thực cấu hình SMTP. Vui lòng kiểm tra lại kết nối mạng hoặc App Password.'
+        ),
+        { duration: 6500 }
+      );
     } finally {
       setIsSavingSmtp(false);
     }
@@ -102,18 +117,22 @@ export const SmtpTab: React.FC = React.memo(() => {
       if (res.success) {
         toast.success(`✉️ Đã gửi email thực tế tới ${testRecipient}! Hãy kiểm tra hộp thư đến (hoặc thư mục Spam).`, { duration: 6500 });
       } else {
-        const subject = encodeURIComponent('[FM Workspace] Kiểm tra gửi mail tự động');
-        const body = encodeURIComponent('Xin chào! Đây là email kiểm tra tính năng thông báo tự động từ Hệ Thống Trợ Lý Thu Mua Farmers Market.');
-        const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(testRecipient.trim())}&su=${subject}&body=${body}`;
-        window.open(gmailUrl, '_blank', 'noopener,noreferrer');
-        toast.success(`📬 Đã chuyển tiếp soạn thư trực tiếp trên Gmail tới ${testRecipient}!`, { duration: 5500 });
+        toast.error(
+          sanitizeUserErrorMessage(
+            res.message,
+            'Gửi email thử thất bại. Vui lòng kiểm tra lại cấu hình SMTP hoặc thử lại sau vài giây.'
+          ),
+          { duration: 6500 }
+        );
       }
-    } catch {
-      const subject = encodeURIComponent('[FM Workspace] Kiểm tra gửi mail tự động');
-      const body = encodeURIComponent('Xin chào! Đây là email kiểm tra tính năng thông báo tự động từ Hệ Thống Trợ Lý Thu Mua Farmers Market.');
-      const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(testRecipient.trim())}&su=${subject}&body=${body}`;
-      window.open(gmailUrl, '_blank', 'noopener,noreferrer');
-      toast.success(`📬 Đã chuyển tiếp soạn thư trực tiếp trên Gmail tới ${testRecipient}!`, { duration: 5500 });
+    } catch (err) {
+      toast.error(
+        formatApiErrorMessage(
+          err,
+          'Gửi email thử thất bại. Vui lòng kiểm tra lại kết nối mạng hoặc cấu hình SMTP.'
+        ),
+        { duration: 6500 }
+      );
     } finally {
       setIsSendingTest(false);
     }
@@ -213,7 +232,7 @@ export const SmtpTab: React.FC = React.memo(() => {
               Máy chủ &amp; Cổng SMTP:
             </label>
             <div className="w-full px-3.5 py-2 rounded-xl text-[13px] bg-black/[0.03] dark:bg-white/5 border border-black/10 dark:border-white/10 text-[#76767b] dark:text-[#a1a1a6]">
-              smtp.gmail.com : 587 (TLS / STARTTLS)
+              smtp.gmail.com : 465 / 587 (SSL / STARTTLS)
             </div>
           </div>
         </div>

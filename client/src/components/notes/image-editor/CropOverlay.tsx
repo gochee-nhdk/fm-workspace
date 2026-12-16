@@ -54,12 +54,6 @@ export const CropOverlay: React.FC<CropOverlayProps> = React.memo(
     const rafIdRef = useRef<number | null>(null);
     const currentBoxRef = useRef<CropRect>(cropBox);
 
-    // Keep refs synced when cropBox prop changes externally (e.g. aspect preset or rotation)
-    useEffect(() => {
-      currentBoxRef.current = cropBox;
-      liveCropBoxRef.current = cropBox;
-    }, [cropBox, liveCropBoxRef]);
-
     // Cancel any pending rAF on unmount
     useEffect(() => {
       return () => {
@@ -109,6 +103,13 @@ export const CropOverlay: React.FC<CropOverlayProps> = React.memo(
       },
       [canvasW, canvasH]
     );
+
+    // Keep refs & DOM styles synced when cropBox prop changes externally (e.g. aspect preset or rotation)
+    useEffect(() => {
+      currentBoxRef.current = cropBox;
+      liveCropBoxRef.current = cropBox;
+      applyBoxToDom(cropBox);
+    }, [cropBox, liveCropBoxRef, applyBoxToDom]);
 
     const flushDragFrame = useCallback(() => {
       rafIdRef.current = null;

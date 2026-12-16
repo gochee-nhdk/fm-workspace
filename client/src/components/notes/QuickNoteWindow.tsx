@@ -69,6 +69,7 @@ import {
 import { SnippingToolOverlay } from '@/components/notes/SnippingToolOverlay';
 import { ImageEditorModal } from '@/components/notes/ImageEditorModal';
 import { LiveTextOverlay, type LiveTextStatus } from '@/components/notes/LiveTextOverlay';
+import { warmupLiveTextWorker } from '@/services/liveTextService';
 import { tryCalculateInlineMath } from '@/services/mathNotesService';
 import {
   runWritingTool,
@@ -519,6 +520,7 @@ export const QuickNoteWindow: React.FC = () => {
   const [liveTextRetryToken, setLiveTextRetryToken] = useState(0);
   const [liveTextCopied, setLiveTextCopied] = useState(false);
   const liveTextCopiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lightboxImgRef = useRef<HTMLImageElement | null>(null);
   const [liveTextStatus, setLiveTextStatus] = useState<LiveTextStatus>({
     state: 'idle',
     fullText: '',
@@ -2370,6 +2372,22 @@ export const QuickNoteWindow: React.FC = () => {
       })
       .filter((img) => Boolean(img.url));
   }, [activeNote?.content, activeNote?.images, localContent]);
+
+  // Lazily pre-warm the singleton Tesseract OCR worker in the background when a note has images
+  useEffect(() => {
+    if (!isOpen || isMinimized || noteImages.length === 0) return;
+    if (typeof window === 'undefined') return;
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      const idleId = win.requestIdleCallback(() => warmupLiveTextWorker(), { timeout: 2000 });
+      return () => win.cancelIdleCallback?.(idleId);
+    }
+    const timer = window.setTimeout(() => warmupLiveTextWorker(), 1200);
+    return () => window.clearTimeout(timer);
+  }, [isOpen, isMinimized, noteImages.length]);
 
   const currentImageIndex = lightboxImage
     ? noteImages.findIndex(
@@ -6782,6 +6800,7 @@ export const QuickNoteWindow: React.FC = () => {
                     className="relative inline-flex items-center justify-center rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.85),0_4px_16px_rgba(0,0,0,0.5)] border border-white/15 will-change-transform overflow-hidden"
                   >
                     <img
+                      ref={lightboxImgRef}
                       src={activeImg.url}
                       alt={activeImg.name || 'Ảnh chi tiết'}
                       draggable={false}
@@ -6796,11 +6815,12 @@ export const QuickNoteWindow: React.FC = () => {
                           imgEl.src = fallback.url;
                         }
                       }}
-                      className="block max-h-[calc(100vh-170px)] max-w-[90vw] object-contain select-none pointer-events-none"
+                      className="block w-auto h-auto max-h-[calc(100vh-170px)] max-w-[90vw] object-contain select-none pointer-events-none"
                     />
                     <LiveTextOverlay
                       imageId={activeImg.id}
                       imageUrl={activeImg.url}
+                      imageRef={lightboxImgRef}
                       enabled={liveTextEnabled}
                       retryToken={liveTextRetryToken}
                       onStatusChange={setLiveTextStatus}

@@ -85,11 +85,13 @@ export const AppleListbox: React.FC<AppleListboxProps> = ({
       placement = 'top';
     }
 
+    const popoverWidth = Math.max(compact ? 180 : 0, rect.width);
+
     setCoords({
       top: placement === 'bottom' ? rect.bottom + 6 : undefined,
       bottom: placement === 'top' ? viewportH - rect.top + 6 : undefined,
-      left: Math.max(8, Math.min(viewportW - rect.width - 8, rect.left)),
-      width: Math.max(compact ? 180 : 0, rect.width),
+      left: Math.max(8, Math.min(viewportW - popoverWidth - 8, rect.left)),
+      width: popoverWidth,
       placement,
     });
   }, [compact]);

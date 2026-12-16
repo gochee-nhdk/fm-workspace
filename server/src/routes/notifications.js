@@ -233,35 +233,64 @@ async function assertSafeSmtpHost(host) {
         return { safe: false, reason: 'Máy chủ SMTP trỏ tới địa chỉ mạng nội bộ không được phép.' };
       }
     }
-    return { safe: true, resolvedAddress: records[0].address, host: normalized };
+    // Prefer IPv4 address because some hosted environments (e.g., Render Free) lack outbound IPv6 routing
+    const preferredRecord = records.find((rec) => rec.family === 4) || records[0];
+    return { safe: true, resolvedAddress: preferredRecord.address, host: normalized };
   } catch (_) {
     return { safe: false, reason: 'Không thể phân giải tên miền máy chủ SMTP.' };
   }
 }
 
-function buildTransporter(host, port, secure, user, pass, timeoutMs = 8000, resolvedAddress) {
+function buildTransporter(host, port, secure, user, pass, timeoutMs = 15000, resolvedAddress) {
   return nodemailer.createTransport({
     host: resolvedAddress || host,
     port,
     secure,
+    requireTLS: !secure && port === 587,
     auth: { user, pass },
     tls: { servername: host, rejectUnauthorized: true, minVersion: 'TLSv1.2' },
     connectionTimeout: timeoutMs,
-    greetingTimeout: Math.min(timeoutMs, 6000),
-    socketTimeout: timeoutMs + 2000,
+    greetingTimeout: Math.min(timeoutMs, 12000),
+    socketTimeout: timeoutMs + 5000,
   });
+}
+
+function isSmtpAuthError(err) {
+  const errMsg = String(err?.message || '');
+  const code = String(err?.code || '');
+  return (
+    code === 'EAUTH' ||
+    errMsg.includes('Invalid login') ||
+    errMsg.includes('535') ||
+    errMsg.includes('Username and Password not accepted') ||
+    errMsg.includes('Application-specific password required')
+  );
+}
+
+function getSmtpPortCandidates(primaryPort) {
+  if (primaryPort === 465) return [465, 587];
+  if (primaryPort === 587) return [587, 465];
+  // Render Free blocks outbound port 25; fall back to 465 and 587
+  if (primaryPort === 25) return [465, 587, 25];
+  return [primaryPort, 465, 587];
 }
 
 async function verifySmtpConnection(host, primaryPort, user, pass, resolvedAddress) {
   let lastErr = null;
-  const ports = [primaryPort, primaryPort === 465 ? 587 : 465];
-  for (const p of ports) {
-    const t = buildTransporter(host, p, p === 465, user, pass, 8000, resolvedAddress);
+  const ports = getSmtpPortCandidates(primaryPort);
+  for (let i = 0; i < ports.length; i += 1) {
+    const p = ports[i];
+    // 15s for primary port, 10s for fallback so total stays under 30s server.requestTimeout
+    const timeoutMs = i === 0 ? 15000 : 10000;
+    const t = buildTransporter(host, p, p === 465, user, pass, timeoutMs, resolvedAddress);
     try {
       await t.verify();
       return { ok: true, port: p };
     } catch (err) {
       lastErr = err;
+      if (isSmtpAuthError(err)) {
+        break;
+      }
     } finally {
       try {
         t.close();
@@ -294,19 +323,21 @@ function buildReminderEmailHtml({ content = '', taskText = '', noteTitle = '' })
 
 function mapSmtpErrorMessage(err) {
   const errMsg = String(err?.message || '');
-  if (
-    errMsg.includes('Invalid login') ||
-    errMsg.includes('535') ||
-    errMsg.includes('Username and Password not accepted')
-  ) {
+  const code = String(err?.code || '');
+  if (isSmtpAuthError(err)) {
     return 'Google từ chối mật khẩu. Vui lòng tạo "Mật khẩu ứng dụng" (App Password 16 ký tự tại myaccount.google.com/apppasswords) thay vì mật khẩu thông thường.';
   }
   if (
-    errMsg.includes('ETIMEDOUT') ||
-    errMsg.includes('ECONNREFUSED') ||
-    errMsg.includes('Greeting never received')
+    code === 'ETIMEDOUT' ||
+    code === 'ECONNREFUSED' ||
+    code === 'ECONNRESET' ||
+    code === 'ESOCKET' ||
+    code === 'ENETUNREACH' ||
+    code === 'EHOSTUNREACH' ||
+    code === 'EAI_AGAIN' ||
+    /ETIMEDOUT|ECONNREFUSED|ECONNRESET|ENETUNREACH|EHOSTUNREACH|Greeting never received|timeout/i.test(errMsg)
   ) {
-    return 'Kết nối tới máy chủ Google Mail bị quá thời gian (Timeout). Vui lòng thử lại sau.';
+    return 'Kết nối tới máy chủ Google Mail bị quá thời gian (Timeout) hoặc bị gián đoạn. Vui lòng thử lại sau vài giây.';
   }
   return 'Không thể xác thực với máy chủ gửi thư. Vui lòng kiểm tra lại cấu hình SMTP và Mật khẩu ứng dụng.';
 }
@@ -444,15 +475,17 @@ async function handleNotificationsRoute(req, res, pathname) {
     const mailHtml = buildReminderEmailHtml({ content, taskText, noteTitle });
 
     let lastSendErr = null;
-    const ports = [primaryPort, primaryPort === 465 ? 587 : 465];
-    for (const p of ports) {
+    const ports = getSmtpPortCandidates(primaryPort);
+    for (let i = 0; i < ports.length; i += 1) {
+      const p = ports[i];
+      const timeoutMs = i === 0 ? 15000 : 10000;
       const transporter = buildTransporter(
         smtpHost,
         p,
         p === 465,
         cleanUser,
         cleanPass,
-        10000,
+        timeoutMs,
         hostCheck.resolvedAddress
       );
       try {
@@ -469,6 +502,9 @@ async function handleNotificationsRoute(req, res, pathname) {
         });
       } catch (err) {
         lastSendErr = err;
+        if (isSmtpAuthError(err)) {
+          break;
+        }
       } finally {
         try {
           transporter.close();

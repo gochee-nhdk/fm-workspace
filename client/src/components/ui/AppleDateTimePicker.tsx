@@ -105,11 +105,15 @@ export const AppleDateTimePicker: React.FC<AppleDateTimePickerProps> = ({
     if (!isOpen && !activeSubPicker) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
         if (activeSubPicker) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
           setActiveSubPicker(null);
         } else if (!embedded) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
           setIsOpen(false);
         }
       }
@@ -281,6 +285,16 @@ export const AppleDateTimePicker: React.FC<AppleDateTimePickerProps> = ({
 
     return days;
   }, [navYear, navMonth]);
+
+  const handleSelectMonthOrYear = (targetYear: number, targetMonth: number) => {
+    setNavYear(targetYear);
+    setNavMonth(targetMonth);
+    const maxDay = new Date(targetYear, targetMonth + 1, 0).getDate();
+    const clampedDay = Math.min(currentDate.getDate(), maxDay);
+    const newD = new Date(targetYear, targetMonth, clampedDay, hours, minutes, 0, 0);
+    onChange(toDatetimeLocalString(newD));
+    setActiveSubPicker(null);
+  };
 
   const handleSelectDay = (targetDate: Date) => {
     const newDate = new Date(targetDate);
@@ -591,108 +605,83 @@ export const AppleDateTimePicker: React.FC<AppleDateTimePickerProps> = ({
         )}
       </div>
 
-      {/* ─────────────────── LAYER 3: Dedicated Pop-up Box for Month / Year (Liquid Glass Blur & Apple Depth) ─────────────────── */}
+      {/* ─────────────────── In-Place Apple Calendar Month / Year View Switch ─────────────────── */}
       {shouldRenderSubPicker && (
         <div
           className={cn(
-            'absolute inset-0 !mt-0 z-30 rounded-2xl flex items-center justify-center p-2.5',
-            'bg-black/25 dark:bg-black/50 backdrop-blur-md',
-            'transition-opacity duration-200 ease-out',
+            'absolute inset-0 !mt-0 z-20 rounded-2xl p-3.5 flex flex-col gap-2.5',
+            'bg-white dark:bg-[#1c1c22]',
+            'transition-[opacity,transform] duration-200 ease-spring',
             isSubPickerExiting
-              ? 'opacity-0 pointer-events-none'
-              : 'opacity-100 pointer-events-auto animate-in fade-in duration-200'
+              ? 'opacity-0 scale-[0.97] pointer-events-none'
+              : 'opacity-100 scale-100 pointer-events-auto animate-in fade-in zoom-in-[0.97] duration-200'
           )}
-          onClick={() => setActiveSubPicker(null)}
         >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className={cn(
-              'w-full p-3 rounded-2xl bg-white/95 dark:bg-[#252528]/95 backdrop-blur-lg shadow-[0_24px_70px_rgba(0,0,0,0.35),inset_0_1px_1px_rgba(255,255,255,0.85)] dark:shadow-[0_24px_70px_rgba(0,0,0,0.65),inset_0_1px_1px_rgba(255,255,255,0.15)] border border-black/10 dark:border-white/15 flex flex-col gap-2',
-              'transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-200 ease-out',
-              isSubPickerExiting
-                ? 'scale-95 opacity-0'
-                : 'scale-100 opacity-100 animate-in fade-in zoom-in-95 duration-200'
-            )}
-          >
-            {/* Header: Clean Title + Close Button (Không mũi tên trái phải) */}
-            <div className="flex items-center justify-between pb-1.5 border-b border-black/5 dark:border-white/10">
-              <span className="text-[13px] font-semibold text-[#1d1d1f] dark:text-white px-1">
-                {renderedSubPicker === 'month' ? 'Chọn tháng' : 'Chọn năm'}
-              </span>
+          {/* Crisp Header: Title + Back/Close Icon Button */}
+          <div className="flex items-center justify-between pb-2 border-b border-black/[0.06] dark:border-white/10 shrink-0">
+            <span className="text-[13.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight px-0.5">
+              {renderedSubPicker === 'month' ? 'Chọn tháng' : 'Chọn năm'}
+            </span>
 
-              <button
-                type="button"
-                onClick={() => setActiveSubPicker(null)}
-                className="w-6 h-6 rounded-full bg-black/5 dark:bg-white/10 hover:bg-black/10 dark:hover:bg-white/20 text-[#86868b] hover:text-[#1d1d1f] dark:hover:text-white flex items-center justify-center transition-colors cursor-pointer active:scale-90"
-                title="Đóng"
-              >
-                <SFXmark size={12} />
-              </button>
-            </div>
-
-            {/* Body: Month Grid or Scrollable Year Grid (Cuộn chuột lên xuống mượt mà) */}
-            {renderedSubPicker === 'month' ? (
-              <div className="grid grid-cols-3 gap-1.5 py-1">
-                {MONTH_NAMES.map((mName, mIdx) => {
-                  const isCurrMonth = mIdx === navMonth;
-                  return (
-                    <button
-                      key={mName}
-                      type="button"
-                      onClick={() => {
-                        setNavMonth(mIdx);
-                        const newD = new Date(currentDate);
-                        newD.setFullYear(navYear);
-                        newD.setMonth(mIdx);
-                        onChange(toDatetimeLocalString(newD));
-                        setActiveSubPicker(null);
-                      }}
-                      className={cn(
-                        'py-2 rounded-xl text-[11.5px] font-medium transition-colors cursor-pointer text-center',
-                        isCurrMonth
-                          ? 'bg-[#0071e3] text-white font-semibold shadow-2xs'
-                          : 'hover:bg-black/5 dark:hover:bg-white/10 text-[#1d1d1f] dark:text-[#f5f5f7]'
-                      )}
-                    >
-                      {mName}
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <div
-                ref={yearListContainerRef}
-                className="grid grid-cols-3 gap-1.5 py-1 max-h-[195px] overflow-y-auto scrollbar-thin pr-1 select-none"
-              >
-                {YEAR_LIST.map((y) => {
-                  const isCurrYear = y === navYear;
-                  return (
-                    <button
-                      key={y}
-                      ref={isCurrYear ? activeYearRef : undefined}
-                      type="button"
-                      onClick={() => {
-                        setNavYear(y);
-                        const newD = new Date(currentDate);
-                        newD.setFullYear(y);
-                        newD.setMonth(navMonth);
-                        onChange(toDatetimeLocalString(newD));
-                        setActiveSubPicker(null);
-                      }}
-                      className={cn(
-                        'py-2 rounded-xl text-[12px] font-medium transition-colors cursor-pointer tabular-nums text-center',
-                        isCurrYear
-                          ? 'bg-[#0071e3] text-white font-semibold shadow-2xs'
-                          : 'hover:bg-black/5 dark:hover:bg-white/10 text-[#1d1d1f] dark:text-[#f5f5f7]'
-                      )}
-                    >
-                      {y}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+            <button
+              type="button"
+              onClick={() => setActiveSubPicker(null)}
+              className="w-6 h-6 rounded-full bg-black/[0.05] dark:bg-white/10 hover:bg-black/10 dark:hover:bg-white/20 text-[#86868b] hover:text-[#1d1d1f] dark:hover:text-white flex items-center justify-center transition-[transform,background-color,color] duration-150 ease-spring cursor-pointer active:scale-90"
+              title="Quay lại lịch"
+              aria-label="Quay lại lịch"
+            >
+              <SFXmark size={11} />
+            </button>
           </div>
+
+          {/* Body: Clean 3x4 Month Grid or Scrollable 3-Column Year Grid */}
+          {renderedSubPicker === 'month' ? (
+            <div className="grid grid-cols-3 gap-2 flex-1 content-center py-1">
+              {MONTH_NAMES.map((mName, mIdx) => {
+                const isCurrMonth = mIdx === navMonth;
+                return (
+                  <button
+                    key={mName}
+                    type="button"
+                    onClick={() => handleSelectMonthOrYear(navYear, mIdx)}
+                    className={cn(
+                      'py-2.5 rounded-xl text-[12px] font-medium transition-[transform,background-color,color,box-shadow] duration-180 ease-spring cursor-pointer text-center active:scale-95',
+                      isCurrMonth
+                        ? 'bg-[#0071e3] text-white font-semibold shadow-[0_2px_8px_rgba(0,113,227,0.35)]'
+                        : 'bg-black/[0.025] dark:bg-white/[0.04] hover:bg-[#0071e3]/10 dark:hover:bg-[#0071e3]/20 hover:text-[#0071e3] dark:hover:text-[#2997ff] text-[#1d1d1f] dark:text-[#f5f5f7]'
+                    )}
+                  >
+                    {mName}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div
+              ref={yearListContainerRef}
+              className="grid grid-cols-3 gap-1.5 flex-1 min-h-0 overflow-y-auto scrollbar-thin pr-1 py-0.5 content-start select-none"
+            >
+              {YEAR_LIST.map((y) => {
+                const isCurrYear = y === navYear;
+                return (
+                  <button
+                    key={y}
+                    ref={isCurrYear ? activeYearRef : undefined}
+                    type="button"
+                    onClick={() => handleSelectMonthOrYear(y, navMonth)}
+                    className={cn(
+                      'py-2 rounded-xl text-[12px] font-medium transition-[transform,background-color,color,box-shadow] duration-180 ease-spring cursor-pointer tabular-nums text-center active:scale-95',
+                      isCurrYear
+                        ? 'bg-[#0071e3] text-white font-semibold shadow-[0_2px_8px_rgba(0,113,227,0.35)]'
+                        : 'bg-black/[0.025] dark:bg-white/[0.04] hover:bg-[#0071e3]/10 dark:hover:bg-[#0071e3]/20 hover:text-[#0071e3] dark:hover:text-[#2997ff] text-[#1d1d1f] dark:text-[#f5f5f7]'
+                    )}
+                  >
+                    {y}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
     </div>

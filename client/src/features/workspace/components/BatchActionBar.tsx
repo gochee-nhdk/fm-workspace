@@ -17,13 +17,13 @@ export const BatchActionBar: React.FC<BatchActionBarProps> = React.memo(
     return createPortal(
       <div
         aria-hidden={!isVisible}
-        className={`fixed bottom-8 left-1/2 -translate-x-1/2 z-50 transition-[transform,opacity,visibility] duration-300 ease-spring ${
+        className={`fixed bottom-[calc(env(safe-area-inset-bottom,0px)+1.5rem)] left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-1.5rem)] transition-[transform,opacity,visibility] duration-300 ease-spring ${
           isVisible
             ? 'translate-y-0 opacity-100 scale-100 pointer-events-auto visible'
             : 'translate-y-16 opacity-0 scale-95 pointer-events-none invisible'
         }`}
       >
-        <div className="flex items-center gap-3 px-4 py-2.5 rounded-full bg-white/95 dark:bg-[#1c1c24]/95 backdrop-blur-lg border border-black/15 dark:border-white/20 shadow-[0_20px_50px_rgba(0,0,0,0.22)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.7)] text-[13px]">
+        <div className="flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-2.5 rounded-full bg-white/95 dark:bg-[#1c1c24]/95 backdrop-blur-lg border border-black/15 dark:border-white/20 shadow-[0_20px_50px_rgba(0,0,0,0.22)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.7)] text-[13px] whitespace-nowrap">
           <span className="flex items-center gap-2 font-medium text-[#1d1d1f] dark:text-white">
             <span className="min-w-5 h-5 px-1.5 rounded-full bg-[#0066cc] dark:bg-[#2997ff] text-white flex items-center justify-center text-[11px] font-bold">
               {selectedCount}

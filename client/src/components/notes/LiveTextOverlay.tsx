@@ -17,8 +17,60 @@ export interface LiveTextOverlayProps {
   imageId: string;
   imageUrl: string;
   enabled: boolean; // true = selectable text layer active; false = pointer-events-none (for pan/zoom)
+  imageRef?: React.RefObject<HTMLImageElement | null>;
   retryToken?: number;
   onStatusChange?: (status: LiveTextStatus) => void;
+}
+
+interface RenderedImageRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+function computeRenderedImageRect(
+  img: HTMLImageElement | null,
+  fallbackContainer: HTMLElement | null
+): RenderedImageRect {
+  if (img) {
+    const boxW = img.clientWidth;
+    const boxH = img.clientHeight;
+    if (boxW > 0 && boxH > 0) {
+      const natW = img.naturalWidth;
+      const natH = img.naturalHeight;
+      const baseLeft = img.offsetLeft;
+      const baseTop = img.offsetTop;
+
+      if (natW > 0 && natH > 0) {
+        // Compute exact painted bitmap rect inside <img> (eliminates any object-contain letterbox drift)
+        const scale = Math.min(boxW / natW, boxH / natH);
+        const renderedW = natW * scale;
+        const renderedH = natH * scale;
+        const padX = (boxW - renderedW) / 2;
+        const padY = (boxH - renderedH) / 2;
+        return {
+          left: baseLeft + padX,
+          top: baseTop + padY,
+          width: renderedW,
+          height: renderedH,
+        };
+      }
+
+      return { left: baseLeft, top: baseTop, width: boxW, height: boxH };
+    }
+  }
+
+  if (fallbackContainer) {
+    return {
+      left: 0,
+      top: 0,
+      width: fallbackContainer.clientWidth,
+      height: fallbackContainer.clientHeight,
+    };
+  }
+
+  return { left: 0, top: 0, width: 0, height: 0 };
 }
 
 const LIVE_TEXT_FONT_FAMILY =
@@ -95,6 +147,7 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
   imageId,
   imageUrl,
   enabled,
+  imageRef,
   retryToken = 0,
   onStatusChange,
 }) => {
@@ -108,7 +161,9 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
     fullText: '',
     lineCount: 0,
   });
-  const [overlaySize, setOverlaySize] = useState<{ width: number; height: number }>({
+  const [imageRect, setImageRect] = useState<RenderedImageRect>({
+    left: 0,
+    top: 0,
     width: 0,
     height: 0,
   });
@@ -118,26 +173,45 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
     onStatusChangeRef.current?.(next);
   };
 
-  // Observe rendered overlay dimensions (independent of CSS transform zoom)
+  // Observe exact painted <img> pixel bounds (pre-transform, accounting for any object-contain letterboxing)
   useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
+    const container = containerRef.current;
+    const img =
+      imageRef?.current ||
+      (container?.parentElement?.querySelector('img') as HTMLImageElement | null) ||
+      null;
 
-    const updateSize = () => {
-      const width = el.clientWidth;
-      const height = el.clientHeight;
-      setOverlaySize((prev) =>
-        prev.width === width && prev.height === height ? prev : { width, height }
+    const updateRect = () => {
+      const next = computeRenderedImageRect(img, container);
+      setImageRect((prev) =>
+        Math.abs(prev.left - next.left) < 0.25 &&
+        Math.abs(prev.top - next.top) < 0.25 &&
+        Math.abs(prev.width - next.width) < 0.25 &&
+        Math.abs(prev.height - next.height) < 0.25
+          ? prev
+          : next
       );
     };
 
-    updateSize();
+    updateRect();
 
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(updateSize);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
+    const observer =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateRect) : null;
+    if (observer) {
+      if (img) observer.observe(img);
+      if (container) observer.observe(container);
+    }
+    if (img) {
+      img.addEventListener('load', updateRect);
+    }
+    window.addEventListener('resize', updateRect);
+
+    return () => {
+      observer?.disconnect();
+      if (img) img.removeEventListener('load', updateRect);
+      window.removeEventListener('resize', updateRect);
+    };
+  }, [imageRef, imageUrl]);
 
   // Run Live Text OCR silently in the background whenever imageId, imageUrl, or retryToken changes
   useEffect(() => {
@@ -238,9 +312,10 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
   }, [status.fullText]);
 
   const renderedLines = useMemo(() => {
-    if (!result || result.lines.length === 0) return [];
-    const widthPx = overlaySize.width;
-    const heightPx = overlaySize.height;
+    if (!result || result.lines.length === 0 || result.hasAccurateBBoxes === false) return [];
+    const widthPx = imageRect.width;
+    const heightPx = imageRect.height;
+    if (widthPx <= 0 || heightPx <= 0) return [];
 
     return result.lines.map((line, lineIdx) => {
       const lineLeftPct = line.bbox.x0 * 100;
@@ -250,18 +325,20 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
       const lineWidthPct = lineWidthNorm * 100;
       const lineHeightPct = lineHeightNorm * 100;
 
-      const fontSizePx =
-        heightPx > 0 ? Math.max(8, lineHeightNorm * heightPx * 0.88) : 14;
+      const fontSizePx = Math.max(6, lineHeightNorm * heightPx * 0.9);
 
       const words =
         line.words.length > 0
           ? line.words.map((word, wordIdx) => {
               const isLast = wordIdx === line.words.length - 1;
               const wordWidthNorm = Math.max(0.001, word.bbox.x1 - word.bbox.x0);
+              const wordHeightNorm = Math.max(0.001, word.bbox.y1 - word.bbox.y0);
               const relLeftPct = ((word.bbox.x0 - line.bbox.x0) / lineWidthNorm) * 100;
-              const relWidthPct = (wordWidthNorm / lineWidthNorm) * 100;
-              const targetWordPx = widthPx > 0 ? wordWidthNorm * widthPx : 0;
-              const measuredPx = measureTextWidth(word.text, fontSizePx);
+              const relTopPct = ((word.bbox.y0 - line.bbox.y0) / lineHeightNorm) * 100;
+              const relHeightPct = (wordHeightNorm / lineHeightNorm) * 100;
+              const wordFontSizePx = Math.max(6, wordHeightNorm * heightPx * 0.9);
+              const targetWordPx = wordWidthNorm * widthPx;
+              const measuredPx = measureTextWidth(word.text, wordFontSizePx);
               const scaleX =
                 targetWordPx > 0 && measuredPx > 0
                   ? clampScaleX(targetWordPx / measuredPx)
@@ -269,15 +346,18 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
 
               return {
                 key: `${lineIdx}-${wordIdx}`,
-                text: isLast ? word.text : `${word.text} `,
+                text: word.text,
+                trailingSpace: !isLast,
                 leftPct: Math.max(0, Math.min(100, relLeftPct)),
-                widthPct: Math.max(0.5, Math.min(100, relWidthPct)),
+                topPct: Math.max(0, Math.min(100, relTopPct)),
+                heightPct: Math.max(20, Math.min(100, relHeightPct)),
+                fontSizePx: wordFontSizePx,
                 scaleX,
               };
             })
           : null;
 
-      const lineTargetPx = widthPx > 0 ? lineWidthNorm * widthPx : 0;
+      const lineTargetPx = lineWidthNorm * widthPx;
       const lineMeasuredPx = words ? 0 : measureTextWidth(line.text, fontSizePx);
       const lineScaleX =
         !words && lineTargetPx > 0 && lineMeasuredPx > 0
@@ -296,7 +376,7 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
         words,
       };
     });
-  }, [result, overlaySize.width, overlaySize.height]);
+  }, [result, imageRect.width, imageRect.height]);
 
   const hasText = renderedLines.length > 0;
   const isInteractive = enabled && hasText;
@@ -315,15 +395,25 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
       onDoubleClick={(e) => {
         if (isInteractive) e.stopPropagation();
       }}
+      style={
+        imageRect.width > 0 && imageRect.height > 0
+          ? {
+              left: `${imageRect.left}px`,
+              top: `${imageRect.top}px`,
+              width: `${imageRect.width}px`,
+              height: `${imageRect.height}px`,
+            }
+          : undefined
+      }
       className={
         isInteractive
-          ? 'fm-live-text-layer absolute inset-0 overflow-hidden pointer-events-auto cursor-text z-10'
-          : 'fm-live-text-layer absolute inset-0 overflow-hidden pointer-events-none select-none z-10'
+          ? 'fm-live-text-layer absolute overflow-hidden pointer-events-auto cursor-text z-10'
+          : 'fm-live-text-layer absolute overflow-hidden pointer-events-none select-none z-10'
       }
     >
       <style>{LIVE_TEXT_SCOPED_STYLES}</style>
 
-      {/* Transparent selectable text layer */}
+      {/* Transparent selectable text layer locked 1:1 to painted image pixels */}
       {hasText &&
         renderedLines.map((line) => (
           <div
@@ -343,23 +433,40 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
           >
             {line.words ? (
               line.words.map((word) => (
-                <span
-                  key={word.key}
-                  style={{
-                    position: 'absolute',
-                    left: `${word.leftPct}%`,
-                    top: 0,
-                    height: '100%',
-                    display: 'inline-block',
-                    color: 'transparent',
-                    whiteSpace: 'pre',
-                    transformOrigin: 'left top',
-                    transform: `scaleX(${word.scaleX})`,
-                    lineHeight: 1,
-                  }}
-                >
-                  {word.text}
-                </span>
+                <React.Fragment key={word.key}>
+                  <span
+                    style={{
+                      position: 'absolute',
+                      left: `${word.leftPct}%`,
+                      top: `${word.topPct}%`,
+                      height: `${word.heightPct}%`,
+                      fontSize: `${word.fontSizePx}px`,
+                      display: 'inline-block',
+                      color: 'transparent',
+                      whiteSpace: 'pre',
+                      transformOrigin: 'left top',
+                      transform: `scaleX(${word.scaleX})`,
+                      lineHeight: 1,
+                    }}
+                  >
+                    {word.text}
+                  </span>
+                  {word.trailingSpace && (
+                    <span
+                      style={{
+                        position: 'absolute',
+                        left: `${word.leftPct}%`,
+                        top: `${word.topPct}%`,
+                        fontSize: '1px',
+                        lineHeight: 1,
+                        color: 'transparent',
+                        pointerEvents: 'none',
+                      }}
+                    >
+                      {' '}
+                    </span>
+                  )}
+                </React.Fragment>
               ))
             ) : (
               <span

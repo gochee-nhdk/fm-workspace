@@ -595,7 +595,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         aria-modal="true"
         aria-label="Tìm kiếm nhanh Spotlight"
         className={cn(
-          'relative w-full max-w-2xl sm:max-w-[720px] bg-white/98 dark:bg-[#1e1e24]/98 rounded-[24px] shadow-[0_32px_90px_rgba(0,0,0,0.35),0_10px_30px_rgba(0,0,0,0.12),inset_0_1.5px_1px_rgba(255,255,255,1)] dark:shadow-[0_36px_100px_rgba(0,0,0,0.85),0_12px_36px_rgba(0,0,0,0.6),inset_0_1.5px_1px_rgba(255,255,255,0.15)] border border-black/10 dark:border-white/15 overflow-hidden z-10 flex flex-col',
+          'relative w-full max-w-2xl sm:max-w-[720px] max-h-[calc(100dvh-2rem)] sm:max-h-[calc(100dvh-8rem)] bg-white/98 dark:bg-[#1e1e24]/98 rounded-[24px] shadow-[0_32px_90px_rgba(0,0,0,0.35),0_10px_30px_rgba(0,0,0,0.12),inset_0_1.5px_1px_rgba(255,255,255,1)] dark:shadow-[0_36px_100px_rgba(0,0,0,0.85),0_12px_36px_rgba(0,0,0,0.6),inset_0_1.5px_1px_rgba(255,255,255,0.15)] border border-black/10 dark:border-white/15 overflow-hidden z-10 flex flex-col',
           isClosing ? 'liquid-droplet-exit' : 'liquid-droplet-enter'
         )}
       >
@@ -684,7 +684,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         <div
           ref={listRef}
           onMouseLeave={handleItemMouseLeave}
-          className="max-h-[420px] sm:max-h-[460px] overflow-y-auto p-3 space-y-1 scroll-smooth"
+          className="flex-1 min-h-0 max-h-[420px] sm:max-h-[460px] overflow-y-auto p-3 space-y-1 scroll-smooth"
         >
           {/* Quick Suggestions & Recent Searches (when query is empty) */}
           {!query && (
@@ -802,7 +802,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                         )}
                       />
                       {item.tag && (
-                        <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-md bg-black/[0.04] dark:bg-white/10 text-[#76767b] dark:text-[#a1a1a6] shrink-0">
+                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-md bg-black/[0.04] dark:bg-white/10 text-[#76767b] dark:text-[#a1a1a6] shrink-0">
                           {item.tag}
                         </span>
                       )}

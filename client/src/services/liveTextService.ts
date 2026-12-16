@@ -1,4 +1,4 @@
-import { createWorker, OEM, type Worker as TesseractWorker } from 'tesseract.js';
+import { createWorker, OEM, PSM, type Worker as TesseractWorker } from 'tesseract.js';
 import {
   extractTextFromImageWithFailover,
   getActiveGeminiKeys,
@@ -30,6 +30,8 @@ export interface LiveTextResult {
   fullText: string;
   refined: boolean;
   updatedAt: number;
+  /** True when line/word bboxes come from real OCR coordinates (false for plain-text fallback). */
+  hasAccurateBBoxes?: boolean;
 }
 
 export interface RecognizeLiveTextOptions {
@@ -45,17 +47,23 @@ const IDB_NAME = 'fm_live_text_cache';
 const IDB_VERSION = 1;
 const IDB_STORE = 'entries';
 const IDB_LRU_LIMIT = 200;
-const MAX_IMAGE_EDGE = 2000;
-const MIN_UPSCALE_TRIGGER_EDGE = 600;
-const MAX_UPSCALE_EDGE = 1200;
+const CACHE_KEY_VERSION = 'v2';
+const MAX_IMAGE_EDGE = 1280;
+const MIN_UPSCALE_TRIGGER_EDGE = 480;
+const MAX_UPSCALE_EDGE = 960;
 const MAX_REFINE_LINES = 200;
 const WORKER_INIT_TIMEOUT_MS = 20000;
 const RECOGNIZE_TIMEOUT_MS = 25000;
 
+const MIN_WORD_CONFIDENCE = 45;
+const MIN_LINE_CONFIDENCE = 45;
+const MIN_SINGLE_CHAR_CONFIDENCE = 68;
+const ALNUM_REGEX = /[\p{L}\p{N}]/u;
+const ALNUM_GLOBAL_REGEX = /[\p{L}\p{N}]/gu;
+
 const SELF_HOSTED_WORKER_PATH = '/ocr/worker.min.js';
 const SELF_HOSTED_CORE_PATH = '/ocr';
-const SELF_HOSTED_TESSDATA_PATH = '/ocr/tessdata';
-const FALLBACK_TESSDATA_PATH = 'https://tessdata.projectnaptha.com/4.0.0_fast';
+const FAST_TESSDATA_PATH = 'https://tessdata.projectnaptha.com/4.0.0_fast';
 
 interface CacheRecord {
   cacheKey: string;
@@ -67,7 +75,6 @@ interface CacheRecord {
 const memoryCache = new Map<string, LiveTextResult>();
 
 let workerPromise: Promise<TesseractWorker> | null = null;
-let resolvedLangPathPromise: Promise<string> | null = null;
 let workerQueue: Promise<unknown> = Promise.resolve();
 let dbPromise: Promise<IDBDatabase | null> | null = null;
 
@@ -107,7 +114,7 @@ function fnv1aHash(input: string): string {
 }
 
 export function buildLiveTextCacheKey(imageId: string, imageUrl: string): string {
-  return `${imageId}::${imageUrl.length}::${fnv1aHash(imageUrl)}`;
+  return `${CACHE_KEY_VERSION}::${imageId}::${imageUrl.length}::${fnv1aHash(imageUrl)}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -257,31 +264,6 @@ export async function clearLiveTextCache(): Promise<void> {
 // Tesseract.js Singleton Web Worker (self-hosted worker + WASM core)
 // ---------------------------------------------------------------------------
 
-async function resolveLangPath(): Promise<string> {
-  if (resolvedLangPathPromise) return resolvedLangPathPromise;
-
-  resolvedLangPathPromise = (async () => {
-    if (typeof fetch !== 'undefined') {
-      try {
-        const res = await fetch(`${SELF_HOSTED_TESSDATA_PATH}/vie.traineddata.gz`, {
-          method: 'HEAD',
-          cache: 'force-cache',
-        });
-        const contentType = (res.headers.get('content-type') || '').toLowerCase();
-        // Guard against SPA rewrite returning index.html with HTTP 200
-        if (res.ok && !contentType.includes('text/html')) {
-          return SELF_HOSTED_TESSDATA_PATH;
-        }
-      } catch {
-        // Fallback to CDN traineddata
-      }
-    }
-    return FALLBACK_TESSDATA_PATH;
-  })();
-
-  return resolvedLangPathPromise;
-}
-
 function withTimeout<T>(
   promise: Promise<T>,
   timeoutMs: number,
@@ -335,17 +317,28 @@ function withTimeout<T>(
   });
 }
 
+async function configureWorkerForFastDocuments(worker: TesseractWorker): Promise<void> {
+  try {
+    await worker.setParameters({
+      tessedit_pageseg_mode: PSM.AUTO,
+      user_defined_dpi: '150',
+      preserve_interword_spaces: '0',
+    });
+  } catch {
+    // Non-fatal: continue with default parameters if runtime rejects any option
+  }
+}
+
 async function getOrCreateWorker(): Promise<TesseractWorker> {
   if (workerPromise) return workerPromise;
 
   workerPromise = (async () => {
-    const langPath = await resolveLangPath();
     try {
-      return await withTimeout(
+      const worker = await withTimeout(
         createWorker('vie+eng', OEM.LSTM_ONLY, {
           workerPath: SELF_HOSTED_WORKER_PATH,
           corePath: SELF_HOSTED_CORE_PATH,
-          langPath,
+          langPath: FAST_TESSDATA_PATH,
           workerBlobURL: false,
           gzip: true,
           legacyCore: false,
@@ -355,11 +348,13 @@ async function getOrCreateWorker(): Promise<TesseractWorker> {
         WORKER_INIT_TIMEOUT_MS,
         'Khởi tạo bộ nhận diện OCR quá thời gian.'
       );
+      await configureWorkerForFastDocuments(worker);
+      return worker;
     } catch {
       // Fallback to default CDN worker/core if self-hosted assets fail to load
-      return await withTimeout(
+      const worker = await withTimeout(
         createWorker('vie+eng', OEM.LSTM_ONLY, {
-          langPath: FALLBACK_TESSDATA_PATH,
+          langPath: FAST_TESSDATA_PATH,
           gzip: true,
           legacyCore: false,
           legacyLang: false,
@@ -368,6 +363,8 @@ async function getOrCreateWorker(): Promise<TesseractWorker> {
         WORKER_INIT_TIMEOUT_MS,
         'Không thể tải bộ nhận diện OCR.'
       );
+      await configureWorkerForFastDocuments(worker);
+      return worker;
     }
   })().catch((err) => {
     workerPromise = null;
@@ -522,7 +519,14 @@ async function preprocessImageToCanvas(
     ctx.fillRect(0, 0, width, height);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
+    // Lightweight native GPU/C++ grayscale + contrast boost (no per-pixel JS loop)
+    if ('filter' in ctx) {
+      ctx.filter = 'grayscale(100%) contrast(115%)';
+    }
     ctx.drawImage(img, 0, 0, width, height);
+    if ('filter' in ctx) {
+      ctx.filter = 'none';
+    }
 
     return { canvas, width, height };
   } finally {
@@ -530,6 +534,26 @@ async function preprocessImageToCanvas(
       URL.revokeObjectURL(tempObjectUrl);
     }
   }
+}
+
+function canvasToFastBlob(canvas: HTMLCanvasElement): Promise<Blob | HTMLCanvasElement> {
+  return new Promise((resolve) => {
+    if (typeof canvas.toBlob !== 'function') {
+      resolve(canvas);
+      return;
+    }
+    try {
+      canvas.toBlob(
+        (blob) => {
+          resolve(blob || canvas);
+        },
+        'image/jpeg',
+        0.92
+      );
+    } catch {
+      resolve(canvas);
+    }
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -658,6 +682,7 @@ async function tryGeminiVisionFallback(
       lines,
       fullText,
       refined: true,
+      hasAccurateBBoxes: false,
       updatedAt: Date.now(),
     };
   } catch (err) {
@@ -699,6 +724,7 @@ async function tryRefineLinesWithAi(
       lines: updatedLines,
       fullText: updatedLines.map((l) => l.text).join('\n'),
       refined: true,
+      hasAccurateBBoxes: rawResult.hasAccurateBBoxes ?? true,
       updatedAt: Date.now(),
     };
 
@@ -718,6 +744,142 @@ async function tryRefineLinesWithAi(
 }
 
 // ---------------------------------------------------------------------------
+// OCR Bounding-Box Sanitization & False-Positive Filtering
+// ---------------------------------------------------------------------------
+
+function isValidOcrWord(
+  wordText: string,
+  wb: { x0: number; y0: number; x1: number; y1: number },
+  confidence: number | undefined,
+  canvasWidth: number,
+  canvasHeight: number
+): boolean {
+  if (!wordText) return false;
+  if (!wb || wb.x1 <= wb.x0 || wb.y1 <= wb.y0) return false;
+
+  const conf = typeof confidence === 'number' && Number.isFinite(confidence) ? confidence : 100;
+  if (conf < MIN_WORD_CONFIDENCE) return false;
+
+  const boxW = wb.x1 - wb.x0;
+  const boxH = wb.y1 - wb.y0;
+  const normW = boxW / canvasWidth;
+  const normH = boxH / canvasHeight;
+
+  // Reject sub-pixel specks and abnormally huge photo/graphic false positives
+  if (normH < 0.005 || boxH < 5 || boxW < 2) return false;
+  if (normH > 0.22 && conf < 82) return false;
+  if (normW > 0.92 && wordText.length < 4) return false;
+
+  const hasAlnum = ALNUM_REGEX.test(wordText);
+  if (!hasAlnum) {
+    // Allow high-confidence short punctuation connectors (e.g. ":", "-", "/") only
+    if (wordText.length > 2 || conf < 75) return false;
+  }
+
+  // Reject wildly stretched boxes (hallucinations spanning blank margins or photos)
+  const charCount = Math.max(1, wordText.length);
+  const perCharAspect = boxW / (boxH * charCount);
+  if (perCharAspect > 4.2 && conf < 82) return false;
+
+  // Reject thin vertical border/hairline noise (e.g. "|" or "/" from photo edges)
+  if (!hasAlnum && boxH / Math.max(1, boxW) > 5) return false;
+
+  return true;
+}
+
+function buildValidatedLineSegment(
+  segmentWords: LiveTextWord[],
+  fallbackLineConfidence: number | undefined
+): LiveTextLine | null {
+  if (segmentWords.length === 0) return null;
+
+  const text = segmentWords.map((w) => w.text).join(' ').replace(/\s+/g, ' ').trim();
+  if (!text) return null;
+
+  // Must contain at least one real letter or digit
+  const alnumMatches = text.match(ALNUM_GLOBAL_REGEX);
+  const alnumCount = alnumMatches ? alnumMatches.length : 0;
+  if (alnumCount === 0) return null;
+
+  const confValues = segmentWords
+    .map((w) => w.confidence)
+    .filter((c): c is number => typeof c === 'number' && Number.isFinite(c));
+  const avgConf =
+    confValues.length > 0
+      ? confValues.reduce((sum, c) => sum + c, 0) / confValues.length
+      : typeof fallbackLineConfidence === 'number' && Number.isFinite(fallbackLineConfidence)
+      ? fallbackLineConfidence
+      : 100;
+
+  if (avgConf < MIN_LINE_CONFIDENCE) return null;
+
+  const nonSpaceLen = text.replace(/\s+/g, '').length;
+  if (nonSpaceLen >= 3 && alnumCount / nonSpaceLen < 0.35 && avgConf < 75) {
+    return null;
+  }
+
+  // Tight bounding box strictly from surviving valid words
+  let x0 = 1;
+  let y0 = 1;
+  let x1 = 0;
+  let y1 = 0;
+  for (const w of segmentWords) {
+    if (w.bbox.x0 < x0) x0 = w.bbox.x0;
+    if (w.bbox.y0 < y0) y0 = w.bbox.y0;
+    if (w.bbox.x1 > x1) x1 = w.bbox.x1;
+    if (w.bbox.y1 > y1) y1 = w.bbox.y1;
+  }
+
+  const normW = x1 - x0;
+  const normH = y1 - y0;
+  if (normW <= 0 || normH <= 0) return null;
+
+  // Reject isolated single-character low-confidence noise (common over ID photos/seals)
+  if (nonSpaceLen === 1 && (avgConf < MIN_SINGLE_CHAR_CONFIDENCE || normH > 0.14 || normH < 0.008)) {
+    return null;
+  }
+
+  // Reject abnormally huge boxes covering >30% of the image area or >22% height
+  if (normH > 0.22 && (avgConf < 82 || text.length > 20)) return null;
+  if (normW * normH > 0.30) return null;
+
+  return {
+    text,
+    bbox: {
+      x0: clamp01(x0),
+      y0: clamp01(y0),
+      x1: clamp01(x1),
+      y1: clamp01(y1),
+    },
+    words: segmentWords,
+    confidence: avgConf,
+  };
+}
+
+function splitWordsIntoLineSegments(words: LiveTextWord[]): LiveTextWord[][] {
+  if (words.length <= 1) return words.length === 1 ? [words] : [];
+
+  const sorted = [...words].sort((a, b) => a.bbox.x0 - b.bbox.x0);
+  const avgHeight =
+    sorted.reduce((sum, w) => sum + (w.bbox.y1 - w.bbox.y0), 0) / sorted.length;
+  // Split across wide horizontal gaps (e.g. photo or blank column between text)
+  const maxGap = Math.max(avgHeight * 3.5, 0.12);
+
+  const segments: LiveTextWord[][] = [[sorted[0]]];
+  for (let i = 1; i < sorted.length; i++) {
+    const prev = sorted[i - 1];
+    const curr = sorted[i];
+    const gap = curr.bbox.x0 - prev.bbox.x1;
+    if (gap > maxGap) {
+      segments.push([curr]);
+    } else {
+      segments[segments.length - 1].push(curr);
+    }
+  }
+  return segments;
+}
+
+// ---------------------------------------------------------------------------
 // Main Live Text Recognition Entrypoint
 // ---------------------------------------------------------------------------
 
@@ -730,7 +892,7 @@ export async function recognizeImageLiveText(
   if (signal?.aborted) throw createAbortError();
 
   if (!imageUrl || typeof imageUrl !== 'string') {
-    return { lines: [], fullText: '', refined: true, updatedAt: Date.now() };
+    return { lines: [], fullText: '', refined: true, hasAccurateBBoxes: true, updatedAt: Date.now() };
   }
 
   const cacheKey = buildLiveTextCacheKey(imageId, imageUrl);
@@ -739,17 +901,21 @@ export async function recognizeImageLiveText(
   if (!options?.forceRefresh) {
     const cached = await readCache(cacheKey);
     if (signal?.aborted) throw createAbortError();
-    if (cached && cached.lines.length > 0) {
+    if (cached && (cached.lines.length > 0 || cached.fullText.trim().length > 0)) {
       options?.onRawResult?.(cached);
-      if (!cached.refined) {
+      if (!cached.refined && cached.lines.length > 0) {
         void tryRefineLinesWithAi(cached, cacheKey, options);
       }
       return cached;
     }
   }
 
-  // 2. Preprocess image on detached canvas (handles data:, blob:, remote URLs, high/low DPI)
+  // 2. Preprocess image on detached canvas (downscaled <= 1280px, GPU grayscale + contrast)
   const { canvas, width, height } = await preprocessImageToCanvas(imageUrl, signal);
+  if (signal?.aborted) throw createAbortError();
+
+  // Encode compact JPEG blob off main thread for fast worker transfer & Leptonica decode
+  const ocrInput = await canvasToFastBlob(canvas);
   if (signal?.aborted) throw createAbortError();
 
   // 3. Run queued Tesseract.js recognition with block/line/word bounding boxes
@@ -762,62 +928,53 @@ export async function recognizeImageLiveText(
       if (signal?.aborted) throw createAbortError();
 
       const { data } = await withTimeout(
-        worker.recognize(canvas, {}, { text: true, blocks: true }),
+        worker.recognize(ocrInput, {}, { text: true, blocks: true }),
         RECOGNIZE_TIMEOUT_MS,
         'Nhận diện văn bản trên ảnh quá thời gian.',
         signal
       );
 
-      let lines: LiveTextLine[] = [];
+      // Normalize strictly against exact canvas dimensions fed into worker.recognize()
+      const normWidth = canvas.width || width;
+      const normHeight = canvas.height || height;
+
+      const lines: LiveTextLine[] = [];
       const blocks = data.blocks ?? [];
 
       for (const block of blocks) {
         for (const paragraph of block.paragraphs ?? []) {
           for (const line of paragraph.lines ?? []) {
-            const lineText = (line.text || '').replace(/\s+/g, ' ').trim();
-            if (!lineText) continue;
-
-            const lb = line.bbox;
-            if (!lb || lb.x1 <= lb.x0 || lb.y1 <= lb.y0) continue;
-
-            const normalizedLineBox: LiveTextBBox = {
-              x0: clamp01(lb.x0 / width),
-              y0: clamp01(lb.y0 / height),
-              x1: clamp01(lb.x1 / width),
-              y1: clamp01(lb.y1 / height),
-            };
-
-            const words: LiveTextWord[] = [];
+            const validWords: LiveTextWord[] = [];
             for (const word of line.words ?? []) {
               const wordText = (word.text || '').trim();
-              if (!wordText) continue;
               const wb = word.bbox;
-              if (!wb || wb.x1 <= wb.x0 || wb.y1 <= wb.y0) continue;
-              words.push({
+              if (!isValidOcrWord(wordText, wb, word.confidence, normWidth, normHeight)) {
+                continue;
+              }
+              validWords.push({
                 text: wordText,
                 bbox: {
-                  x0: clamp01(wb.x0 / width),
-                  y0: clamp01(wb.y0 / height),
-                  x1: clamp01(wb.x1 / width),
-                  y1: clamp01(wb.y1 / height),
+                  x0: clamp01(wb.x0 / normWidth),
+                  y0: clamp01(wb.y0 / normHeight),
+                  x1: clamp01(wb.x1 / normWidth),
+                  y1: clamp01(wb.y1 / normHeight),
                 },
                 confidence: word.confidence,
               });
             }
 
-            lines.push({
-              text: lineText,
-              bbox: normalizedLineBox,
-              words,
-              confidence: line.confidence,
-            });
+            if (validWords.length === 0) continue;
+
+            // Split horizontally if a single Tesseract line spans across a photo or wide blank margin
+            const segments = splitWordsIntoLineSegments(validWords);
+            for (const segment of segments) {
+              const validated = buildValidatedLineSegment(segment, line.confidence);
+              if (validated) {
+                lines.push(validated);
+              }
+            }
           }
         }
-      }
-
-      // Fallback if Tesseract returned plain data.text without populated blocks
-      if (lines.length === 0 && typeof data.text === 'string' && data.text.trim()) {
-        lines = buildSyntheticLinesFromPlainText(data.text);
       }
 
       // Sort top-to-bottom, then left-to-right for natural browser text selection order
@@ -833,6 +990,7 @@ export async function recognizeImageLiveText(
         lines,
         fullText,
         refined: false,
+        hasAccurateBBoxes: true,
         updatedAt: Date.now(),
       };
     }, signal);
@@ -849,7 +1007,7 @@ export async function recognizeImageLiveText(
     if (signal?.aborted) throw createAbortError();
 
     if (visionResult) {
-      if (visionResult.lines.length > 0) {
+      if (visionResult.fullText.trim().length > 0) {
         await writeCache(cacheKey, visionResult);
       }
       options?.onRawResult?.(visionResult);
@@ -864,6 +1022,7 @@ export async function recognizeImageLiveText(
       lines: [],
       fullText: '',
       refined: true,
+      hasAccurateBBoxes: true,
       updatedAt: Date.now(),
     };
     options?.onRawResult?.(emptyResult);

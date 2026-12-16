@@ -46,7 +46,8 @@ export function getRotatedCanvasSize(
 }
 
 /**
- * Create a clean, centered initial crop box within the image bounds.
+ * Create a clean initial crop box covering the full image bounds
+ * (or the maximum centered rectangle matching the requested aspect ratio).
  */
 export function createInitialCropBox(
   canvasW: number,
@@ -55,22 +56,20 @@ export function createInitialCropBox(
 ): CropRect {
   const safeW = Math.max(1, Math.round(canvasW));
   const safeH = Math.max(1, Math.round(canvasH));
-  const targetW = Math.max(1, Math.round(safeW * 0.86));
-  const targetH = Math.max(1, Math.round(safeH * 0.86));
 
   if (!aspectRatio) {
     return {
-      x: Math.round((safeW - targetW) / 2),
-      y: Math.round((safeH - targetH) / 2),
-      w: targetW,
-      h: targetH,
+      x: 0,
+      y: 0,
+      w: safeW,
+      h: safeH,
     };
   }
 
-  let w = targetW;
+  let w = safeW;
   let h = w / aspectRatio;
-  if (h > targetH) {
-    h = targetH;
+  if (h > safeH) {
+    h = safeH;
     w = h * aspectRatio;
   }
   w = clamp(Math.round(w), 1, safeW);

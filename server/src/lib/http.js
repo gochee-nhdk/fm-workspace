@@ -5,6 +5,7 @@ const MAX_JSON_DEPTH = 12;
 const MAX_JSON_NODES = 10000;
 const SAFE_HOST_HEADER_RE = /^[a-zA-Z0-9.-]+(:\d{1,5})?$/;
 const HEADER_INJECTION_RE = /[\r\n\0\u0085\u2028\u2029]/;
+const VERCEL_APP_ORIGIN_RE = /^https:\/\/fm-workspace(?:-[a-z0-9-]+)?\.vercel\.app$/i;
 
 function isHostedEnvironment() {
   return (
@@ -81,9 +82,8 @@ function applyCorsAndSecurityHeaders(req, res) {
     const normalized = normalizeOrigin(candidate);
     if (normalized) envOrigins.add(normalized);
   }
-  if (envOrigins.size === 0) {
-    envOrigins.add('https://fm-workspace.vercel.app');
-  }
+  // Always trust the canonical production Vercel frontend even when Render sets RENDER_EXTERNAL_URL
+  envOrigins.add('https://fm-workspace.vercel.app');
 
   let isAllowedOrigin = false;
   let safeNormalizedOrigin = '';
@@ -98,8 +98,14 @@ function applyCorsAndSecurityHeaders(req, res) {
           (!hosted && safeNormalizedOrigin === `http://${host}`));
       const matchesLocalDev =
         !hosted && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?$/.test(safeNormalizedOrigin);
+      const matchesVercelApp = VERCEL_APP_ORIGIN_RE.test(safeNormalizedOrigin);
 
-      if (envOrigins.has(safeNormalizedOrigin) || matchesSameHost || matchesLocalDev) {
+      if (
+        envOrigins.has(safeNormalizedOrigin) ||
+        matchesVercelApp ||
+        matchesSameHost ||
+        matchesLocalDev
+      ) {
         isAllowedOrigin = true;
       }
     }
@@ -110,11 +116,12 @@ function applyCorsAndSecurityHeaders(req, res) {
     res.setHeader('Access-Control-Allow-Credentials', 'true');
   }
   res.setHeader('Vary', 'Origin');
-  res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,POST');
+  res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,POST,PUT,DELETE');
   res.setHeader(
     'Access-Control-Allow-Headers',
-    'X-Requested-With, Accept, Content-Type, X-Suppress-Error-Toast'
+    'Content-Type, Accept, X-Requested-With, X-Suppress-Error-Toast, Authorization'
   );
+  res.setHeader('Access-Control-Max-Age', '86400');
 
   // Hardened Security Headers
   res.setHeader('X-Content-Type-Options', 'nosniff');

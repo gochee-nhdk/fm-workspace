@@ -159,12 +159,13 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
   const imageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
   const currentImageUrlRef = useRef<string>('');
 
-  // Selected annotation for moving / dragging / resizing in 'select' mode
+  // Selected annotation for moving / dragging / resizing in 'select' / 'text' mode
   const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null);
   const [isDraggingSelected, setIsDraggingSelected] = useState<boolean>(false);
   const [isResizingText, setIsResizingText] = useState<boolean>(false);
   const dragStartPointRef = useRef<Point | null>(null);
   const dragOriginalAnnotationRef = useRef<Annotation | null>(null);
+  const hasDraggedRef = useRef<boolean>(false);
 
   // Active drawing interaction
   const [isDrawing, setIsDrawing] = useState<boolean>(false);
@@ -217,13 +218,39 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
   const liveCropBoxRef = useRef<CropRect | null>(null);
   const [cropAspectRatio, setCropAspectRatio] = useState<number | null>(null);
 
-  // Canvas DOM refs
+  // Canvas DOM refs & measured stage interior size (ensures 1:1 exact canvas & CropOverlay bounds)
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const inlineTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const [stageSize, setStageSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   const [isSaving, setIsSaving] = useState(false);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
+
+  // Measure canvas workspace stage interior dimensions (excluding padding)
+  useEffect(() => {
+    if (!shouldRender) return;
+    const el = containerRef.current;
+    if (!el) return;
+
+    const measure = () => {
+      const style = window.getComputedStyle(el);
+      const padX = parseFloat(style.paddingLeft || '0') + parseFloat(style.paddingRight || '0');
+      const padY = parseFloat(style.paddingTop || '0') + parseFloat(style.paddingBottom || '0');
+      const w = Math.max(0, Math.floor(el.clientWidth - padX));
+      const h = Math.max(0, Math.floor(el.clientHeight - padY));
+      setStageSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+    };
+
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    window.addEventListener('resize', measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [shouldRender]);
 
   const isDirty =
     annotations.length > 0 ||
@@ -271,6 +298,9 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
 
   // Tool toggle handler: clicking the active tool toggles it off and switches back to 'select' mode
   const handleSelectTool = (tool: AnnotationTool) => {
+    if (activeInlineText) {
+      commitActiveInlineText();
+    }
     if (activeTool === tool && tool !== 'select') {
       setActiveTool('select');
       toast('Đã về chế độ trỏ chuột di chuyển', { icon: '👆', duration: 1500 });
@@ -279,6 +309,9 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
         setCropBox(null);
         liveCropBoxRef.current = null;
         setCropAspectRatio(null);
+      }
+      if (tool !== 'select' && tool !== 'text') {
+        setSelectedAnnotationId(null);
       }
       setActiveTool(tool);
     }
@@ -299,7 +332,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
       strokeWidthDisplayRef.current.textContent = `${val}px`;
     }
     if (strokeWidthDotRef.current) {
-      const sz = Math.min(18, Math.max(2, val * 0.7));
+      const sz = Math.min(14, Math.max(3, val * 0.5));
       strokeWidthDotRef.current.style.width = `${sz}px`;
       strokeWidthDotRef.current.style.height = `${sz}px`;
     }
@@ -831,9 +864,9 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
       return;
     }
 
-    // ── SELECT / MOVE / RESIZE MODE ──
-    if (activeTool === 'select') {
-      // Check if clicking close button of selected text -> Quick delete
+    // ── SELECT / MOVE / RESIZE MODE (and direct interaction with existing text in Text mode) ──
+    if (activeTool === 'select' || activeTool === 'text') {
+      // Check if clicking close button or resize handle of an already selected text
       if (selectedAnnotationId) {
         const selected = annotations.find((a) => a.id === selectedAnnotationId);
         if (selected && selected.type === 'text' && isHitTextCloseBtn(pt, selected as TextAnnotation)) {
@@ -844,9 +877,9 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
           return;
         }
 
-        // Check if clicking resize handle of an already selected text
         if (selected && selected.type === 'text' && isHitResizeHandle(pt, selected as TextAnnotation)) {
           setIsResizingText(true);
+          hasDraggedRef.current = false;
           dragStartPointRef.current = pt;
           dragOriginalAnnotationRef.current = JSON.parse(JSON.stringify(selected));
           return;
@@ -854,56 +887,57 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
       }
 
       const hit = findAnnotationAt(pt);
-      if (hit) {
-        setSelectedAnnotationId(hit.id);
-        if (hit.type === 'text') {
-          syncTextToolbarFromAnnotation(hit as TextAnnotation);
+
+      if (activeTool === 'select') {
+        if (hit) {
+          setSelectedAnnotationId(hit.id);
+          if (hit.type === 'text') {
+            syncTextToolbarFromAnnotation(hit as TextAnnotation);
+          }
+          setIsDraggingSelected(true);
+          hasDraggedRef.current = false;
+          dragStartPointRef.current = pt;
+          dragOriginalAnnotationRef.current = JSON.parse(JSON.stringify(hit));
+        } else {
+          setSelectedAnnotationId(null);
         }
+        return;
+      }
+
+      // activeTool === 'text':
+      // Single-click directly on existing text -> select it (show move/resize/delete handles)
+      // Double-click -> re-opens inline text editing (handled by handleCanvasDoubleClick)
+      if (hit && hit.type === 'text') {
+        setSelectedAnnotationId(hit.id);
+        syncTextToolbarFromAnnotation(hit as TextAnnotation);
         setIsDraggingSelected(true);
+        hasDraggedRef.current = false;
         dragStartPointRef.current = pt;
         dragOriginalAnnotationRef.current = JSON.parse(JSON.stringify(hit));
-      } else {
-        setSelectedAnnotationId(null);
+        return;
       }
+
+      // Clicking empty canvas while an annotation is selected -> immediately deselect & hide box
+      if (selectedAnnotationId) {
+        setSelectedAnnotationId(null);
+        return;
+      }
+
+      // Otherwise create a new direct inline text box at clicked point
+      setIsInlineColorOpen(false);
+      setActiveInlineText({
+        type: 'text',
+        canvasX: pt.x,
+        canvasY: pt.y,
+        width: 240,
+        text: '',
+      });
       return;
     }
 
     if (activeTool === 'eraser') {
       eraseAt(pt);
       setIsDrawing(true);
-      return;
-    }
-
-    // ── DIRECT IN-IMAGE TEXT MODE ──
-    if (activeTool === 'text') {
-      const hit = findAnnotationAt(pt);
-
-      if (hit && hit.type === 'text') {
-        const t = hit as TextAnnotation;
-        syncTextToolbarFromAnnotation(t);
-        setSelectedAnnotationId(null);
-        setIsInlineColorOpen(false);
-        setActiveInlineText({
-          id: t.id,
-          type: 'text',
-          canvasX: t.x,
-          canvasY: t.y,
-          width: t.width || 220,
-          text: t.text,
-        });
-        setAnnotations((prev) => prev.filter((a) => a.id !== t.id));
-      } else {
-        // Direct inline in-image text box
-        setSelectedAnnotationId(null);
-        setIsInlineColorOpen(false);
-        setActiveInlineText({
-          type: 'text',
-          canvasX: pt.x,
-          canvasY: pt.y,
-          width: 240,
-          text: '',
-        });
-      }
       return;
     }
 
@@ -946,10 +980,18 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     if (!pt) return;
 
     // ── RESIZE SELECTED TEXT (Expand box directly on image) ──
-    if (activeTool === 'select' && isResizingText && dragStartPointRef.current && dragOriginalAnnotationRef.current) {
+    if (
+      (activeTool === 'select' || activeTool === 'text') &&
+      isResizingText &&
+      dragStartPointRef.current &&
+      dragOriginalAnnotationRef.current
+    ) {
       const orig = dragOriginalAnnotationRef.current as TextAnnotation;
       const dx = pt.x - dragStartPointRef.current.x;
       const dy = pt.y - dragStartPointRef.current.y;
+      if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
+        hasDraggedRef.current = true;
+      }
       const newWidth = Math.max(80, (orig.width || 120) + dx);
       // Scale font size proportionally if dragging vertically
       const newFontSize = Math.min(80, Math.max(12, Math.round(orig.fontSize + dy * 0.15)));
@@ -968,9 +1010,17 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     }
 
     // ── MOVE SELECTED ANNOTATION ──
-    if (activeTool === 'select' && isDraggingSelected && dragStartPointRef.current && dragOriginalAnnotationRef.current) {
+    if (
+      (activeTool === 'select' || activeTool === 'text') &&
+      isDraggingSelected &&
+      dragStartPointRef.current &&
+      dragOriginalAnnotationRef.current
+    ) {
       const dx = pt.x - dragStartPointRef.current.x;
       const dy = pt.y - dragStartPointRef.current.y;
+      if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
+        hasDraggedRef.current = true;
+      }
       const orig = dragOriginalAnnotationRef.current;
 
       setAnnotations((prev) =>
@@ -1037,16 +1087,22 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
       setIsResizingText(false);
       dragStartPointRef.current = null;
       dragOriginalAnnotationRef.current = null;
-      pushState([...annotations]);
+      if (hasDraggedRef.current) {
+        hasDraggedRef.current = false;
+        pushState([...annotations]);
+      }
       return;
     }
 
-    // ── FINISH DRAGGING IN SELECT MODE ──
+    // ── FINISH DRAGGING IN SELECT / TEXT MODE ──
     if (isDraggingSelected) {
       setIsDraggingSelected(false);
       dragStartPointRef.current = null;
       dragOriginalAnnotationRef.current = null;
-      pushState([...annotations]);
+      if (hasDraggedRef.current) {
+        hasDraggedRef.current = false;
+        pushState([...annotations]);
+      }
       return;
     }
 
@@ -1076,9 +1132,9 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     }
   };
 
-  // Double-click existing text annotation in select mode to edit inline
+  // Double-click existing text annotation in select/text mode to re-open inline editing
   const handleCanvasDoubleClick = (e: React.MouseEvent) => {
-    if (activeTool !== 'select') return;
+    if (activeTool !== 'select' && activeTool !== 'text') return;
     const pt = getCanvasCoords(e);
     if (!pt) return;
     const hit = findAnnotationAt(pt);
@@ -1099,7 +1155,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     }
   };
 
-  // Commit typed text and return the newly created annotation (if non-empty)
+  // Commit typed text and immediately clear selection (Apple Markup behavior: no stuck selection frame)
   const commitActiveInlineText = (): TextAnnotation | null => {
     if (!activeInlineText) return null;
     const trimmed = activeInlineText.text.trim();
@@ -1122,8 +1178,10 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
         effects: { ...textEffects },
       };
       pushState([...annotations, created]);
-      setSelectedAnnotationId(created.id);
+    } else if (activeInlineText.id) {
+      pushState([...annotations]);
     }
+    setSelectedAnnotationId(null);
     setActiveInlineText(null);
     setIsInlineColorOpen(false);
     return created;
@@ -1324,9 +1382,45 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
 
   if (!shouldRender) return null;
 
+  // Compute exact 1:1 fitted canvas display dimensions inside the stage interior
+  const rotatedCanvasSize = getRotatedCanvasSize(naturalSize, rotation);
+  const displaySize = (() => {
+    const cw = rotatedCanvasSize.w;
+    const ch = rotatedCanvasSize.h;
+    if (cw <= 0 || ch <= 0) return null;
+    const availW =
+      stageSize.w > 0
+        ? stageSize.w
+        : typeof window !== 'undefined'
+        ? Math.max(200, Math.floor(window.innerWidth * 0.9))
+        : cw;
+    const availH =
+      stageSize.h > 0
+        ? stageSize.h
+        : typeof window !== 'undefined'
+        ? Math.max(200, window.innerHeight - 190)
+        : ch;
+    const scale = Math.min(availW / cw, availH / ch, 1);
+    return {
+      w: Math.max(1, Math.round(cw * scale)),
+      h: Math.max(1, Math.round(ch * scale)),
+    };
+  })();
+
   // Compute screen position of active inline text directly on top of image
   const inlineScreenPos = activeInlineText ? getScreenCoords({ x: activeInlineText.canvasX, y: activeInlineText.canvasY }) : null;
-  const canvasScale = canvasRef.current && naturalSize.w > 0 ? canvasRef.current.getBoundingClientRect().width / canvasRef.current.width : 1;
+  const canvasScale =
+    displaySize && rotatedCanvasSize.w > 0
+      ? displaySize.w / rotatedCanvasSize.w
+      : canvasRef.current && naturalSize.w > 0
+      ? canvasRef.current.getBoundingClientRect().width / canvasRef.current.width
+      : 1;
+
+  // Dynamic slider track fill percentages for Apple-style compact sliders
+  const strokeSliderPct = Math.round(((selectedStrokeWidth - 1) / (40 - 1)) * 100);
+  const fontSliderPct = Math.round(((selectedFontSize - 10) / (80 - 10)) * 100);
+  const APPLE_SLIDER_CLASS =
+    'appearance-none h-1 rounded-full cursor-pointer outline-none touch-manipulation [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-3.5 [&::-webkit-slider-thumb]:h-3.5 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow-[0_1px_4px_rgba(0,0,0,0.45)] [&::-webkit-slider-thumb]:transition-transform [&::-webkit-slider-thumb]:duration-150 [&::-webkit-slider-thumb]:ease-spring hover:[&::-webkit-slider-thumb]:scale-115 active:[&::-webkit-slider-thumb]:scale-95 [&::-moz-range-thumb]:w-3.5 [&::-moz-range-thumb]:h-3.5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-white [&::-moz-range-thumb]:shadow-[0_1px_4px_rgba(0,0,0,0.45)]';
 
   return createPortal(
     <div
@@ -1368,7 +1462,15 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
       {/* ────────────────── CANVAS WORKSPACE STAGE ────────────────── */}
       <main
         ref={containerRef}
-        className="flex-1 w-full relative flex items-center justify-center overflow-auto p-4 sm:p-6"
+        onMouseDown={(e) => {
+          if (e.target !== e.currentTarget) return;
+          if (activeInlineText) {
+            commitActiveInlineText();
+          } else if (selectedAnnotationId) {
+            setSelectedAnnotationId(null);
+          }
+        }}
+        className="flex-1 w-full relative flex items-center justify-center overflow-hidden p-5 sm:p-7"
         style={{
           cursor:
             activeTool === 'select'
@@ -1384,11 +1486,22 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
               : activeTool === 'eraser'
               ? 'cell'
               : activeTool === 'text'
-              ? 'text'
+              ? isResizingText
+                ? 'nwse-resize'
+                : isDraggingSelected
+                ? 'grabbing'
+                : 'text'
               : 'crosshair',
         }}
       >
-        <div className="relative inline-flex items-center justify-center max-w-full max-h-full rounded-xl shadow-[0_20px_70px_rgba(0,0,0,0.85)] border border-white/15">
+        <div
+          style={
+            displaySize
+              ? { width: `${displaySize.w}px`, height: `${displaySize.h}px` }
+              : undefined
+          }
+          className="relative shrink-0 rounded-[11px] shadow-[0_20px_70px_rgba(0,0,0,0.85)] ring-1 ring-white/15"
+        >
           <canvas
             ref={canvasRef}
             onMouseDown={handlePointerDown}
@@ -1398,24 +1511,21 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
             onTouchStart={handlePointerDown}
             onTouchMove={handlePointerMove}
             onTouchEnd={handlePointerUp}
-            className="block max-h-[calc(100vh-190px)] max-w-[90vw] w-auto h-auto rounded-[11px] select-none touch-none"
+            className="block w-full h-full rounded-[11px] select-none touch-none"
           />
 
-          {/* Interactive Apple-grade Crop Overlay */}
-          {activeTool === 'crop' && cropBox && (() => {
-            const { w: canvasW, h: canvasH } = getRotatedCanvasSize(naturalSize, rotation);
-            return (
-              <CropOverlay
-                cropBox={cropBox}
-                canvasW={canvasW}
-                canvasH={canvasH}
-                aspectRatio={cropAspectRatio}
-                canvasRef={canvasRef}
-                liveCropBoxRef={liveCropBoxRef}
-                onCommit={handleCropBoxCommit}
-              />
-            );
-          })()}
+          {/* Interactive Apple-grade Crop Overlay (1:1 exact full-image alignment) */}
+          {activeTool === 'crop' && cropBox && rotatedCanvasSize.w > 0 && rotatedCanvasSize.h > 0 && (
+            <CropOverlay
+              cropBox={cropBox}
+              canvasW={rotatedCanvasSize.w}
+              canvasH={rotatedCanvasSize.h}
+              aspectRatio={cropAspectRatio}
+              canvasRef={canvasRef}
+              liveCropBoxRef={liveCropBoxRef}
+              onCommit={handleCropBoxCommit}
+            />
+          )}
 
           {/* Direct In-Image Inline Textarea Editor — Apple Liquid Glass Floating Toolbar + Minimal #007AFF Selection Frame */}
           {activeInlineText && inlineScreenPos && (() => {
@@ -1634,6 +1744,10 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    if (activeInlineText.id) {
+                      pushState([...annotations]);
+                    }
+                    setSelectedAnnotationId(null);
                     setActiveInlineText(null);
                     setIsInlineColorOpen(false);
                   }}
@@ -1718,7 +1832,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                     }}
                     className="block w-full p-0 m-0 border-0 ring-0 focus:ring-0 focus:outline-none shadow-none bg-transparent resize-none placeholder:text-white/50 overflow-hidden"
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                         e.preventDefault();
                         commitActiveInlineText();
                       } else if (e.key === 'Escape') {
@@ -1754,325 +1868,338 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
         </div>
       </main>
 
-      {/* ────────────────── BOTTOM FLOATING MARKUP TOOLBAR (Apple Liquid Glass Pill) ────────────────── */}
-      <footer className="h-20 sm:h-24 flex flex-col items-center justify-center px-4 pb-3 pt-1 shrink-0 z-30 gap-1.5">
-        <div className="flex items-center gap-1 sm:gap-2 px-3 sm:px-4 py-2 rounded-full bg-black/65 dark:bg-white/[0.08] backdrop-blur-3xl border border-white/20 shadow-[0_16px_50px_rgba(0,0,0,0.6),inset_0_1px_1px_rgba(255,255,255,0.3)] text-white flex-wrap justify-center">
-          {/* Tool 1: Con trỏ chọn & di chuyển (Select) */}
-          <button
-            type="button"
-            onClick={() => setActiveTool('select')}
-            aria-label="Chọn và di chuyển"
-            aria-pressed={activeTool === 'select'}
-            className={cn(
-              "w-9 h-9 rounded-full flex items-center justify-center",
-              SPRING_ICON_BTN,
-              activeTool === 'select'
-                ? "bg-[#007AFF] text-white scale-105 shadow-[0_4px_16px_rgba(0,122,255,0.45),inset_0_1px_1px_rgba(255,255,255,0.3)]"
-                : "text-white/70 hover:text-white hover:bg-white/12"
-            )}
-            title="Công cụ chọn & di chuyển (Phím V hoặc S)"
-          >
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z" />
-              <path d="M13 13l6 6" />
-            </svg>
-          </button>
-
-          {/* Tool 2: Bút vẽ (Pen) */}
-          <button
-            type="button"
-            onClick={() => handleSelectTool('pen')}
-            aria-label="Bút vẽ tự do"
-            aria-pressed={activeTool === 'pen'}
-            className={cn(
-              "w-9 h-9 rounded-full flex items-center justify-center",
-              SPRING_ICON_BTN,
-              activeTool === 'pen'
-                ? "bg-[#007AFF] text-white scale-105 shadow-[0_4px_16px_rgba(0,122,255,0.45),inset_0_1px_1px_rgba(255,255,255,0.3)]"
-                : "text-white/70 hover:text-white hover:bg-white/12"
-            )}
-            title="Bút vẽ tự do (Phím P)"
-          >
-            <SFPencil size={16} />
-          </button>
-
-          {/* Tool 3: Dạ quang (Highlighter) */}
-          <button
-            type="button"
-            onClick={() => handleSelectTool('highlighter')}
-            aria-label="Bút dạ quang"
-            aria-pressed={activeTool === 'highlighter'}
-            className={cn(
-              "w-9 h-9 rounded-full flex items-center justify-center",
-              SPRING_ICON_BTN,
-              activeTool === 'highlighter'
-                ? "bg-[#007AFF] text-white scale-105 shadow-[0_4px_16px_rgba(0,122,255,0.45),inset_0_1px_1px_rgba(255,255,255,0.3)]"
-                : "text-white/70 hover:text-white hover:bg-white/12"
-            )}
-            title="Bút dạ quang (Phím H)"
-          >
-            <SFHighlighter size={16} />
-          </button>
-
-          {/* Tool 4: Khung hình học đa dạng (Geometric Shapes Popover) */}
-          <div className="relative" ref={shapeMenuRef}>
+      {/* ────────────────── BOTTOM FLOATING MARKUP TOOLBAR (Apple Liquid Glass Capsule) ────────────────── */}
+      <footer className="min-h-[76px] sm:min-h-[84px] flex flex-col items-center justify-center px-3 sm:px-4 pb-3 pt-1 shrink-0 z-30">
+        <div className="flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-full bg-[#16161a]/75 dark:bg-white/[0.08] backdrop-blur-3xl border border-white/15 shadow-[0_20px_60px_rgba(0,0,0,0.65),inset_0_1px_0.5px_rgba(255,255,255,0.28)] text-white flex-wrap justify-center">
+          {/* Primary Markup Tools — Uniform h-8 w-8 Circular Controls */}
+          <div className="flex items-center gap-0.5">
+            {/* Tool 1: Con trỏ chọn & di chuyển (Select) */}
             <button
               type="button"
               onClick={() => {
-                if (activeTool === 'rect') {
-                  setIsShapeMenuOpen(!isShapeMenuOpen);
-                } else {
-                  setActiveTool('rect');
-                  setIsShapeMenuOpen(true);
-                }
+                if (activeInlineText) commitActiveInlineText();
+                setActiveTool('select');
               }}
-              aria-label="Kẻ khung hình học"
-              aria-pressed={activeTool === 'rect'}
-              aria-expanded={isShapeMenuOpen}
+              aria-label="Chọn và di chuyển"
+              aria-pressed={activeTool === 'select'}
               className={cn(
-                "w-9 h-9 rounded-full flex items-center justify-center relative",
+                "w-8 h-8 rounded-full flex items-center justify-center",
                 SPRING_ICON_BTN,
-                activeTool === 'rect'
-                  ? "bg-[#007AFF] text-white scale-105 shadow-[0_4px_16px_rgba(0,122,255,0.45),inset_0_1px_1px_rgba(255,255,255,0.3)]"
-                  : "text-white/70 hover:text-white hover:bg-white/12"
+                activeTool === 'select'
+                  ? "bg-[#007AFF] text-white shadow-[0_2px_10px_rgba(0,122,255,0.5),inset_0_1px_0.5px_rgba(255,255,255,0.35)]"
+                  : "text-white/75 hover:text-white hover:bg-white/12"
               )}
-              title="Kẻ khung hình học (Phím U — Vuông, Bo góc, Tròn, Elip, Tam giác, Ngôi sao)"
+              title="Công cụ chọn & di chuyển (Phím V hoặc S)"
             >
-              {selectedShapeVariant === 'circle' || selectedShapeVariant === 'ellipse' ? (
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
-                  <circle cx="12" cy="12" r="9" />
-                </svg>
-              ) : selectedShapeVariant === 'roundRect' ? (
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
-                  <rect x="3" y="3" width="18" height="18" rx="5" />
-                </svg>
-              ) : selectedShapeVariant === 'triangle' ? (
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
-                  <polygon points="12 3 22 21 2 21" />
-                </svg>
-              ) : selectedShapeVariant === 'star' ? (
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
-                  <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
-                </svg>
-              ) : (
-                <SFSquare size={16} />
-              )}
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z" />
+                <path d="M13 13l6 6" />
+              </svg>
             </button>
 
-            {/* Pop-up ô nhỏ ngay phía trên nút khung hình - Apple Liquid Glass */}
-            {shapeMenuPresence.shouldRender && (
-              <div className="absolute bottom-full mb-3 left-1/2 -translate-x-1/2 z-50">
-                <div
-                  className={cn(
-                    "rounded-2xl bg-white/90 dark:bg-[#1c1c22]/90 backdrop-blur-2xl border border-black/10 dark:border-white/12 shadow-[0_20px_50px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,255,255,0.45)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.12)] p-2 flex items-center gap-1.5 select-none",
-                    shapeMenuPresence.isExiting ? "apple-picker-close-up" : "apple-picker-open-up"
-                  )}
-                >
-                {[
-                  {
-                    id: 'rect' as ShapeVariant,
-                    label: 'Chữ nhật',
-                    icon: (
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                        <rect x="3" y="4" width="18" height="16" />
-                      </svg>
-                    ),
-                  },
-                  {
-                    id: 'roundRect' as ShapeVariant,
-                    label: 'Bo tròn góc',
-                    icon: (
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                        <rect x="3" y="4" width="18" height="16" rx="5" />
-                      </svg>
-                    ),
-                  },
-                  {
-                    id: 'circle' as ShapeVariant,
-                    label: 'Hình tròn / Elip',
-                    icon: (
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                        <circle cx="12" cy="12" r="9" />
-                      </svg>
-                    ),
-                  },
-                  {
-                    id: 'triangle' as ShapeVariant,
-                    label: 'Tam giác',
-                    icon: (
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                        <polygon points="12 3 22 21 2 21" />
-                      </svg>
-                    ),
-                  },
-                  {
-                    id: 'star' as ShapeVariant,
-                    label: 'Ngôi sao',
-                    icon: (
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                        <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
-                      </svg>
-                    ),
-                  },
-                ].map((s) => {
-                  const isActive = selectedShapeVariant === s.id;
+            {/* Tool 2: Bút vẽ (Pen) */}
+            <button
+              type="button"
+              onClick={() => handleSelectTool('pen')}
+              aria-label="Bút vẽ tự do"
+              aria-pressed={activeTool === 'pen'}
+              className={cn(
+                "w-8 h-8 rounded-full flex items-center justify-center",
+                SPRING_ICON_BTN,
+                activeTool === 'pen'
+                  ? "bg-[#007AFF] text-white shadow-[0_2px_10px_rgba(0,122,255,0.5),inset_0_1px_0.5px_rgba(255,255,255,0.35)]"
+                  : "text-white/75 hover:text-white hover:bg-white/12"
+              )}
+              title="Bút vẽ tự do (Phím P)"
+            >
+              <SFPencil size={15} />
+            </button>
+
+            {/* Tool 3: Dạ quang (Highlighter) */}
+            <button
+              type="button"
+              onClick={() => handleSelectTool('highlighter')}
+              aria-label="Bút dạ quang"
+              aria-pressed={activeTool === 'highlighter'}
+              className={cn(
+                "w-8 h-8 rounded-full flex items-center justify-center",
+                SPRING_ICON_BTN,
+                activeTool === 'highlighter'
+                  ? "bg-[#007AFF] text-white shadow-[0_2px_10px_rgba(0,122,255,0.5),inset_0_1px_0.5px_rgba(255,255,255,0.35)]"
+                  : "text-white/75 hover:text-white hover:bg-white/12"
+              )}
+              title="Bút dạ quang (Phím H)"
+            >
+              <SFHighlighter size={15} />
+            </button>
+
+            {/* Tool 4: Khung hình học đa dạng (Geometric Shapes Popover) */}
+            <div className="relative" ref={shapeMenuRef}>
+              <button
+                type="button"
+                onClick={() => {
+                  if (activeInlineText) commitActiveInlineText();
+                  setSelectedAnnotationId(null);
+                  if (activeTool === 'rect') {
+                    setIsShapeMenuOpen(!isShapeMenuOpen);
+                  } else {
+                    setActiveTool('rect');
+                    setIsShapeMenuOpen(true);
+                  }
+                }}
+                aria-label="Kẻ khung hình học"
+                aria-pressed={activeTool === 'rect'}
+                aria-expanded={isShapeMenuOpen}
+                className={cn(
+                  "w-8 h-8 rounded-full flex items-center justify-center relative",
+                  SPRING_ICON_BTN,
+                  activeTool === 'rect'
+                    ? "bg-[#007AFF] text-white shadow-[0_2px_10px_rgba(0,122,255,0.5),inset_0_1px_0.5px_rgba(255,255,255,0.35)]"
+                    : "text-white/75 hover:text-white hover:bg-white/12"
+                )}
+                title="Kẻ khung hình học (Phím U — Vuông, Bo góc, Tròn, Elip, Tam giác, Ngôi sao)"
+              >
+                {selectedShapeVariant === 'circle' || selectedShapeVariant === 'ellipse' ? (
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                    <circle cx="12" cy="12" r="9" />
+                  </svg>
+                ) : selectedShapeVariant === 'roundRect' ? (
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                    <rect x="3" y="3" width="18" height="18" rx="5" />
+                  </svg>
+                ) : selectedShapeVariant === 'triangle' ? (
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                    <polygon points="12 3 22 21 2 21" />
+                  </svg>
+                ) : selectedShapeVariant === 'star' ? (
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                    <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+                  </svg>
+                ) : (
+                  <SFSquare size={15} />
+                )}
+              </button>
+
+              {/* Pop-up ô nhỏ ngay phía trên nút khung hình - Apple Liquid Glass */}
+              {shapeMenuPresence.shouldRender && (
+                <div className="absolute bottom-full mb-3 left-1/2 -translate-x-1/2 z-50">
+                  <div
+                    className={cn(
+                      "rounded-2xl bg-white/90 dark:bg-[#1c1c22]/90 backdrop-blur-2xl border border-black/10 dark:border-white/12 shadow-[0_20px_50px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,255,255,0.45)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.12)] p-1.5 flex items-center gap-1 select-none",
+                      shapeMenuPresence.isExiting ? "apple-picker-close-up" : "apple-picker-open-up"
+                    )}
+                  >
+                    {[
+                      {
+                        id: 'rect' as ShapeVariant,
+                        label: 'Chữ nhật',
+                        icon: (
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <rect x="3" y="4" width="18" height="16" />
+                          </svg>
+                        ),
+                      },
+                      {
+                        id: 'roundRect' as ShapeVariant,
+                        label: 'Bo tròn góc',
+                        icon: (
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <rect x="3" y="4" width="18" height="16" rx="5" />
+                          </svg>
+                        ),
+                      },
+                      {
+                        id: 'circle' as ShapeVariant,
+                        label: 'Hình tròn / Elip',
+                        icon: (
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <circle cx="12" cy="12" r="9" />
+                          </svg>
+                        ),
+                      },
+                      {
+                        id: 'triangle' as ShapeVariant,
+                        label: 'Tam giác',
+                        icon: (
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <polygon points="12 3 22 21 2 21" />
+                          </svg>
+                        ),
+                      },
+                      {
+                        id: 'star' as ShapeVariant,
+                        label: 'Ngôi sao',
+                        icon: (
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+                          </svg>
+                        ),
+                      },
+                    ].map((s) => {
+                      const isActive = selectedShapeVariant === s.id;
+                      return (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedShapeVariant(s.id);
+                            setActiveTool('rect');
+                            setIsShapeMenuOpen(false);
+                          }}
+                          aria-label={s.label}
+                          aria-pressed={isActive}
+                          className={cn(
+                            "w-8 h-8 rounded-full flex items-center justify-center",
+                            SPRING_ICON_BTN,
+                            isActive
+                              ? "bg-[#007AFF] text-white shadow-xs"
+                              : "text-[#1d1d1f]/75 dark:text-white/75 hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/12"
+                          )}
+                          title={s.label}
+                        >
+                          {s.icon}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Tool 5: Mũi tên (Arrow) */}
+            <button
+              type="button"
+              onClick={() => handleSelectTool('arrow')}
+              aria-label="Mũi tên chỉ dẫn"
+              aria-pressed={activeTool === 'arrow'}
+              className={cn(
+                "w-8 h-8 rounded-full flex items-center justify-center",
+                SPRING_ICON_BTN,
+                activeTool === 'arrow'
+                  ? "bg-[#007AFF] text-white shadow-[0_2px_10px_rgba(0,122,255,0.5),inset_0_1px_0.5px_rgba(255,255,255,0.35)]"
+                  : "text-white/75 hover:text-white hover:bg-white/12"
+              )}
+              title="Mũi tên chỉ dẫn (Phím A)"
+            >
+              <SFArrowRight size={15} />
+            </button>
+
+            {/* Tool 6: Văn bản thuần (Text) */}
+            <button
+              type="button"
+              onClick={() => handleSelectTool('text')}
+              aria-label="Thêm văn bản"
+              aria-pressed={activeTool === 'text'}
+              className={cn(
+                "w-8 h-8 rounded-full flex items-center justify-center",
+                SPRING_ICON_BTN,
+                activeTool === 'text'
+                  ? "bg-[#007AFF] text-white shadow-[0_2px_10px_rgba(0,122,255,0.5),inset_0_1px_0.5px_rgba(255,255,255,0.35)]"
+                  : "text-white/75 hover:text-white hover:bg-white/12"
+              )}
+              title="Thêm văn bản chữ vào ảnh (Phím T)"
+            >
+              <SFTextformat size={15} />
+            </button>
+
+            {/* Tool 7: Tẩy (Eraser) */}
+            <button
+              type="button"
+              onClick={() => handleSelectTool('eraser')}
+              aria-label="Tẩy xóa nét vẽ"
+              aria-pressed={activeTool === 'eraser'}
+              className={cn(
+                "w-8 h-8 rounded-full flex items-center justify-center",
+                SPRING_ICON_BTN,
+                activeTool === 'eraser'
+                  ? "bg-[#007AFF] text-white shadow-[0_2px_10px_rgba(0,122,255,0.5),inset_0_1px_0.5px_rgba(255,255,255,0.35)]"
+                  : "text-white/75 hover:text-white hover:bg-white/12"
+              )}
+              title="Tẩy xóa nét vẽ / chữ (Phím E)"
+            >
+              <SFEraser size={15} />
+            </button>
+
+            {/* Tool 8: Cắt xén ảnh (Crop) */}
+            <button
+              type="button"
+              onClick={() => {
+                if (activeTool === 'crop') {
+                  handleCancelCrop();
+                } else {
+                  if (activeInlineText) commitActiveInlineText();
+                  handleEnterCropMode();
+                }
+              }}
+              aria-label="Cắt xén hình ảnh"
+              aria-pressed={activeTool === 'crop'}
+              className={cn(
+                "w-8 h-8 rounded-full flex items-center justify-center",
+                SPRING_ICON_BTN,
+                activeTool === 'crop'
+                  ? "bg-[#007AFF] text-white shadow-[0_2px_10px_rgba(0,122,255,0.5),inset_0_1px_0.5px_rgba(255,255,255,0.35)]"
+                  : "text-white/75 hover:text-white hover:bg-white/12"
+              )}
+              title="Cắt xén hình ảnh (Phím C)"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M6 2v14a2 2 0 0 0 2 2h14" />
+                <path d="M18 22V8a2 2 0 0 0-2-2H2" />
+              </svg>
+            </button>
+
+            {/* Tool 9: Xoay ảnh 90° (Rotate) */}
+            <button
+              type="button"
+              onClick={handleRotate}
+              aria-label="Xoay ảnh 90 độ"
+              className={cn(
+                "w-8 h-8 rounded-full flex items-center justify-center text-white/75 hover:text-white hover:bg-white/12",
+                SPRING_ICON_BTN
+              )}
+              title="Xoay ảnh 90° (Phím R)"
+            >
+              <SFArrowClockwise size={15} />
+            </button>
+          </div>
+
+          <span className="w-px h-5 bg-white/15 mx-1 shrink-0" />
+
+          {/* Inspector Panel: Crop Controls OR Color Picker & Tool Controls (All Uniform h-8 Pill/Circle Geometry) */}
+          {activeTool === 'crop' ? (
+            <div className="flex items-center gap-1.5">
+              <div className="h-8 p-0.5 rounded-full bg-white/[0.08] flex items-center gap-0.5">
+                {CROP_ASPECT_PRESETS.map((r) => {
+                  const isActive = isSameAspectRatio(cropAspectRatio, r.value);
                   return (
                     <button
-                      key={s.id}
+                      key={r.label}
                       type="button"
-                      onClick={() => {
-                        setSelectedShapeVariant(s.id);
-                        setActiveTool('rect');
-                        setIsShapeMenuOpen(false);
-                      }}
-                      aria-label={s.label}
+                      onClick={() => setCropRatio(r.value)}
+                      aria-label={`Tỷ lệ cắt ${r.label}`}
                       aria-pressed={isActive}
                       className={cn(
-                        "w-8 h-8 rounded-xl flex items-center justify-center",
-                        SPRING_ICON_BTN,
+                        "h-7 px-2.5 rounded-full text-[11.5px] font-medium flex items-center justify-center",
+                        SPRING_COMPACT_BTN,
                         isActive
-                          ? "bg-[#007AFF] text-white shadow-xs scale-105"
-                          : "text-[#1d1d1f]/75 dark:text-white/75 hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/12"
+                          ? "bg-white/22 text-white font-semibold shadow-2xs"
+                          : "text-white/65 hover:text-white hover:bg-white/10"
                       )}
-                      title={s.label}
                     >
-                      {s.icon}
+                      {r.label}
                     </button>
                   );
                 })}
-                </div>
               </div>
-            )}
-          </div>
 
-          {/* Tool 5: Mũi tên (Arrow) */}
-          <button
-            type="button"
-            onClick={() => handleSelectTool('arrow')}
-            aria-label="Mũi tên chỉ dẫn"
-            aria-pressed={activeTool === 'arrow'}
-            className={cn(
-              "w-9 h-9 rounded-full flex items-center justify-center",
-              SPRING_ICON_BTN,
-              activeTool === 'arrow'
-                ? "bg-[#007AFF] text-white scale-105 shadow-[0_4px_16px_rgba(0,122,255,0.45),inset_0_1px_1px_rgba(255,255,255,0.3)]"
-                : "text-white/70 hover:text-white hover:bg-white/12"
-            )}
-            title="Mũi tên chỉ dẫn (Phím A)"
-          >
-            <SFArrowRight size={16} />
-          </button>
+              <span className="w-px h-5 bg-white/15 mx-0.5 shrink-0" />
 
-          {/* Tool 6: Văn bản thuần (Text) */}
-          <button
-            type="button"
-            onClick={() => handleSelectTool('text')}
-            aria-label="Thêm văn bản"
-            aria-pressed={activeTool === 'text'}
-            className={cn(
-              "w-9 h-9 rounded-full flex items-center justify-center",
-              SPRING_ICON_BTN,
-              activeTool === 'text'
-                ? "bg-[#007AFF] text-white scale-105 shadow-[0_4px_16px_rgba(0,122,255,0.45),inset_0_1px_1px_rgba(255,255,255,0.3)]"
-                : "text-white/70 hover:text-white hover:bg-white/12"
-            )}
-            title="Thêm văn bản chữ vào ảnh (Phím T)"
-          >
-            <SFTextformat size={16} />
-          </button>
-
-          {/* Tool 7: Tẩy (Eraser) */}
-          <button
-            type="button"
-            onClick={() => handleSelectTool('eraser')}
-            aria-label="Tẩy xóa nét vẽ"
-            aria-pressed={activeTool === 'eraser'}
-            className={cn(
-              "w-9 h-9 rounded-full flex items-center justify-center",
-              SPRING_ICON_BTN,
-              activeTool === 'eraser'
-                ? "bg-[#007AFF] text-white scale-105 shadow-[0_4px_16px_rgba(0,122,255,0.45),inset_0_1px_1px_rgba(255,255,255,0.3)]"
-                : "text-white/70 hover:text-white hover:bg-white/12"
-            )}
-            title="Tẩy xóa nét vẽ / chữ (Phím E)"
-          >
-            <SFEraser size={16} />
-          </button>
-
-          {/* Tool 8: Cắt xén ảnh (Crop) */}
-          <button
-            type="button"
-            onClick={() => {
-              if (activeTool === 'crop') {
-                handleCancelCrop();
-              } else {
-                handleEnterCropMode();
-              }
-            }}
-            aria-label="Cắt xén hình ảnh"
-            aria-pressed={activeTool === 'crop'}
-            className={cn(
-              "w-9 h-9 rounded-full flex items-center justify-center",
-              SPRING_ICON_BTN,
-              activeTool === 'crop'
-                ? "bg-[#007AFF] text-white scale-105 shadow-[0_4px_16px_rgba(0,122,255,0.45),inset_0_1px_1px_rgba(255,255,255,0.3)]"
-                : "text-white/70 hover:text-white hover:bg-white/12"
-            )}
-            title="Cắt xén hình ảnh (Phím C)"
-          >
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M6 2v14a2 2 0 0 0 2 2h14" />
-              <path d="M18 22V8a2 2 0 0 0-2-2H2" />
-            </svg>
-          </button>
-
-          {/* Tool 9: Xoay ảnh 90° (Rotate) */}
-          <button
-            type="button"
-            onClick={handleRotate}
-            aria-label="Xoay ảnh 90 độ"
-            className={cn(
-              "w-9 h-9 rounded-full flex items-center justify-center text-white/70 hover:text-white hover:bg-white/12",
-              SPRING_ICON_BTN
-            )}
-            title="Xoay ảnh 90° (Phím R)"
-          >
-            <SFArrowClockwise size={16} />
-          </button>
-
-          <span className="w-[1px] h-5 bg-white/20 mx-0.5" />
-
-          {/* Inspector Panel: Crop Controls OR Color Picker & Tool Controls */}
-          {activeTool === 'crop' ? (
-            <div className="flex items-center gap-1.5 pl-1.5">
-              {CROP_ASPECT_PRESETS.map((r) => {
-                const isActive = isSameAspectRatio(cropAspectRatio, r.value);
-                return (
-                  <button
-                    key={r.label}
-                    type="button"
-                    onClick={() => setCropRatio(r.value)}
-                    aria-label={`Tỷ lệ cắt ${r.label}`}
-                    aria-pressed={isActive}
-                    className={cn(
-                      "px-2.5 py-1 rounded-full text-[11px] font-medium",
-                      SPRING_COMPACT_BTN,
-                      isActive
-                        ? "bg-white/25 text-white font-semibold shadow-xs border border-white/20"
-                        : "text-white/65 hover:text-white hover:bg-white/10 border border-transparent"
-                    )}
-                  >
-                    {r.label}
-                  </button>
-                );
-              })}
-              <span className="w-[1px] h-4 bg-white/20 mx-0.5" />
               <button
                 type="button"
                 onClick={handleCancelCrop}
                 aria-label="Hủy cắt ảnh"
                 className={cn(
-                  "w-8 h-8 rounded-full flex items-center justify-center bg-white/10 hover:bg-white/20 text-white/80 hover:text-white border border-white/15",
+                  "w-8 h-8 rounded-full flex items-center justify-center bg-white/[0.08] hover:bg-white/18 text-white/80 hover:text-white",
                   SPRING_ICON_BTN
                 )}
                 title="Hủy cắt ảnh (Esc)"
@@ -2084,7 +2211,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                 onClick={handleApplyCrop}
                 aria-label="Áp dụng cắt ảnh"
                 className={cn(
-                  "w-8 h-8 rounded-full flex items-center justify-center text-white bg-[#007AFF] hover:bg-[#0066D6] shadow-[0_4px_14px_rgba(0,122,255,0.45),inset_0_1px_0.5px_rgba(255,255,255,0.35)] hover:shadow-[0_6px_18px_rgba(0,122,255,0.55),inset_0_1px_0.5px_rgba(255,255,255,0.4)]",
+                  "w-8 h-8 rounded-full flex items-center justify-center text-white bg-[#007AFF] hover:bg-[#0066D6] shadow-[0_2px_10px_rgba(0,122,255,0.5),inset_0_1px_0.5px_rgba(255,255,255,0.35)]",
                   SPRING_ICON_BTN
                 )}
                 title="Áp dụng cắt ảnh (Enter)"
@@ -2094,7 +2221,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
             </div>
           ) : (
             <>
-              {/* Advanced Compact Color Trigger (Unified Apple Palette & Spectrum Picker) */}
+              {/* Advanced Compact Color Trigger — Uniform h-8 w-8 Circle */}
               <div className="relative" ref={colorPickerRef}>
                 <button
                   type="button"
@@ -2102,23 +2229,21 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                   aria-label="Mở bảng chọn màu"
                   aria-expanded={isColorPickerOpen}
                   className={cn(
-                    "w-9 h-9 rounded-full flex items-center justify-center relative",
+                    "w-8 h-8 rounded-full flex items-center justify-center relative",
                     SPRING_ICON_BTN,
                     isColorPickerOpen
-                      ? "ring-2 ring-white scale-105 shadow-[0_0_12px_rgba(255,255,255,0.6)]"
-                      : "hover:bg-white/10"
+                      ? "ring-2 ring-white/90 bg-white/12 shadow-[0_0_12px_rgba(255,255,255,0.4)]"
+                      : "hover:bg-white/12"
                   )}
                   title="Màu sắc hiện tại & Bảng chọn màu nâng cao"
                 >
-                  {/* Outer multi-color spectrum ring indicator */}
                   <div
-                    className="w-7 h-7 rounded-full p-[2px] flex items-center justify-center shadow-xs"
+                    className="w-6 h-6 rounded-full p-[2px] flex items-center justify-center shadow-xs"
                     style={{
                       background:
                         'conic-gradient(from 180deg at 50% 50%, #FF0000 0deg, #FF9900 60deg, #FFFF00 120deg, #00FF00 180deg, #00FFFF 240deg, #0000FF 300deg, #FF00FF 360deg)',
                     }}
                   >
-                    {/* Inner active color dot */}
                     <div
                       className="w-full h-full rounded-full border border-black/30 dark:border-white/30 shadow-inner"
                       style={{ backgroundColor: selectedColor }}
@@ -2135,148 +2260,161 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                         colorPickerPresence.isExiting ? "apple-picker-close-up" : "apple-picker-open-up"
                       )}
                     >
-                    <div className="flex items-center justify-between pb-2.5 mb-3 border-b border-black/10 dark:border-white/10">
-                      <span className="flex items-center gap-2 text-[13px] font-semibold tracking-tight">
-                        <span
-                          className="w-3.5 h-3.5 rounded-full border border-black/15 dark:border-white/25 shadow-2xs shrink-0"
-                          style={{ backgroundColor: selectedColor }}
-                        />
-                        <span>Bảng màu nâng cao</span>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setIsColorPickerOpen(false)}
-                        aria-label="Đóng bảng màu"
-                        title="Đóng"
-                        className={cn(
-                          "w-6 h-6 rounded-full flex items-center justify-center text-[#86868b] hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/10",
-                          SPRING_ICON_BTN
-                        )}
-                      >
-                        <SFXmark size={11} />
-                      </button>
-                    </div>
-
-                    {/* Quick Swatches Grid (9 standard colors) */}
-                    <div className="space-y-2 mb-3.5">
-                      <span className="text-[11px] text-[#6e6e73] dark:text-white/60 font-medium block">
-                        Màu sắc tiêu chuẩn
-                      </span>
-                      <div className="grid grid-cols-9 gap-1.5">
-                        {PRESET_COLORS.map((col) => {
-                          const isSelected = selectedColor.toLowerCase() === col.hex.toLowerCase();
-                          return (
-                            <button
-                              key={col.hex}
-                              type="button"
-                              onClick={() => handleColorChange(col.hex)}
-                              aria-label={`Chọn màu ${col.name}`}
-                              aria-pressed={isSelected}
-                              className={cn(
-                                "w-6 h-6 rounded-full relative flex items-center justify-center border",
-                                SPRING_SWATCH_BTN,
-                                isSelected
-                                  ? "scale-115 border-transparent ring-2 ring-[#007AFF] ring-offset-2 ring-offset-white dark:ring-offset-[#1c1c22] shadow-xs"
-                                  : "border-black/15 dark:border-white/20 hover:scale-115 hover:shadow-xs"
-                              )}
-                              style={{ backgroundColor: col.hex }}
-                              title={col.name}
-                            />
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    {/* Native Full Spectrum Gradient Picker & Unified Single-Border HEX Input */}
-                    <div className="flex flex-col gap-2.5 pt-3 border-t border-black/10 dark:border-white/10">
-                      <span className="text-[11px] text-[#6e6e73] dark:text-white/60 font-medium block">
-                        Tùy biến dải màu quang phổ
-                      </span>
-                      <div className="flex items-center gap-2">
-                        <label
-                          className="w-10 h-10 rounded-xl overflow-hidden border border-black/15 dark:border-white/15 shrink-0 cursor-pointer shadow-2xs block touch-manipulation transition-transform duration-200 ease-spring hover:scale-[1.04] active:scale-[0.94]"
-                          title="Nhấp để mở bảng màu gradient tự do"
+                      <div className="flex items-center justify-between pb-2.5 mb-3 border-b border-black/10 dark:border-white/10">
+                        <span className="flex items-center gap-2 text-[13px] font-semibold tracking-tight">
+                          <span
+                            className="w-3.5 h-3.5 rounded-full border border-black/15 dark:border-white/25 shadow-2xs shrink-0"
+                            style={{ backgroundColor: selectedColor }}
+                          />
+                          <span>Bảng màu nâng cao</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setIsColorPickerOpen(false)}
+                          aria-label="Đóng bảng màu"
+                          title="Đóng"
+                          className={cn(
+                            "w-6 h-6 rounded-full flex items-center justify-center text-[#86868b] hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/10",
+                            SPRING_ICON_BTN
+                          )}
                         >
-                          <input
-                            type="color"
-                            aria-label="Chọn màu từ dải quang phổ"
-                            value={/^#[0-9A-Fa-f]{6}$/.test(selectedColor) ? selectedColor : '#EF4444'}
-                            onChange={(e) => handleColorChange(e.target.value.toUpperCase())}
-                            className="w-full h-full p-0 border-0 bg-transparent cursor-pointer [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:border-0"
-                          />
-                        </label>
-                        <div className="flex-1 flex items-center gap-1.5 h-10 px-3 rounded-xl bg-black/[0.05] dark:bg-white/[0.08] border border-black/10 dark:border-white/12 focus-within:border-[#007AFF] focus-within:ring-2 focus-within:ring-[#007AFF]/25 transition-all">
-                          <span className="text-[12px] font-mono font-semibold text-[#86868b] dark:text-white/45 select-none">
-                            #
-                          </span>
-                          <input
-                            type="text"
-                            aria-label="Mã màu HEX"
-                            maxLength={6}
-                            value={customHexInput.replace('#', '').toUpperCase()}
-                            onChange={(e) => {
-                              const cleaned = e.target.value.replace(/[^0-9A-Fa-f]/g, '').toUpperCase().slice(0, 6);
-                              const val = '#' + cleaned;
-                              setCustomHexInput(val);
-                              if (cleaned.length === 6) {
-                                handleColorChange(val);
-                              } else if (cleaned.length === 3) {
-                                const expanded =
-                                  '#' +
-                                  cleaned[0] +
-                                  cleaned[0] +
-                                  cleaned[1] +
-                                  cleaned[1] +
-                                  cleaned[2] +
-                                  cleaned[2];
-                                handleColorChange(expanded);
-                              }
-                            }}
-                            onBlur={() => setCustomHexInput(selectedColor.toUpperCase())}
-                            className="w-full p-0 border-0 ring-0 focus:ring-0 focus:border-0 focus:outline-none shadow-none bg-transparent text-[13px] font-mono uppercase tracking-wider text-[#1d1d1f] dark:text-white placeholder:text-black/30 dark:placeholder:text-white/30"
-                            placeholder="EF4444"
-                          />
+                          <SFXmark size={11} />
+                        </button>
+                      </div>
+
+                      {/* Quick Swatches Grid (9 standard colors) */}
+                      <div className="space-y-2 mb-3.5">
+                        <span className="text-[11px] text-[#6e6e73] dark:text-white/60 font-medium block">
+                          Màu sắc tiêu chuẩn
+                        </span>
+                        <div className="grid grid-cols-9 gap-1.5">
+                          {PRESET_COLORS.map((col) => {
+                            const isSelected = selectedColor.toLowerCase() === col.hex.toLowerCase();
+                            return (
+                              <button
+                                key={col.hex}
+                                type="button"
+                                onClick={() => handleColorChange(col.hex)}
+                                aria-label={`Chọn màu ${col.name}`}
+                                aria-pressed={isSelected}
+                                className={cn(
+                                  "w-6 h-6 rounded-full relative flex items-center justify-center border",
+                                  SPRING_SWATCH_BTN,
+                                  isSelected
+                                    ? "scale-115 border-transparent ring-2 ring-[#007AFF] ring-offset-2 ring-offset-white dark:ring-offset-[#1c1c22] shadow-xs"
+                                    : "border-black/15 dark:border-white/20 hover:scale-115 hover:shadow-xs"
+                                )}
+                                style={{ backgroundColor: col.hex }}
+                                title={col.name}
+                              />
+                            );
+                          })}
                         </div>
                       </div>
 
-                      {/* EyeDropper Pipette Tool — ONLY rendered when browser supports EyeDropper API */}
-                      {supportsEyeDropper && (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            try {
-                              const eyeDropper = new (window as any).EyeDropper();
-                              const result = await eyeDropper.open();
-                              if (result?.sRGBHex) {
-                                handleColorChange(result.sRGBHex.toUpperCase());
-                                toast.success(`Đã hút màu: ${result.sRGBHex.toUpperCase()}`);
+                      {/* Native Full Spectrum Gradient Picker & Unified Single-Border HEX Input */}
+                      <div className="flex flex-col gap-2.5 pt-3 border-t border-black/10 dark:border-white/10">
+                        <span className="text-[11px] text-[#6e6e73] dark:text-white/60 font-medium block">
+                          Tùy biến dải màu quang phổ
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <label
+                            className="w-10 h-10 rounded-xl overflow-hidden border border-black/15 dark:border-white/15 shrink-0 cursor-pointer shadow-2xs block touch-manipulation transition-transform duration-200 ease-spring hover:scale-[1.04] active:scale-[0.94]"
+                            title="Nhấp để mở bảng màu gradient tự do"
+                          >
+                            <input
+                              type="color"
+                              aria-label="Chọn màu từ dải quang phổ"
+                              value={/^#[0-9A-Fa-f]{6}$/.test(selectedColor) ? selectedColor : '#EF4444'}
+                              onChange={(e) => handleColorChange(e.target.value.toUpperCase())}
+                              className="w-full h-full p-0 border-0 bg-transparent cursor-pointer [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:border-0"
+                            />
+                          </label>
+                          <div className="flex-1 flex items-center gap-1.5 h-10 px-3 rounded-xl bg-black/[0.05] dark:bg-white/[0.08] border border-black/10 dark:border-white/12 focus-within:border-[#007AFF] focus-within:ring-2 focus-within:ring-[#007AFF]/25 transition-all">
+                            <span className="text-[12px] font-mono font-semibold text-[#86868b] dark:text-white/45 select-none">
+                              #
+                            </span>
+                            <input
+                              type="text"
+                              aria-label="Mã màu HEX"
+                              maxLength={6}
+                              value={customHexInput.replace('#', '').toUpperCase()}
+                              onChange={(e) => {
+                                const cleaned = e.target.value.replace(/[^0-9A-Fa-f]/g, '').toUpperCase().slice(0, 6);
+                                const val = '#' + cleaned;
+                                setCustomHexInput(val);
+                                if (cleaned.length === 6) {
+                                  handleColorChange(val);
+                                } else if (cleaned.length === 3) {
+                                  const expanded =
+                                    '#' +
+                                    cleaned[0] +
+                                    cleaned[0] +
+                                    cleaned[1] +
+                                    cleaned[1] +
+                                    cleaned[2] +
+                                    cleaned[2];
+                                  handleColorChange(expanded);
+                                }
+                              }}
+                              onBlur={() => setCustomHexInput(selectedColor.toUpperCase())}
+                              className="w-full p-0 border-0 ring-0 focus:ring-0 focus:border-0 focus:outline-none shadow-none bg-transparent text-[13px] font-mono uppercase tracking-wider text-[#1d1d1f] dark:text-white placeholder:text-black/30 dark:placeholder:text-white/30"
+                              placeholder="EF4444"
+                            />
+                          </div>
+                        </div>
+
+                        {/* EyeDropper Pipette Tool — ONLY rendered when browser supports EyeDropper API */}
+                        {supportsEyeDropper && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const eyeDropper = new (window as any).EyeDropper();
+                                const result = await eyeDropper.open();
+                                if (result?.sRGBHex) {
+                                  handleColorChange(result.sRGBHex.toUpperCase());
+                                  toast.success(`Đã hút màu: ${result.sRGBHex.toUpperCase()}`);
+                                }
+                              } catch {
+                                // User cancelled eyedropper
                               }
-                            } catch {
-                              // User cancelled eyedropper
-                            }
-                          }}
-                          aria-label="Hút màu từ ảnh hoặc màn hình"
-                          className={cn(
-                            "w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.08] dark:hover:bg-white/[0.14] border border-black/10 dark:border-white/12 text-[12px] font-medium touch-manipulation transition-[transform,background-color,border-color,box-shadow] duration-200 ease-spring hover:scale-[1.01] active:scale-[0.97] cursor-pointer"
-                          )}
-                          title="Bút hút màu từ bất kỳ điểm nào trên màn hình"
-                        >
-                          <SFEyedropper size={14} className="text-[#007AFF]" />
-                          <span>Hút màu từ ảnh / màn hình</span>
-                        </button>
-                      )}
-                    </div>
+                            }}
+                            aria-label="Hút màu từ ảnh hoặc màn hình"
+                            className={cn(
+                              "w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.08] dark:hover:bg-white/[0.14] border border-black/10 dark:border-white/12 text-[12px] font-medium touch-manipulation transition-[transform,background-color,border-color,box-shadow] duration-200 ease-spring hover:scale-[1.01] active:scale-[0.97] cursor-pointer"
+                            )}
+                            title="Bút hút màu từ bất kỳ điểm nào trên màn hình"
+                          >
+                            <SFEyedropper size={14} className="text-[#007AFF]" />
+                            <span>Hút màu từ ảnh / màn hình</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
                 )}
               </div>
 
-              <span className="w-[1px] h-5 bg-white/20 mx-0.5" />
+              <span className="w-px h-5 bg-white/15 mx-1 shrink-0" />
 
-              {/* Brush Thickness Horizontal Slider with Live Dot & Px Badge (Zero-Latency Direct Synchronous Update) */}
+              {/* Brush Thickness Compact Liquid Glass Pill OR Typography Controls */}
               {activeTool !== 'text' ? (
-                <div className="flex items-center gap-2 pl-1 pr-1.5">
-                  <span className="text-[11px] text-white/60 font-medium">Nét:</span>
+                <div className="h-8 px-2.5 rounded-full bg-white/[0.08] flex items-center gap-2">
+                  <div
+                    className="w-4 h-4 flex items-center justify-center shrink-0"
+                    title={`Kích thước nét vẽ: ${selectedStrokeWidth}px`}
+                  >
+                    <span
+                      ref={strokeWidthDotRef}
+                      className="rounded-full shrink-0 shadow-[0_0_0_1px_rgba(255,255,255,0.28)]"
+                      style={{
+                        width: Math.min(14, Math.max(3, selectedStrokeWidth * 0.5)),
+                        height: Math.min(14, Math.max(3, selectedStrokeWidth * 0.5)),
+                        backgroundColor: selectedColor,
+                      }}
+                    />
+                  </div>
                   <input
                     type="range"
                     aria-label="Kích thước nét vẽ"
@@ -2288,37 +2426,23 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                       handleStrokeWidthChange(val);
                     }}
                     onChange={(e) => handleStrokeWidthChange(Number(e.target.value))}
-                    className="w-20 sm:w-28 accent-[#007AFF] cursor-pointer h-1.5 bg-white/20 rounded-lg outline-none"
+                    style={{
+                      background: `linear-gradient(to right, #007AFF 0%, #007AFF ${strokeSliderPct}%, rgba(255,255,255,0.22) ${strokeSliderPct}%, rgba(255,255,255,0.22) 100%)`,
+                    }}
+                    className={cn("w-20 sm:w-24", APPLE_SLIDER_CLASS)}
                     title={`Kích thước nét vẽ: ${selectedStrokeWidth}px`}
                   />
-                  {/* Perfectly Centered Live Preview Dot & Size Label */}
-                  <div className="flex items-center gap-1.5 pl-0.5">
-                    <div
-                      className="w-5 h-5 rounded-full flex items-center justify-center bg-white/10 border border-white/20 shrink-0 overflow-hidden"
-                      title={`Xem trước: ${selectedStrokeWidth}px`}
-                    >
-                      <span
-                        ref={strokeWidthDotRef}
-                        className="rounded-full shrink-0"
-                        style={{
-                          width: Math.min(18, Math.max(2, selectedStrokeWidth * 0.7)),
-                          height: Math.min(18, Math.max(2, selectedStrokeWidth * 0.7)),
-                          backgroundColor: selectedColor,
-                        }}
-                      />
-                    </div>
-                    <span
-                      ref={strokeWidthDisplayRef}
-                      className="text-[11px] font-mono text-white/80 min-w-[24px] tabular-nums"
-                    >
-                      {selectedStrokeWidth}px
-                    </span>
-                  </div>
+                  <span
+                    ref={strokeWidthDisplayRef}
+                    className="text-[11px] font-mono font-medium text-white/85 min-w-[26px] text-right tabular-nums select-none"
+                  >
+                    {selectedStrokeWidth}px
+                  </span>
                 </div>
               ) : (
-                /* Font & Typography Controls for Text Tool */
-                <div className="flex items-center gap-1.5 sm:gap-2 pl-1">
-                  {/* Unified Apple Liquid Popover Listbox for Font Selection */}
+                /* Unified Apple Liquid Glass Typography Controls — Uniform h-8 Pill & Circle Geometry */
+                <div className="flex items-center gap-1.5">
+                  {/* Font Family Pill Trigger */}
                   <div className="relative" ref={fontDropdownRef}>
                     <button
                       type="button"
@@ -2326,21 +2450,21 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                       aria-label="Chọn phông chữ"
                       aria-expanded={isFontDropdownOpen}
                       className={cn(
-                        "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/20 text-white text-[12px] font-medium shadow-2xs",
+                        "h-8 px-3 rounded-full bg-white/[0.08] hover:bg-white/[0.15] text-white/95 text-[12px] font-medium inline-flex items-center gap-1.5",
                         SPRING_COMPACT_BTN
                       )}
                       title="Chọn phông chữ"
                     >
-                      <span className="truncate max-w-[120px]">
+                      <span className="truncate max-w-[108px]">
                         {FONT_FAMILIES.find((f) => f.value === selectedFontFamily)?.label.split('(')[0].trim() || 'Phông chữ'}
                       </span>
-                      <SFChevronDown size={11} className={cn("transition-transform duration-200 ease-spring text-white/60", isFontDropdownOpen && "rotate-180")} />
+                      <SFChevronDown size={10} className={cn("transition-transform duration-200 ease-spring text-white/60 shrink-0", isFontDropdownOpen && "rotate-180")} />
                     </button>
 
                     {fontDropdownPresence.shouldRender && (
                       <div
                         className={cn(
-                          "absolute bottom-full mb-2 left-0 w-56 rounded-2xl bg-white/90 dark:bg-[#1c1c22]/90 backdrop-blur-2xl border border-black/10 dark:border-white/12 shadow-[0_16px_40px_rgba(0,0,0,0.3)] dark:shadow-[0_16px_40px_rgba(0,0,0,0.6)] py-1.5 z-50",
+                          "absolute bottom-full mb-2.5 left-0 w-56 rounded-2xl bg-white/90 dark:bg-[#1c1c22]/90 backdrop-blur-2xl border border-black/10 dark:border-white/12 shadow-[0_16px_40px_rgba(0,0,0,0.3)] dark:shadow-[0_16px_40px_rgba(0,0,0,0.6)] py-1.5 z-50",
                           fontDropdownPresence.isExiting ? "apple-popover-close-bl" : "apple-popover-bl"
                         )}
                       >
@@ -2371,51 +2495,49 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                     )}
                   </div>
 
-                  {/* Bold Toggle */}
-                  <button
-                    type="button"
-                    onClick={handleToggleBold}
-                    aria-label="In đậm"
-                    aria-pressed={isBold}
-                    className={cn(
-                      "w-7 h-7 rounded-lg flex items-center justify-center",
-                      SPRING_ICON_BTN,
-                      isBold ? "bg-white/25 text-white shadow-xs" : "text-white/60 hover:text-white hover:bg-white/12"
-                    )}
-                    title="In đậm (Bold)"
-                  >
-                    <SFBold size={13} />
-                  </button>
+                  {/* Bold & Italic Segmented Capsule (h-8) */}
+                  <div className="h-8 p-0.5 rounded-full bg-white/[0.08] flex items-center gap-0.5">
+                    <button
+                      type="button"
+                      onClick={handleToggleBold}
+                      aria-label="In đậm"
+                      aria-pressed={isBold}
+                      className={cn(
+                        "w-7 h-7 rounded-full flex items-center justify-center",
+                        SPRING_ICON_BTN,
+                        isBold ? "bg-white/22 text-white shadow-2xs" : "text-white/65 hover:text-white hover:bg-white/10"
+                      )}
+                      title="In đậm (Bold)"
+                    >
+                      <SFBold size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleToggleItalic}
+                      aria-label="In nghiêng"
+                      aria-pressed={isItalic}
+                      className={cn(
+                        "w-7 h-7 rounded-full flex items-center justify-center",
+                        SPRING_ICON_BTN,
+                        isItalic ? "bg-white/22 text-white shadow-2xs" : "text-white/65 hover:text-white hover:bg-white/10"
+                      )}
+                      title="In nghiêng (Italic)"
+                    >
+                      <SFItalic size={12} />
+                    </button>
+                  </div>
 
-                  {/* Italic Toggle */}
-                  <button
-                    type="button"
-                    onClick={handleToggleItalic}
-                    aria-label="In nghiêng"
-                    aria-pressed={isItalic}
-                    className={cn(
-                      "w-7 h-7 rounded-lg flex items-center justify-center",
-                      SPRING_ICON_BTN,
-                      isItalic ? "bg-white/25 text-white shadow-xs" : "text-white/60 hover:text-white hover:bg-white/12"
-                    )}
-                    title="In nghiêng (Italic)"
-                  >
-                    <SFItalic size={13} />
-                  </button>
-
-                  <span className="w-[1px] h-4 bg-white/20 mx-0.5" />
-
-                  {/* Text Alignments: Left, Center, Right */}
-                  <div className="flex items-center gap-0.5 bg-white/10 rounded-lg p-0.5 border border-white/15">
+                  {/* Text Alignment Segmented Capsule (h-8) */}
+                  <div className="h-8 p-0.5 rounded-full bg-white/[0.08] flex items-center gap-0.5">
                     <button
                       type="button"
                       onClick={() => handleTextAlignChange('left')}
                       aria-label="Căn lề trái"
                       aria-pressed={selectedTextAlign === 'left'}
                       className={cn(
-                        "w-6 h-6 rounded flex items-center justify-center",
+                        "w-7 h-7 rounded-full flex items-center justify-center",
                         SPRING_ICON_BTN,
-                        selectedTextAlign === 'left' ? "bg-white/25 text-white shadow-xs" : "text-white/60 hover:text-white hover:bg-white/10"
+                        selectedTextAlign === 'left' ? "bg-white/22 text-white shadow-2xs" : "text-white/65 hover:text-white hover:bg-white/10"
                       )}
                       title="Căn lề trái"
                     >
@@ -2427,9 +2549,9 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                       aria-label="Căn giữa"
                       aria-pressed={selectedTextAlign === 'center'}
                       className={cn(
-                        "w-6 h-6 rounded flex items-center justify-center",
+                        "w-7 h-7 rounded-full flex items-center justify-center",
                         SPRING_ICON_BTN,
-                        selectedTextAlign === 'center' ? "bg-white/25 text-white shadow-xs" : "text-white/60 hover:text-white hover:bg-white/10"
+                        selectedTextAlign === 'center' ? "bg-white/22 text-white shadow-2xs" : "text-white/65 hover:text-white hover:bg-white/10"
                       )}
                       title="Căn giữa"
                     >
@@ -2441,9 +2563,9 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                       aria-label="Căn lề phải"
                       aria-pressed={selectedTextAlign === 'right'}
                       className={cn(
-                        "w-6 h-6 rounded flex items-center justify-center",
+                        "w-7 h-7 rounded-full flex items-center justify-center",
                         SPRING_ICON_BTN,
-                        selectedTextAlign === 'right' ? "bg-white/25 text-white shadow-xs" : "text-white/60 hover:text-white hover:bg-white/10"
+                        selectedTextAlign === 'right' ? "bg-white/22 text-white shadow-2xs" : "text-white/65 hover:text-white hover:bg-white/10"
                       )}
                       title="Căn lề phải"
                     >
@@ -2451,9 +2573,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                     </button>
                   </div>
 
-                  <span className="w-[1px] h-4 bg-white/20 mx-0.5" />
-
-                  {/* Text Effects Popover Button — Compact Icon-First */}
+                  {/* Text Effects Circular Trigger (h-8 w-8) */}
                   <div className="relative" ref={textEffectsRef}>
                     <button
                       type="button"
@@ -2461,11 +2581,11 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                       aria-label="Hiệu ứng chữ"
                       aria-expanded={isTextEffectsOpen}
                       className={cn(
-                        "w-8 h-8 rounded-lg flex items-center justify-center border",
+                        "w-8 h-8 rounded-full flex items-center justify-center",
                         SPRING_ICON_BTN,
                         isTextEffectsOpen || textEffects.shadowEnabled || textEffects.strokeEnabled || textEffects.blurEnabled
-                          ? "bg-[#007AFF]/25 text-sky-200 border-[#007AFF]/50 shadow-xs"
-                          : "bg-white/10 text-white/80 hover:text-white hover:bg-white/15 border-white/20"
+                          ? "bg-[#007AFF]/25 text-[#60a5fa] ring-1 ring-[#007AFF]/45"
+                          : "bg-white/[0.08] text-white/80 hover:text-white hover:bg-white/[0.15]"
                       )}
                       title="Hiệu ứng chữ: Đổ bóng, Viền chữ, Làm mờ"
                     >
@@ -2643,11 +2763,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                     )}
                   </div>
 
-                  <span className="w-[1px] h-4 bg-white/20 mx-0.5" />
-
-                  {/* Continuous Custom Font Size Slider (From 10px to 80px) */}
-                  <div className="flex items-center gap-1.5 pl-0.5">
-                    <span className="text-[11px] text-white/60 font-medium">Cỡ:</span>
+                  {/* Clean Compact Font Size Slider Pill (h-8, 10px–80px) */}
+                  <div className="h-8 px-2.5 rounded-full bg-white/[0.08] flex items-center gap-2">
                     <input
                       type="range"
                       aria-label="Kích thước cỡ chữ"
@@ -2655,10 +2772,13 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                       max={80}
                       value={selectedFontSize}
                       onChange={(e) => handleFontSizeChange(Number(e.target.value))}
-                      className="w-16 sm:w-20 accent-[#007AFF] cursor-pointer h-1.5 bg-white/20 rounded-lg outline-none"
-                      title={`Tùy chọn kích thước cỡ chữ: ${selectedFontSize}px`}
+                      style={{
+                        background: `linear-gradient(to right, #007AFF 0%, #007AFF ${fontSliderPct}%, rgba(255,255,255,0.22) ${fontSliderPct}%, rgba(255,255,255,0.22) 100%)`,
+                      }}
+                      className={cn("w-16 sm:w-20", APPLE_SLIDER_CLASS)}
+                      title={`Kích thước cỡ chữ: ${selectedFontSize}px`}
                     />
-                    <span className="text-[11.5px] font-mono text-white/90 min-w-[28px] font-semibold tabular-nums">
+                    <span className="text-[11px] font-mono font-medium text-white/85 min-w-[28px] text-right tabular-nums select-none">
                       {selectedFontSize}px
                     </span>
                   </div>

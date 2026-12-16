@@ -82,11 +82,11 @@ export const WorkspaceSearchBar: React.FC<WorkspaceSearchBarProps> = React.memo(
     const favoriteCount = links.filter((l) => l.favorite).length;
 
     return (
-      <div className="relative z-10 glass-material rounded-[20px] p-3 sm:p-3.5 flex flex-col md:flex-row items-center justify-between gap-3 shadow-xs">
+      <div className="relative z-20 glass-material rounded-[20px] p-3 sm:p-3.5 flex flex-col md:flex-row items-center justify-between gap-3 shadow-xs">
         <div className="relative w-full md:w-96 group">
           <SFMagnifyingglass
             size={16}
-            className="text-[#76767b] dark:text-[#a1a1a6] group-focus-within:text-[#0066cc] dark:group-focus-within:text-[#2997ff] absolute left-3.5 top-2.5 pointer-events-none transition-colors"
+            className="text-[#76767b] dark:text-[#a1a1a6] group-focus-within:text-[#0066cc] dark:group-focus-within:text-[#2997ff] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none transition-colors"
           />
           <input
             ref={searchInputRef}
@@ -117,7 +117,7 @@ export const WorkspaceSearchBar: React.FC<WorkspaceSearchBarProps> = React.memo(
             <CloseButton
               onClick={() => onSearchChange('')}
               size="xs"
-              className="absolute right-2.5 top-2.5"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2"
               label="Xóa"
               title="Xóa"
             />
@@ -188,7 +188,7 @@ export const WorkspaceSearchBar: React.FC<WorkspaceSearchBarProps> = React.memo(
                 </button>
 
                 {categoryDropdownOpen && (
-                  <div className="absolute right-0 top-full mt-2 w-64 rounded-2xl bg-white/96 dark:bg-[#1c1c24]/96 backdrop-blur-lg border border-black/10 dark:border-white/15 p-1.5 shadow-[0_20px_48px_-6px_rgba(0,0,0,0.25),0_6px_16px_rgba(0,0,0,0.08)] z-50 apple-popover-tr">
+                  <div className="absolute left-0 md:left-auto md:right-0 top-full mt-2 w-64 max-w-[calc(100vw-2rem)] rounded-2xl bg-white/96 dark:bg-[#1c1c24]/96 backdrop-blur-lg border border-black/10 dark:border-white/15 p-1.5 shadow-[0_20px_48px_-6px_rgba(0,0,0,0.25),0_6px_16px_rgba(0,0,0,0.08)] z-50 apple-popover-tr">
                     <div className="max-h-60 overflow-y-auto space-y-0.5 pr-0.5">
                       <button
                         type="button"
