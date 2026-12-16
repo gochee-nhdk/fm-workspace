@@ -1,10 +1,20 @@
-import { sanitizeNoteHTML, safeJsonParse, backupService, rewriteAttachmentIdsInHtml, rewriteNotesAttachmentIds } from './backupService.js';
+import {
+  sanitizeNoteHTML,
+  safeJsonParse,
+  backupService,
+  rewriteAttachmentIdsInHtml,
+  rewriteNotesAttachmentIds,
+  prepareAccountsForBackup,
+  collectExportSettings,
+} from './backupService.js';
 import { isRasterImageAttachment } from './noteService.js';
 import { cryptoService } from './cryptoService.js';
+import { initVault, sealSecret, wipeVaultKeys, __resetVaultMemoryForTests } from './localSecretVault.js';
 import {
   FM_BACKUP_APP_NAME,
   FM_BACKUP_VERSION,
   type QuickNoteItem,
+  type AccountItem,
   type BackupImportResult,
   type FMBackupFile,
 } from '../types/workspace.js';
@@ -308,6 +318,84 @@ async function runTests() {
   assert((await backupService.validateBackupFile(makeMockFile(JSON.stringify(validBackup, null, 2)))).valid === true, '12.2: Pretty-printed v1.1 backup still validates');
   const vr = await backupService.validateBackupFile(makeMockFile(JSON.stringify(validBackup)));
   assert(vr.valid === true && vr.parsed?.payload === validBackup.payload, '12.3: validateBackupFile returns parsed object for single-pass reuse');
+
+  // 13. Commercial Backup Secret Policy (Mandatory passphrase when exporting account passwords + zero API/SMTP leak)
+  await wipeVaultKeys();
+  __resetVaultMemoryForTests();
+  await initVault({ isLockEnabled: false });
+  const sealedAccPass = await sealSecret('Bravo@Secret2026');
+  const sampleAccounts: AccountItem[] = [
+    {
+      id: 'acc_1',
+      software: 'Bravo ERP',
+      username: 'buyer01',
+      password: sealedAccPass,
+      link: 'https://bravo.farmersmarket.vn',
+      note: 'ERP',
+      createdAt: '2026-01-01',
+      updatedAt: '2026-01-01',
+    },
+  ];
+
+  let blockedUnencryptedPasswords = false;
+  try {
+    await prepareAccountsForBackup(sampleAccounts, { includeAccountPasswords: true, passphrase: '' });
+  } catch {
+    blockedUnencryptedPasswords = true;
+  }
+  assert(
+    blockedUnencryptedPasswords,
+    '13.1: Export with includeAccountPasswords=true and empty passphrase is blocked'
+  );
+
+  const strippedAccounts = await prepareAccountsForBackup(sampleAccounts, {
+    includeAccountPasswords: false,
+    passphrase: '',
+  });
+  assert(
+    strippedAccounts.length === 1 && strippedAccounts[0].password === '',
+    '13.2: Unencrypted export with includeAccountPasswords=false strips all account passwords'
+  );
+
+  const portableAccounts = await prepareAccountsForBackup(sampleAccounts, {
+    includeAccountPasswords: true,
+    passphrase: 'StrongBackupPassword#2026',
+  });
+  assert(
+    portableAccounts.length === 1 && portableAccounts[0].password === 'Bravo@Secret2026',
+    '13.3: Encrypted export unseals local fmv2: account passwords for cross-device portability'
+  );
+
+  // Verify collectExportSettings strips any injected API keys, SMTP secrets, PINs, or tokens
+  const prevLs = (globalThis as any).localStorage;
+  (globalThis as any).localStorage = {
+    getItem: (k: string) =>
+      k === 'fm-ui-preferences'
+        ? JSON.stringify({
+            state: {
+              theme: 'dark',
+              lowPowerMode: false,
+              geminiApiKey: 'AIzaSyLEAKED',
+              smtpPassword: 'secret-smtp-password',
+              pinHash: 'pbkdf2$600000$abc',
+            },
+          })
+        : null,
+  };
+  try {
+    const exportedSettings = collectExportSettings();
+    assert(exportedSettings.theme === 'dark', '13.4a: Exported settings preserve safe UI preferences');
+    assert(
+      !('geminiApiKey' in exportedSettings) &&
+        !('smtpPassword' in exportedSettings) &&
+        !('pinHash' in exportedSettings),
+      '13.4b: Exported settings NEVER include API keys, SMTP credentials, or PIN hashes'
+    );
+  } finally {
+    (globalThis as any).localStorage = prevLs;
+    await wipeVaultKeys();
+    __resetVaultMemoryForTests();
+  }
 
   console.log('\n=== ALL BACKUP & RESTORE SECURITY & INTEGRITY TESTS PASSED! ===');
 }

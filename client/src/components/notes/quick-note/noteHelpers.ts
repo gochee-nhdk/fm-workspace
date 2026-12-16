@@ -684,9 +684,9 @@ export const ensureHtml = (content: string, noteImages?: NoteImageAttachment[]):
   }
 
   if (/<(p|div|h[1-6]|ul|ol|li|b|strong|i|em|u|s|strike|br|span|img)\b[^>]*>/i.test(cleaned)) {
-    return cleaned.replace(/^#\s+(.*?)$/gm, '<h2>$1</h2>');
+    return sanitizeNoteHTML(cleaned.replace(/^#\s+(.*?)$/gm, '<h2>$1</h2>'));
   }
-  return cleaned
+  const rendered = cleaned
     .split('\n')
     .map((line) => {
       const l = line.trim();
@@ -699,6 +699,7 @@ export const ensureHtml = (content: string, noteImages?: NoteImageAttachment[]):
       return `<p>${l}</p>`;
     })
     .join('');
+  return sanitizeNoteHTML(rendered);
 };
 
 export const extractPlainText = (html: string): string => {

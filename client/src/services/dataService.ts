@@ -1,4 +1,4 @@
-import { sealLocalSecret, unsealLocalSecret } from './localSecretVault';
+import { sealSecret, unsealSecret } from './localSecretVault';
 import {
   idbGetAll,
   idbGetById,
@@ -194,21 +194,36 @@ class DataService {
   async getAccounts(): Promise<AccountItem[]> {
     await this.ensureInitialized();
     const items = await idbGetAll<AccountItem>(STORES.ACCOUNTS);
-    return items
-      .map((item) => ({
-        ...item,
-        password: item.password ? unsealLocalSecret(item.password) : '',
-      }))
-      .sort((a, b) => (a.stt ?? 999999) - (b.stt ?? 999999));
+    const decrypted = await Promise.all(
+      items.map(async (item) => {
+        let plainPassword = '';
+        if (item.password) {
+          try {
+            plainPassword = await unsealSecret(item.password);
+          } catch {
+            plainPassword = '';
+          }
+        }
+        return {
+          ...item,
+          password: plainPassword,
+        };
+      })
+    );
+    return decrypted.sort((a, b) => (a.stt ?? 999999) - (b.stt ?? 999999));
   }
 
   async reorderAccounts(items: AccountItem[]): Promise<void> {
     await this.ensureInitialized();
-    const updated = items.map((item, index) => ({
-      ...item,
-      stt: index + 1,
-      updatedAt: new Date().toISOString(),
-    }));
+    const now = new Date().toISOString();
+    const updated = await Promise.all(
+      items.map(async (item, index) => ({
+        ...item,
+        password: item.password ? await sealSecret(item.password) : '',
+        stt: index + 1,
+        updatedAt: now,
+      }))
+    );
     await idbBulkPut(STORES.ACCOUNTS, updated);
     autoBackupManager.scheduleSync();
   }
@@ -219,7 +234,7 @@ class DataService {
     const plainPassword = data.password ?? '';
     const storedAccount: AccountItem = {
       ...data,
-      password: plainPassword ? sealLocalSecret(plainPassword) : '',
+      password: plainPassword ? await sealSecret(plainPassword) : '',
       id: generateId(),
       createdAt: now,
       updatedAt: now,
@@ -235,11 +250,16 @@ class DataService {
     const existing = await idbGetById<AccountItem>(STORES.ACCOUNTS, id);
     if (!existing) throw new Error('Tài khoản không tồn tại');
 
-    const nextPlainPassword = data.password !== undefined ? data.password : unsealLocalSecret(existing.password || '');
+    const nextPlainPassword =
+      data.password !== undefined
+        ? data.password
+        : existing.password
+          ? await unsealSecret(existing.password).catch(() => '')
+          : '';
     const updated: AccountItem = {
       ...existing,
       ...data,
-      password: nextPlainPassword ? sealLocalSecret(nextPlainPassword) : '',
+      password: nextPlainPassword ? await sealSecret(nextPlainPassword) : '',
       updatedAt: new Date().toISOString(),
     };
     await idbPut(STORES.ACCOUNTS, updated);

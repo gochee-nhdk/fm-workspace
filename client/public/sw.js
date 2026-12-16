@@ -1,14 +1,50 @@
-const CACHE_NAME = 'fm-workspace-shell-v1';
-const APP_SHELL_URLS = ['/', '/index.html', '/site.webmanifest', '/favicon.svg', '/favicon.png'];
+const BUILD_ID = '__BUILD_ID__';
+const CACHE_NAME = 'fm-workspace-shell-' + BUILD_ID;
+const MAX_CACHE_ENTRIES = 60;
+const APP_SHELL_URLS = [
+  '/',
+  '/index.html',
+  '/site.webmanifest',
+  '/favicon.svg',
+  '/favicon.png',
+  '/theme-init.js',
+];
+
+function isCacheableStaticPath(pathname) {
+  return (
+    APP_SHELL_URLS.includes(pathname) ||
+    pathname.startsWith('/assets/') ||
+    pathname.startsWith('/fonts/') ||
+    pathname.startsWith('/icons/') ||
+    pathname.startsWith('/ocr/')
+  );
+}
+
+async function trimCache(cacheName, maxEntries) {
+  try {
+    const cache = await caches.open(cacheName);
+    const keys = await cache.keys();
+    if (keys.length <= maxEntries) return;
+    const excess = keys.length - maxEntries;
+    for (let i = 0; i < excess; i++) {
+      await cache.delete(keys[i]);
+    }
+  } catch (_) {}
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
       .then((cache) => cache.addAll(APP_SHELL_URLS))
-      .then(() => self.skipWaiting())
       .catch(() => {})
   );
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener('activate', (event) => {
@@ -28,6 +64,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/')) return;
+  if (url.pathname === '/sw.js') return;
 
   // Navigation requests: network-first with offline fallback to cached shell
   if (req.mode === 'navigate') {
@@ -36,7 +73,10 @@ self.addEventListener('fetch', (event) => {
         .then((res) => {
           if (res && res.ok) {
             const copy = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {});
+            caches
+              .open(CACHE_NAME)
+              .then((cache) => cache.put('/index.html', copy))
+              .catch(() => {});
           }
           return res;
         })
@@ -45,14 +85,38 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Static assets: stale-while-revalidate
+  if (!isCacheableStaticPath(url.pathname)) return;
+
+  // Versioned hashed assets (/assets/*): cache-first; shell files: stale-while-revalidate
+  if (url.pathname.startsWith('/assets/')) {
+    event.respondWith(
+      caches.match(req).then((cached) => {
+        if (cached) return cached;
+        return fetch(req).then((res) => {
+          if (res && res.ok) {
+            const copy = res.clone();
+            caches
+              .open(CACHE_NAME)
+              .then((cache) => cache.put(req, copy).then(() => trimCache(CACHE_NAME, MAX_CACHE_ENTRIES)))
+              .catch(() => {});
+          }
+          return res;
+        });
+      })
+    );
+    return;
+  }
+
   event.respondWith(
     caches.match(req).then((cached) => {
       const fetchPromise = fetch(req)
         .then((res) => {
           if (res && res.ok) {
             const copy = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {});
+            caches
+              .open(CACHE_NAME)
+              .then((cache) => cache.put(req, copy).then(() => trimCache(CACHE_NAME, MAX_CACHE_ENTRIES)))
+              .catch(() => {});
           }
           return res;
         })

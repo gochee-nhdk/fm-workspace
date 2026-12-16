@@ -5,7 +5,10 @@ import {
   sortGeminiModelsNewestFirst,
   buildGeminiGenerationConfig,
 } from './geminiModelRegistry';
-import { sealLocalSecret, unsealLocalSecret } from './localSecretVault';
+import {
+  getCachedLocalSecret,
+  setCachedLocalSecret,
+} from './localSecretVault';
 
 export type WritingToolAction =
   | 'summarize'
@@ -199,8 +202,8 @@ export const getStoredGeminiKey = (): string => {
   const activePrimary = pool.find((k) => k.isActive && k.key.trim().length > 0 && !k.key.includes('••••'));
   if (activePrimary) return activePrimary.key.trim();
   const rawSingle =
-    unsealLocalSecret(localStorage.getItem(GEMINI_KEY_STORAGE)) ||
-    unsealLocalSecret(localStorage.getItem('gemini_api_key')) ||
+    getCachedLocalSecret(GEMINI_KEY_STORAGE) ||
+    getCachedLocalSecret('gemini_api_key') ||
     '';
   if (rawSingle && !rawSingle.includes('••••')) return rawSingle.trim();
   return '';
@@ -209,7 +212,7 @@ export const getStoredGeminiKey = (): string => {
 export const setStoredGeminiKey = (key: string): void => {
   const trimmed = key.trim();
   if (!trimmed) return;
-  localStorage.setItem(GEMINI_KEY_STORAGE, sealLocalSecret(trimmed));
+  void setCachedLocalSecret(GEMINI_KEY_STORAGE, trimmed);
   const pool = getGeminiKeysPool();
   if (pool.length === 0) {
     addGeminiKey(trimmed, 'Khóa chính (Mặc định)');
@@ -228,16 +231,16 @@ export const setStoredGeminiKey = (key: string): void => {
  */
 export const getGeminiKeysPool = (): GeminiKeyItem[] => {
   try {
-    const raw = localStorage.getItem(GEMINI_KEYS_POOL_STORAGE);
+    const raw = getCachedLocalSecret(GEMINI_KEYS_POOL_STORAGE);
     if (raw) {
-      const parsed = JSON.parse(unsealLocalSecret(raw));
+      const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0) {
         return parsed;
       }
     }
   } catch (_) {}
 
-  const legacyKey = unsealLocalSecret(localStorage.getItem(GEMINI_KEY_STORAGE));
+  const legacyKey = getCachedLocalSecret(GEMINI_KEY_STORAGE);
   if (legacyKey && legacyKey.trim()) {
     const initialPool: GeminiKeyItem[] = [
       {
@@ -261,12 +264,12 @@ export const getGeminiKeysPool = (): GeminiKeyItem[] => {
  */
 export const saveGeminiKeysPool = (pool: GeminiKeyItem[]): void => {
   try {
-    localStorage.setItem(GEMINI_KEYS_POOL_STORAGE, sealLocalSecret(JSON.stringify(pool)));
+    void setCachedLocalSecret(GEMINI_KEYS_POOL_STORAGE, JSON.stringify(pool));
     const activePrimary = pool.find((k) => k.isActive && k.key.trim().length > 0 && !k.key.includes('••••'));
     if (activePrimary) {
-      localStorage.setItem(GEMINI_KEY_STORAGE, sealLocalSecret(activePrimary.key.trim()));
+      void setCachedLocalSecret(GEMINI_KEY_STORAGE, activePrimary.key.trim());
     } else if (pool.length > 0 && pool[0].key.trim() && !pool[0].key.includes('••••')) {
-      localStorage.setItem(GEMINI_KEY_STORAGE, sealLocalSecret(pool[0].key.trim()));
+      void setCachedLocalSecret(GEMINI_KEY_STORAGE, pool[0].key.trim());
     }
   } catch (_) {}
   if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
@@ -434,38 +437,37 @@ export const offlineDictionaryTranslate = (text: string, targetLang: 'vi' | 'en'
   return translated;
 };
 
+/**
+ * Dịch nhanh tuân thủ CSP & quyền riêng tư:
+ * - Nếu người dùng đã cấu hình khóa Google Gemini: gọi thẳng API Gemini từ trình duyệt.
+ * - Nếu chưa có khóa hoặc đang ngoại tuyến: dùng từ điển cục bộ offlineDictionaryTranslate (không gọi endpoint Google Translate không chính thức).
+ */
 export const freeTranslate = async (text: string, targetLang: 'vi' | 'en'): Promise<string> => {
   const trimmed = text.trim();
   if (!trimmed) return text;
 
-  // Primary endpoint: Google Translate single endpoint
-  try {
-    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${targetLang}&dt=t&q=${encodeURIComponent(trimmed)}`;
-    const res = await fetch(url);
-    if (res.ok) {
-      const data = await res.json();
-      if (Array.isArray(data) && Array.isArray(data[0])) {
-        const translated = data[0].map((item: any) => item[0]).filter(Boolean).join('');
-        if (translated && translated.trim()) return translated.trim();
+  const geminiKeys = getActiveGeminiKeys().filter(
+    (k) => k.provider === 'gemini' || k.key.trim().startsWith('AIza') || k.key.trim().startsWith('AQ.')
+  );
+  if (geminiKeys.length > 0) {
+    const prompt =
+      targetLang === 'en'
+        ? `Hãy dịch toàn bộ nội dung sau sang tiếng Anh chuẩn xác, tự nhiên. Chỉ trả về văn bản đã dịch:\n\n${trimmed}`
+        : `Hãy dịch toàn bộ nội dung sau sang tiếng Việt mượt mà, chuẩn xác. Chỉ trả về văn bản đã dịch:\n\n${trimmed}`;
+    for (const keyObj of geminiKeys.slice(0, 2)) {
+      try {
+        const translated = await callGeminiApi(
+          prompt,
+          keyObj.key.trim(),
+          'Bạn là biên dịch viên chuyên nghiệp. Chỉ trả về duy nhất bản dịch hoàn chỉnh, không giải thích.'
+        );
+        if (translated && translated.trim()) {
+          return sanitizeAiWritingOutput(translated);
+        }
+      } catch {
+        // Try next key or fall back to local dictionary
       }
     }
-  } catch (e) {
-    console.warn('Free translate primary endpoint failed:', e);
-  }
-
-  // Secondary endpoint: Google Translate client5 endpoint fallback
-  try {
-    const url2 = `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=${targetLang}&q=${encodeURIComponent(trimmed)}`;
-    const res2 = await fetch(url2);
-    if (res2.ok) {
-      const data2 = await res2.json();
-      if (Array.isArray(data2) && data2[0]) {
-        const translated2 = typeof data2[0] === 'string' ? data2[0] : data2[0][0];
-        if (translated2 && typeof translated2 === 'string' && translated2.trim()) return translated2.trim();
-      }
-    }
-  } catch (e) {
-    console.warn('Free translate secondary endpoint failed:', e);
   }
 
   return offlineDictionaryTranslate(trimmed, targetLang);
@@ -757,7 +759,7 @@ export const testGeminiApiKey = async (
   // 2. Ping trực tiếp mô hình Gemini thế hệ mới qua header x-goog-api-key
   try {
     const fallbackPingModel = FALLBACK_STABLE_FLASH_MODELS[0] || 'gemini-4-hydrogen';
-    const pingUrl = `https://generativelanguage.googleapis.com/v1beta/models/${fallbackPingModel}:generateContent`;
+    const pingUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(fallbackPingModel)}:generateContent`;
     const res = await fetch(pingUrl, {
       method: 'POST',
       headers: {
@@ -1411,10 +1413,10 @@ export const localTransform = (text: string, action: WritingToolAction): string 
 
 /**
  * Execute Apple Intelligence Writing Tool
- * Multi-tier pipeline with automatic backup keys failover:
- * 1. Try Backend AI Proxy (/api/ai/writing-tool) with all configured active keys
- * 2. Try Direct Browser Google Gemini API iterating through active backup keys
- * 3. Fallback to resilient local offline NLP engine / Free Translate API
+ * Privacy-first multi-tier pipeline with automatic backup keys failover:
+ * 1. Direct Browser API for Gemini / OpenAI / DeepSeek (API keys stay on user's device, never transit our server)
+ * 2. Backend AI Proxy (/api/ai/writing-tool) ONLY as fallback for CORS-blocked providers (e.g. Anthropic Claude) or network failures
+ * 3. Resilient local offline NLP / local dictionary fallback
  */
 export const runWritingTool = async (
   text: string,
@@ -1432,33 +1434,7 @@ export const runWritingTool = async (
   const activeKeys = getActiveGeminiKeys();
   const rawKeyStrings = activeKeys.map((k) => k.key.trim()).filter(Boolean);
 
-  // Tier 1: Try backend AI endpoint (passes full keys pool for seamless failover)
-  try {
-    const backendRes = await callBackendWritingTool(trimmed, action, rawKeyStrings, signal);
-    if (backendRes?.result) {
-      const sanitized = sanitizeAiWritingOutput(backendRes.result);
-      const usedIndex = backendRes.usedKeyIndex ?? 0;
-      const keyObj = activeKeys[usedIndex];
-      if (keyObj) {
-        updateGeminiKey(keyObj.id, {
-          status: 'active',
-          statusMessage: 'Hoạt động tốt (đã xác nhận qua tác vụ AI)',
-          lastCheckedAt: new Date().toISOString(),
-        });
-      }
-      return {
-        result: sanitized,
-        usedGemini: true,
-        usedFallbackKey: Boolean(backendRes.fallbackKeyUsed),
-        usedKeyName: keyObj?.name,
-      };
-    }
-  } catch (backendErr: any) {
-    if (signal?.aborted) throw backendErr;
-    console.warn('Backend AI writing tool failed or not configured, trying direct API:', backendErr?.message);
-  }
-
-  // Tier 2: Try direct browser Gemini API with active keys pool failover
+  // Tier 1: Direct browser API first (Gemini, OpenAI, DeepSeek — keeps API keys off our backend)
   if (activeKeys.length > 0) {
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
 
@@ -1499,7 +1475,7 @@ export const runWritingTool = async (
       const prov = keyItem.provider || detectProvider(cleanKey);
 
       if (prov === 'claude' || cleanKey.startsWith('sk-ant-')) {
-        throw new Error('Khóa Anthropic Claude cần kết nối qua máy chủ proxy (/api/ai/writing-tool).');
+        throw new Error('CLAUDE_REQUIRES_PROXY');
       }
 
       if (prov === 'deepseek' || (cleanKey.startsWith('sk-') && !cleanKey.startsWith('sk-ant-') && prov !== 'openai')) {
@@ -1590,6 +1566,10 @@ export const runWritingTool = async (
         };
       } catch (err: any) {
         if (signal?.aborted) throw err;
+        if (err?.message === 'CLAUDE_REQUIRES_PROXY') {
+          // Do not mark Anthropic Claude key invalid; it will be handled by Tier 2 backend proxy
+          continue;
+        }
         const lower = (err?.message || '').toLowerCase();
         const isQuota = /429|quota|rate.?limit|exhausted|resource/i.test(lower);
         const isNetwork = /failed to fetch|network|timeout|aborted|offline|cors|err_internet/i.test(lower);
@@ -1609,16 +1589,101 @@ export const runWritingTool = async (
 
   if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
 
-  // Tier 3: Instant translation using free public Google Translate endpoint (100% reliable)
+  // Tier 2: Backend AI proxy fallback (used for Anthropic Claude CORS proxy or direct network errors)
+  if (rawKeyStrings.length > 0) {
+    try {
+      const backendRes = await callBackendWritingTool(trimmed, action, rawKeyStrings, signal);
+      if (backendRes?.result) {
+        const sanitized = sanitizeAiWritingOutput(backendRes.result);
+        const usedIndex = backendRes.usedKeyIndex ?? 0;
+        const keyObj = activeKeys[usedIndex];
+        if (keyObj) {
+          updateGeminiKey(keyObj.id, {
+            status: 'active',
+            statusMessage: 'Hoạt động tốt (đã xác nhận qua proxy AI)',
+            lastCheckedAt: new Date().toISOString(),
+          });
+        }
+        return {
+          result: sanitized,
+          usedGemini: true,
+          usedFallbackKey: Boolean(backendRes.fallbackKeyUsed),
+          usedKeyName: keyObj?.name,
+        };
+      }
+    } catch (backendErr: any) {
+      if (signal?.aborted) throw backendErr;
+      console.warn('Backend AI writing tool fallback failed:', backendErr?.message);
+    }
+  }
+
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+
+  // Tier 3: Local offline dictionary translation fallback (zero unofficial external endpoints)
   if (action === 'translate_en' || action === 'translate_vi') {
     const targetLang = action === 'translate_vi' ? 'vi' : 'en';
-    const translated = await freeTranslate(trimmed, targetLang);
-    return { result: translated, usedGemini: false };
+    const translated = offlineDictionaryTranslate(trimmed, targetLang);
+    return { result: translated, usedGemini: false, needsApiKey: activeKeys.length === 0 };
   }
 
   // Tier 4: Resilient offline NLP transformer
   const result = localTransform(trimmed, action);
   return { result, usedGemini: false, needsApiKey: activeKeys.length === 0 };
+};
+
+const MAX_OCR_IMAGE_DIMENSION = 2000;
+const MAX_OCR_PAYLOAD_BYTES = 3_500_000; // Stay safely under Vercel's 4.5MB serverless body limit
+
+/**
+ * Downscale oversized screenshots (e.g. 4K Retina PNGs) to <= 2000px longest side
+ * and JPEG quality 0.85 (max ~3.5MB) so OCR stays fast and never hits Vercel 413.
+ */
+export const prepareOcrImageDataUrl = async (
+  imageDataUrl: string,
+  maxDimension = MAX_OCR_IMAGE_DIMENSION,
+  maxBytes = MAX_OCR_PAYLOAD_BYTES
+): Promise<string> => {
+  if (
+    typeof document === 'undefined' ||
+    typeof Image === 'undefined' ||
+    !imageDataUrl ||
+    !imageDataUrl.startsWith('data:image/')
+  ) {
+    return imageDataUrl;
+  }
+
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Failed to decode OCR image'));
+      el.src = imageDataUrl;
+    });
+
+    const needsResize = img.width > maxDimension || img.height > maxDimension;
+    const needsCompress = imageDataUrl.length > maxBytes;
+    if (!needsResize && !needsCompress) {
+      return imageDataUrl;
+    }
+
+    const scale = needsResize ? Math.min(maxDimension / img.width, maxDimension / img.height) : 1;
+    const targetW = Math.max(1, Math.round(img.width * scale));
+    const targetH = Math.max(1, Math.round(img.height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return imageDataUrl;
+    ctx.drawImage(img, 0, 0, targetW, targetH);
+
+    let out = canvas.toDataURL('image/jpeg', 0.85);
+    if (out.length > maxBytes) {
+      out = canvas.toDataURL('image/jpeg', 0.72);
+    }
+    return out;
+  } catch {
+    return imageDataUrl;
+  }
 };
 
 /**
@@ -1696,6 +1761,7 @@ export const extractTextFromImageWithFailover = async (
   imageDataUrl: string,
   signal?: AbortSignal
 ): Promise<{ success: boolean; text: string; model?: string; noText?: boolean; usedKeyName?: string; fallbackKeyUsed?: boolean }> => {
+  const preparedImageDataUrl = await prepareOcrImageDataUrl(imageDataUrl);
   const activeKeys = getActiveGeminiKeys();
   const rawKeyStrings = activeKeys.map((k) => k.key.trim()).filter(Boolean);
 
@@ -1711,7 +1777,7 @@ export const extractTextFromImageWithFailover = async (
     // Chỉ thử gọi Gemini Vision nếu khóa là Gemini
     if (keyObj.provider === 'gemini' || keyObj.key.trim().startsWith('AIzaSy') || keyObj.key.trim().startsWith('AQ.') || !keyObj.key.trim().startsWith('sk-')) {
       try {
-        const text = await extractTextFromImageDirect(imageDataUrl, keyObj.key, signal);
+        const text = await extractTextFromImageDirect(preparedImageDataUrl, keyObj.key, signal);
         updateGeminiKey(keyObj.id, {
           status: 'active',
           statusMessage: 'Hoạt động tốt',
@@ -1753,12 +1819,12 @@ export const extractTextFromImageWithFailover = async (
     }
   }
 
-  // Tier 2: Gọi thử qua endpoint backend proxy nếu có
+  // Tier 2: Gọi thử qua endpoint backend proxy nếu có (đã thu nhỏ <= 3.5MB phù hợp Vercel 4.5MB)
   try {
     const res = await api.post(
       '/ai/extract-image-text',
       {
-        imageDataUrl,
+        imageDataUrl: preparedImageDataUrl,
         apiKeys: rawKeyStrings.length > 0 ? rawKeyStrings : undefined,
         apiKey: rawKeyStrings[0] || undefined,
       },
@@ -1834,14 +1900,63 @@ export const refineOcrLinesWithAi = async (
   );
   const rawGeminiKeys = geminiKeyItems.map((k) => k.key.trim()).filter(Boolean);
 
-  // Tier 1: Backend proxy (/api/ai/refine-ocr-lines) unless marked unavailable
-  if (!isBackendTemporarilyUnavailable()) {
+  // Tier 1: Direct browser Gemini API first (keeps user's Gemini API key off our backend)
+  if (rawGeminiKeys.length > 0) {
+    const systemInstruction =
+      'Bạn là chuyên gia hiệu đính OCR tiếng Việt. Nhận một mảng JSON gồm N dòng OCR và sửa lỗi dấu tiếng Việt, lỗi chính tả do OCR. ' +
+      'Trả về DUY NHẤT một mảng JSON gồm ĐÚNG N chuỗi theo thứ tự 1-1 với đầu vào. Tuyệt đối không gộp dòng, không tách dòng, không thêm/bớt phần tử, không giải thích.';
+    const prompt = `Hiệu đính chính tả và dấu tiếng Việt cho đúng ${lines.length} dòng OCR sau và trả về mảng JSON gồm đúng ${lines.length} phần tử:\n${JSON.stringify(lines)}`;
+
+    for (const apiKey of rawGeminiKeys.slice(0, 2)) {
+      if (signal?.aborted) return null;
+      try {
+        const models = (await discoverBestFlashModels(apiKey)).slice(0, 2);
+        for (const model of models) {
+          if (signal?.aborted) return null;
+          try {
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+            const res = await fetch(url, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'x-goog-api-key': apiKey,
+              },
+              body: JSON.stringify({
+                systemInstruction: { parts: [{ text: systemInstruction }] },
+                contents: [{ parts: [{ text: prompt }] }],
+                generationConfig: buildGeminiGenerationConfig(model, {
+                  temperature: 0.1,
+                  maxOutputTokens: 4096,
+                  responseMimeType: 'application/json',
+                }),
+              }),
+              signal,
+            });
+            if (!res.ok) continue;
+            const data = await res.json();
+            const rawText = extractGeminiCandidateText(data);
+            const refined = parseRefinedOcrLinesResponse(rawText, lines.length);
+            if (refined) {
+              return refined;
+            }
+          } catch (_) {
+            if (signal?.aborted) return null;
+          }
+        }
+      } catch (_) {
+        if (signal?.aborted) return null;
+      }
+    }
+  }
+
+  // Tier 2: Backend proxy (/api/ai/refine-ocr-lines) fallback only if direct Gemini failed
+  if (rawGeminiKeys.length > 0 && !isBackendTemporarilyUnavailable()) {
     try {
       const res = await api.post(
         '/ai/refine-ocr-lines',
         {
           lines,
-          apiKeys: rawGeminiKeys.length > 0 ? rawGeminiKeys : undefined,
+          apiKeys: rawGeminiKeys,
           apiKey: rawGeminiKeys[0] || undefined,
         },
         { signal, timeout: BACKEND_TIMEOUT_MS, suppressErrorToast: true }
@@ -1858,55 +1973,6 @@ export const refineOcrLinesWithAi = async (
     } catch (err: any) {
       if (signal?.aborted) return null;
       markBackendUnavailableIfAppropriate(err);
-    }
-  }
-
-  // Tier 2: Direct Gemini API fallback if user has an active Gemini key
-  if (rawGeminiKeys.length === 0) return null;
-
-  const systemInstruction =
-    'Bạn là chuyên gia hiệu đính OCR tiếng Việt. Nhận một mảng JSON gồm N dòng OCR và sửa lỗi dấu tiếng Việt, lỗi chính tả do OCR. ' +
-    'Trả về DUY NHẤT một mảng JSON gồm ĐÚNG N chuỗi theo thứ tự 1-1 với đầu vào. Tuyệt đối không gộp dòng, không tách dòng, không thêm/bớt phần tử, không giải thích.';
-  const prompt = `Hiệu đính chính tả và dấu tiếng Việt cho đúng ${lines.length} dòng OCR sau và trả về mảng JSON gồm đúng ${lines.length} phần tử:\n${JSON.stringify(lines)}`;
-
-  for (const apiKey of rawGeminiKeys.slice(0, 2)) {
-    if (signal?.aborted) return null;
-    try {
-      const models = (await discoverBestFlashModels(apiKey)).slice(0, 2);
-      for (const model of models) {
-        if (signal?.aborted) return null;
-        try {
-          const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
-          const res = await fetch(url, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-goog-api-key': apiKey,
-            },
-            body: JSON.stringify({
-              systemInstruction: { parts: [{ text: systemInstruction }] },
-              contents: [{ parts: [{ text: prompt }] }],
-              generationConfig: buildGeminiGenerationConfig(model, {
-                temperature: 0.1,
-                maxOutputTokens: 4096,
-                responseMimeType: 'application/json',
-              }),
-            }),
-            signal,
-          });
-          if (!res.ok) continue;
-          const data = await res.json();
-          const rawText = extractGeminiCandidateText(data);
-          const refined = parseRefinedOcrLinesResponse(rawText, lines.length);
-          if (refined) {
-            return refined;
-          }
-        } catch (_) {
-          if (signal?.aborted) return null;
-        }
-      }
-    } catch (_) {
-      if (signal?.aborted) return null;
     }
   }
 

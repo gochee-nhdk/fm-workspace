@@ -16,6 +16,7 @@
 import { STORES, idbGetAll, idbPut, idbBulkPut, idbClear } from './storage/indexedDb';
 import { noteService } from './noteService';
 import { cryptoService } from './cryptoService';
+import { sealSecret, unsealSecret } from './localSecretVault';
 import { sanitizeUrl } from '@/lib/utils';
 import { useNoteStore } from '@/stores/note-store';
 import { useUiStore, type Theme } from '@/stores/ui-store';
@@ -87,7 +88,9 @@ export function rewriteNotesAttachmentIds(notes: QuickNoteItem[], idMap: Map<str
   });
 }
 
-function collectExportSettings(): FMBackupPayload['settings'] & Record<string, unknown> {
+const SENSITIVE_SETTINGS_KEY_RE = /api.?key|secret|password|smtp|token|pin|recovery|vault/i;
+
+export function collectExportSettings(): FMBackupPayload['settings'] & Record<string, unknown> {
   let theme: string = 'system';
   const extraSettings: Record<string, unknown> = {};
 
@@ -105,7 +108,7 @@ function collectExportSettings(): FMBackupPayload['settings'] & Record<string, u
         const parsed = safeJsonParse<any>(uiPref);
         if (parsed?.state && typeof parsed.state === 'object' && !Array.isArray(parsed.state)) {
           for (const [k, v] of Object.entries(parsed.state)) {
-            if (!DANGEROUS_PROTO_KEYS.has(k) && v !== undefined) {
+            if (!DANGEROUS_PROTO_KEYS.has(k) && !SENSITIVE_SETTINGS_KEY_RE.test(k) && v !== undefined) {
               extraSettings[k] = v;
             }
           }
@@ -118,6 +121,46 @@ function collectExportSettings(): FMBackupPayload['settings'] & Record<string, u
   } catch (_) {}
 
   return { ...extraSettings, theme };
+}
+
+/**
+ * Enforce commercial backup security policy for Account passwords:
+ * - When `includeAccountPasswords` is true (default), a non-empty passphrase is REQUIRED
+ *   so plaintext passwords are NEVER written to an unencrypted .fmbackup file.
+ * - When encrypted, passwords are unsealed from the local device vault so the AES-GCM-256
+ *   encrypted backup remains portable across devices.
+ * - When `includeAccountPasswords` is false, all account password fields are stripped.
+ */
+export async function prepareAccountsForBackup(
+  rawAccounts: AccountItem[],
+  options: Pick<BackupExportOptions, 'includeAccountPasswords' | 'passphrase'> = {}
+): Promise<AccountItem[]> {
+  const includeAccountPasswords = options.includeAccountPasswords !== false;
+  const hasPassphrase = Boolean(options.passphrase && options.passphrase.trim().length > 0);
+
+  if (includeAccountPasswords && !hasPassphrase) {
+    throw new Error(
+      'Bắt buộc nhập mật khẩu mã hoá (Passphrase) khi sao lưu kèm mật khẩu tài khoản. Hãy nhập mật khẩu bảo vệ hoặc bỏ chọn "Kèm mật khẩu tài khoản".'
+    );
+  }
+
+  if (!includeAccountPasswords) {
+    return rawAccounts.map((acc) => ({ ...acc, password: '' }));
+  }
+
+  return Promise.all(
+    rawAccounts.map(async (acc) => {
+      let plainPassword = '';
+      if (acc.password) {
+        try {
+          plainPassword = await unsealSecret(acc.password);
+        } catch {
+          plainPassword = '';
+        }
+      }
+      return { ...acc, password: plainPassword };
+    })
+  );
 }
 
 function assertSafeJsonDepth(value: unknown, depth = 0): void {
@@ -323,10 +366,17 @@ function base64ToBlob(base64: string, mimeType: string): Blob {
 // EXPORT
 // ──────────────────────────────────────────────
 async function exportFullBackup(options: BackupExportOptions = {}): Promise<void> {
-  const { includeActivities = true } = options;
+  const { includeActivities = true, includeAccountPasswords = true } = options;
+  const trimmedPassphrase = options.passphrase?.trim() || '';
+
+  if (includeAccountPasswords && !trimmedPassphrase) {
+    throw new Error(
+      'Bắt buộc nhập mật khẩu mã hoá (Passphrase) khi sao lưu kèm mật khẩu tài khoản. Hãy nhập mật khẩu bảo vệ hoặc bỏ chọn "Kèm mật khẩu tài khoản".'
+    );
+  }
 
   // 1. Collect all data from IndexedDB & noteService in parallel (guarantees both IDB + localStorage cache)
-  const [links, accounts, stores, allNotes, rawActivities, rawAttachments] = await Promise.all([
+  const [links, rawAccounts, stores, allNotes, rawActivities, rawAttachments] = await Promise.all([
     idbGetAll<LinkItem>(STORES.LINKS),
     idbGetAll<AccountItem>(STORES.ACCOUNTS),
     idbGetAll<StoreItem>(STORES.STORES),
@@ -334,6 +384,11 @@ async function exportFullBackup(options: BackupExportOptions = {}): Promise<void
     includeActivities ? idbGetAll<ActivityLogItem>(STORES.ACTIVITIES) : Promise.resolve([]),
     idbGetAll<StoredAttachment>(STORES.ATTACHMENTS),
   ]);
+
+  const accounts = await prepareAccountsForBackup(rawAccounts, {
+    includeAccountPasswords,
+    passphrase: trimmedPassphrase,
+  });
 
   const textNotes = allNotes.filter((n) => n.noteType !== 'checklist');
   const todoNotes = allNotes.filter((n) => n.noteType === 'checklist');
@@ -724,22 +779,24 @@ async function importFullBackup(
       result.links++;
     }
 
-    // ── Step 5: Import Accounts
+    // ── Step 5: Import Accounts (always seal passwords with local device AES-GCM-256 vault)
     progress('Đang nhập Tài khoản...');
     for (const acc of Array.isArray(payload.accounts) ? payload.accounts : []) {
       if (!acc || typeof acc !== 'object') continue;
       const safeAccLink = acc.link ? sanitizeUrl(acc.link) : '';
-      const cleanAcc: AccountItem = { ...acc, link: safeAccLink };
+      const rawIncomingPassword = typeof acc.password === 'string' ? acc.password : '';
+      const sealedIncomingPassword = rawIncomingPassword
+        ? await sealSecret(rawIncomingPassword)
+        : '';
+      const cleanAcc: AccountItem = { ...acc, link: safeAccLink, password: sealedIncomingPassword };
       const dup = existingAccounts.find(
         (e) => norm(e.software) === norm(cleanAcc.software) && norm(e.username) === norm(cleanAcc.username)
       );
       if (dup) {
         if (conflictStrategy === 'skip') { result.skipped++; continue; }
         if (conflictStrategy === 'overwrite') {
-          // If incoming backup has no password (e.g. from server sanitized backup), preserve existing local password!
-          const restoredPassword = cleanAcc.password !== undefined && cleanAcc.password !== null && cleanAcc.password !== ''
-            ? cleanAcc.password
-            : dup.password;
+          // If incoming backup stripped passwords (unencrypted export), preserve existing local sealed password!
+          const restoredPassword = sealedIncomingPassword ? sealedIncomingPassword : dup.password;
           await idbPut<AccountItem>(STORES.ACCOUNTS, { ...cleanAcc, password: restoredPassword, id: dup.id, updatedAt: now });
           result.accounts++;
           continue;

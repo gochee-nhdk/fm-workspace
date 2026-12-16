@@ -15,6 +15,7 @@ function formatLockoutCountdown(totalSeconds: number): string {
 export const LocalLockScreen: React.FC = () => {
   const {
     isLocked,
+    lockMode,
     unlock,
     failedAttempts,
     lockoutUntil,
@@ -22,6 +23,7 @@ export const LocalLockScreen: React.FC = () => {
     unlockWithRecoveryKey,
     wipeAndResetAllLocalData,
   } = useSecurityStore();
+  const isPassphraseMode = lockMode === 'passphrase';
   const [pin, setPin] = useState('');
   const [isShaking, setIsShaking] = useState(false);
   const [isError, setIsError] = useState(false);
@@ -103,7 +105,9 @@ export const LocalLockScreen: React.FC = () => {
   if (!isLocked) return null;
 
   const submitPin = async (candidatePin: string) => {
-    if (isVerifying || isLockedOut || candidatePin.length !== 6) return;
+    const minLen = isPassphraseMode ? 1 : 6;
+    if (isVerifying || isLockedOut || candidatePin.length < minLen) return;
+    if (!isPassphraseMode && candidatePin.length !== 6) return;
     setIsVerifying(true);
 
     const success = await unlock(candidatePin);
@@ -242,95 +246,132 @@ export const LocalLockScreen: React.FC = () => {
             ) : isError ? (
               <span className="text-rose-500 font-medium">
                 {failedAttempts > 0 && failedAttempts < 3
-                  ? `Mã PIN không chính xác! Còn ${3 - failedAttempts} lần thử trước khi tạm khóa`
-                  : 'Mã PIN không chính xác! Vui lòng thử lại'}
+                  ? `${isPassphraseMode ? 'Mật khẩu' : 'Mã PIN'} không chính xác! Còn ${3 - failedAttempts} lần thử trước khi tạm khóa`
+                  : `${isPassphraseMode ? 'Mật khẩu' : 'Mã PIN'} không chính xác! Vui lòng thử lại`}
               </span>
             ) : isVerifying ? (
-              <span className="text-[#0071e3] dark:text-[#2997ff] font-medium">Đang xác thực mã PIN...</span>
+              <span className="text-[#0071e3] dark:text-[#2997ff] font-medium">Đang giải mã khóa kho dữ liệu...</span>
             ) : (
-              <span className="text-[#86868b] dark:text-[#a1a1a6]">Nhập mã PIN 6 số để mở khóa</span>
+              <span className="text-[#86868b] dark:text-[#a1a1a6]">
+                {isPassphraseMode ? 'Nhập Passphrase để giải mã và mở khóa' : 'Nhập mã PIN 6 số để giải mã và mở khóa'}
+              </span>
             )}
           </p>
         </div>
 
-        {/* 6 Visual Apple Passcode Dots with Fluid Scale & Fill */}
-        <div className={`flex items-center justify-center gap-3.5 my-2 relative py-2 ${isLockedOut ? 'opacity-45 cursor-not-allowed' : 'cursor-pointer'}`}>
-          {Array.from({ length: 6 }).map((_, i) => {
-            const isFilled = i < pin.length;
-            return (
-              <div
-                key={i}
-                className={`w-4 h-4 rounded-full transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-200 ease-spring ${
-                  isError
-                    ? 'bg-rose-500 shadow-xs scale-110'
-                    : isFilled
-                    ? 'bg-[#0071e3] dark:bg-[#2997ff] shadow-sm shadow-[#0071e3]/40 scale-110'
-                    : 'border-2 border-black/20 dark:border-white/25 bg-transparent'
-                }`}
-              />
-            );
-          })}
-
-          {/* Hidden Active Input for True Numeric Keypad / Keyboard capture */}
-          <input
-            ref={inputRef}
-            id="local-lock-screen-pin-input"
-            type="password"
-            inputMode="numeric"
-            pattern="[0-9]*"
-            maxLength={6}
-            autoFocus
-            disabled={isLockedOut || recoveryMode !== 'none'}
-            value={pin}
-            onKeyDown={(e) => {
-              if (isLockedOut) {
-                e.preventDefault();
-                return;
-              }
-              if (['Backspace', 'Tab', 'Escape'].includes(e.key)) {
-                if (e.key === 'Escape') {
-                  if (pin.length > 0) {
-                    setPin('');
-                    setIsError(false);
-                  }
-                }
-                if (e.key === 'Backspace') {
-                  e.preventDefault();
-                  handleBackspace();
-                }
-                return;
-              }
-              if (!/^[0-9]$/.test(e.key)) {
-                e.preventDefault();
-                return;
-              }
+        {/* Passphrase input OR 6 Visual Apple Passcode Dots */}
+        {isPassphraseMode ? (
+          <form
+            onSubmit={(e) => {
               e.preventDefault();
-              handleDigit(e.key);
+              submitPin(pin);
             }}
-            onChange={(e) => {
-              if (isLockedOut) return;
-              const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
-              setPin(digits);
-              setIsError(false);
-              if (digits.length === 6) {
-                submitPin(digits);
-              }
-            }}
-            className="absolute inset-0 opacity-0 cursor-pointer w-full h-full disabled:cursor-not-allowed"
-            aria-label="Nhập mã PIN 6 số"
-          />
-        </div>
+            onClick={(e) => e.stopPropagation()}
+            className="space-y-2.5 my-2"
+          >
+            <input
+              ref={inputRef}
+              id="local-lock-screen-pin-input"
+              type="password"
+              autoComplete="current-password"
+              autoFocus
+              disabled={isLockedOut || recoveryMode !== 'none' || isVerifying}
+              value={pin}
+              onChange={(e) => {
+                setPin(e.target.value);
+                setIsError(false);
+              }}
+              placeholder="Nhập mật khẩu bảo vệ..."
+              className="w-full px-3.5 py-2.5 rounded-xl text-[14px] bg-black/[0.04] dark:bg-white/[0.08] border border-black/10 dark:border-white/15 text-[#1d1d1f] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0071e3]/40 disabled:opacity-45"
+              aria-label="Nhập mật khẩu mở khóa"
+            />
+            <button
+              type="submit"
+              disabled={isLockedOut || isVerifying || !pin.trim()}
+              className="w-full py-2 rounded-xl text-[13px] font-semibold text-white bg-[#0071e3] hover:bg-[#0077ed] disabled:opacity-40 transition-colors cursor-pointer"
+            >
+              {isVerifying ? 'Đang mở khóa...' : 'Mở khóa'}
+            </button>
+          </form>
+        ) : (
+          <div className={`flex items-center justify-center gap-3.5 my-2 relative py-2 ${isLockedOut ? 'opacity-45 cursor-not-allowed' : 'cursor-pointer'}`}>
+            {Array.from({ length: 6 }).map((_, i) => {
+              const isFilled = i < pin.length;
+              return (
+                <div
+                  key={i}
+                  className={`w-4 h-4 rounded-full transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-200 ease-spring ${
+                    isError
+                      ? 'bg-rose-500 shadow-xs scale-110'
+                      : isFilled
+                      ? 'bg-[#0071e3] dark:bg-[#2997ff] shadow-sm shadow-[#0071e3]/40 scale-110'
+                      : 'border-2 border-black/20 dark:border-white/25 bg-transparent'
+                  }`}
+                />
+              );
+            })}
+
+            {/* Hidden Active Input for True Numeric Keypad / Keyboard capture */}
+            <input
+              ref={inputRef}
+              id="local-lock-screen-pin-input"
+              type="password"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              maxLength={6}
+              autoFocus
+              disabled={isLockedOut || recoveryMode !== 'none'}
+              value={pin}
+              onKeyDown={(e) => {
+                if (isLockedOut) {
+                  e.preventDefault();
+                  return;
+                }
+                if (['Backspace', 'Tab', 'Escape'].includes(e.key)) {
+                  if (e.key === 'Escape') {
+                    if (pin.length > 0) {
+                      setPin('');
+                      setIsError(false);
+                    }
+                  }
+                  if (e.key === 'Backspace') {
+                    e.preventDefault();
+                    handleBackspace();
+                  }
+                  return;
+                }
+                if (!/^[0-9]$/.test(e.key)) {
+                  e.preventDefault();
+                  return;
+                }
+                e.preventDefault();
+                handleDigit(e.key);
+              }}
+              onChange={(e) => {
+                if (isLockedOut) return;
+                const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
+                setPin(digits);
+                setIsError(false);
+                if (digits.length === 6) {
+                  submitPin(digits);
+                }
+              }}
+              className="absolute inset-0 opacity-0 cursor-pointer w-full h-full disabled:cursor-not-allowed"
+              aria-label="Nhập mã PIN 6 số"
+            />
+          </div>
+        )}
 
         {/* Security status pill badge */}
         <div className="flex items-center justify-center">
           <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-black/[0.04] dark:bg-white/[0.06] text-[#86868b] dark:text-[#a1a1a6] flex items-center gap-1.5">
             <SFShieldFill size={11} className="text-[#34c759]" />
-            <span>Bảo mật PBKDF2-SHA256 an toàn cục bộ</span>
+            <span>Mã hóa AES-GCM-256 • PBKDF2 600k</span>
           </span>
         </div>
 
         {/* Optional Clean Apple Numeric Keypad for mouse/touch interactions */}
-        {showKeypad && recoveryMode === 'none' && (
+        {!isPassphraseMode && showKeypad && recoveryMode === 'none' && (
           <div
             onClick={(e) => e.stopPropagation()}
             className={`grid grid-cols-3 gap-2 pt-2 animate-fade-in ${isLockedOut ? 'opacity-45 pointer-events-none' : ''}`}
@@ -502,32 +543,34 @@ export const LocalLockScreen: React.FC = () => {
         )}
 
         {/* Bottom Actions - Identical to Settings Apple dialog action row */}
-        <div className="flex items-center justify-between w-full pt-2 border-t border-black/[0.06] dark:border-white/10">
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setShowKeypad((prev) => !prev);
-            }}
-            className="px-3 py-1.5 rounded-full text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] bg-black/[0.04] dark:bg-white/[0.08] hover:bg-black/[0.08] dark:hover:bg-white/[0.14] border border-black/5 dark:border-white/10 transition-colors cursor-pointer active:scale-95 flex items-center gap-1.5"
-          >
-            <SFCircleGrid3x3 size={13} className="text-[#0071e3] dark:text-[#2997ff]" />
-            <span>{showKeypad ? 'Ẩn phím' : 'Bàn phím số'}</span>
-          </button>
+        {!isPassphraseMode && (
+          <div className="flex items-center justify-between w-full pt-2 border-t border-black/[0.06] dark:border-white/10">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setShowKeypad((prev) => !prev);
+              }}
+              className="px-3 py-1.5 rounded-full text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] bg-black/[0.04] dark:bg-white/[0.08] hover:bg-black/[0.08] dark:hover:bg-white/[0.14] border border-black/5 dark:border-white/10 transition-colors cursor-pointer active:scale-95 flex items-center gap-1.5"
+            >
+              <SFCircleGrid3x3 size={13} className="text-[#0071e3] dark:text-[#2997ff]" />
+              <span>{showKeypad ? 'Ẩn phím' : 'Bàn phím số'}</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              handleBackspace();
-            }}
-            disabled={pin.length === 0}
-            className="px-3.5 py-1.5 rounded-full text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] bg-black/[0.04] dark:bg-white/[0.08] hover:bg-black/[0.08] dark:hover:bg-white/[0.14] border border-black/5 dark:border-white/10 transition-colors cursor-pointer active:scale-95 disabled:opacity-30 disabled:pointer-events-none flex items-center gap-1.5"
-          >
-            <SFDeleteLeft size={13} />
-            <span>Xóa</span>
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleBackspace();
+              }}
+              disabled={pin.length === 0}
+              className="px-3.5 py-1.5 rounded-full text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] bg-black/[0.04] dark:bg-white/[0.08] hover:bg-black/[0.08] dark:hover:bg-white/[0.14] border border-black/5 dark:border-white/10 transition-colors cursor-pointer active:scale-95 disabled:opacity-30 disabled:pointer-events-none flex items-center gap-1.5"
+            >
+              <SFDeleteLeft size={13} />
+              <span>Xóa</span>
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

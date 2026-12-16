@@ -207,6 +207,16 @@ export const AppShell: React.FC = () => {
     return <LocalLockScreen />;
   }
 
+  // Security: While locked, do NOT render workspace DOM, notes, or tables behind the lock screen
+  if (isLocked) {
+    return (
+      <div className="h-screen w-full bg-[#f8f9fc] dark:bg-[#070709] relative overflow-hidden select-none">
+        {!lowPowerMode && <div className="ambient-canvas-mesh" />}
+        <LocalLockScreen />
+      </div>
+    );
+  }
+
   return (
     <div className="h-screen w-full bg-[#f8f9fc] dark:bg-[#070709] flex flex-col md:flex-row text-[#1d1d1f] dark:text-[#f5f5f7] font-sans antialiased relative overflow-hidden select-none">
       {/* ─────────────────── Zero-GPU Ambient Canvas Mesh (hidden in Low-Power Mode) ─────────────────── */}

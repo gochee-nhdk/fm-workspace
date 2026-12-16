@@ -19,10 +19,4 @@
     }
     document.documentElement.classList.toggle('dark', isDark);
   } catch (e) {}
-
-  if ('serviceWorker' in navigator && window.location.protocol === 'https:') {
-    window.addEventListener('load', function () {
-      navigator.serviceWorker.register('/sw.js').catch(function () {});
-    });
-  }
 })();

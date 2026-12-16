@@ -115,12 +115,90 @@ function LowPowerSync() {
   return null;
 }
 
+function ServiceWorkerUpdater() {
+  useEffect(() => {
+    if (
+      typeof window === 'undefined' ||
+      !('serviceWorker' in navigator) ||
+      window.location.protocol !== 'https:'
+    ) {
+      return;
+    }
+
+    let refreshing = false;
+    const handleControllerChange = () => {
+      if (refreshing) return;
+      refreshing = true;
+      window.location.reload();
+    };
+    navigator.serviceWorker.addEventListener('controllerchange', handleControllerChange);
+
+    const promptUpdate = (waitingWorker: ServiceWorker) => {
+      toast(
+        (t) => (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex items-center justify-between gap-3 text-[13px] text-[#1d1d1f] dark:text-[#f5f5f7]"
+          >
+            <span className="font-medium">Đã có bản cập nhật mới cho FM Workspace.</span>
+            <button
+              type="button"
+              onClick={() => {
+                toast.dismiss(t.id);
+                waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+              }}
+              className="px-3 py-1 rounded-full text-[12px] font-semibold text-white bg-[#0071e3] hover:bg-[#0077ed] shrink-0 transition-colors cursor-pointer"
+            >
+              Tải lại
+            </button>
+          </div>
+        ),
+        { id: 'sw-update-available', duration: Infinity }
+      );
+    };
+
+    const registerSw = async () => {
+      try {
+        const reg = await navigator.serviceWorker.register('/sw.js');
+        if (reg.waiting && navigator.serviceWorker.controller) {
+          promptUpdate(reg.waiting);
+        }
+        reg.addEventListener('updatefound', () => {
+          const newWorker = reg.installing;
+          if (!newWorker) return;
+          newWorker.addEventListener('statechange', () => {
+            if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+              promptUpdate(newWorker);
+            }
+          });
+        });
+      } catch {
+        // Non-blocking SW registration
+      }
+    };
+
+    if (document.readyState === 'complete') {
+      registerSw();
+    } else {
+      window.addEventListener('load', registerSw, { once: true });
+    }
+
+    return () => {
+      navigator.serviceWorker.removeEventListener('controllerchange', handleControllerChange);
+      window.removeEventListener('load', registerSw);
+    };
+  }, []);
+
+  return null;
+}
+
 export default function App() {
   return (
     <BrowserRouter>
       <ThemeSync />
       <LowPowerSync />
       <WorkspaceDataBootstrap />
+      <ServiceWorkerUpdater />
       <ErrorBoundary>
         <Suspense fallback={null}>
           <RoutesConfig />

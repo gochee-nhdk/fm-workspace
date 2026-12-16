@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "test": "tsx src/lib/api.test.ts && tsx src/services/backupService.test.ts && tsx src/services/security-verification.test.ts && tsx src/services/writingToolsService.test.ts && tsx src/services/motionGuardian.test.ts && tsx src/services/apiKeyHealth.test.ts && tsx src/services/releaseQa.test.ts",
+    "test": "tsx src/lib/api.test.ts && tsx src/services/vault.test.ts && tsx src/services/backupService.test.ts && tsx src/services/security-verification.test.ts && tsx src/services/writingToolsService.test.ts && tsx src/services/liveTextService.test.ts && tsx src/services/motionGuardian.test.ts && tsx src/services/apiKeyHealth.test.ts && tsx src/services/releaseQa.test.ts",
     "postinstall": "node scripts/postinstall-sf-symbols.cjs",
     "build": "node scripts/postinstall-sf-symbols.cjs && tsc && vite build",
     "lint": "node scripts/postinstall-sf-symbols.cjs && tsc --noEmit",
@@ -17,7 +17,6 @@
     "axios": "^1.6.8",
     "clsx": "^2.1.0",
     "dompurify": "^3.4.17",
-    "nodemailer": "^10.6.7",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "react-hot-toast": "^2.4.1",

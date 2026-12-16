@@ -1,6 +1,6 @@
 const crypto = require('crypto');
 const { z } = require('zod');
-const { sendError, parseZodError, checkRateLimit } = require('../lib/http');
+const { sendError, parseZodError, checkRateLimit, sanitizeHeaderValue } = require('../lib/http');
 const {
   SYSTEM_INSTRUCTION,
   buildWritingPrompt,
@@ -119,7 +119,7 @@ const refineOcrLinesSchema = z.object({
 });
 
 const extractImageTextSchema = z.object({
-  imageDataUrl: z.string().min(20, 'Dữ liệu ảnh không hợp lệ').max(15 * 1024 * 1024),
+  imageDataUrl: z.string().min(20, 'Dữ liệu ảnh không hợp lệ').max(4 * 1024 * 1024),
   apiKeys: z.array(z.string().max(500)).max(20).optional(),
   apiKey: z.string().max(500).optional(),
 });
@@ -1150,11 +1150,7 @@ async function handleAiRoute(req, res, pathname) {
     }
 
     const { message, conversationId, previousInteractionId, apiKeys, apiKey } = parsed.data;
-    const convId = conversationId || `conv_${Date.now()}`;
-    const cachedConv = conversationInteractionsCache.get(convId);
-    const activePrevInteractionId =
-      previousInteractionId ||
-      (cachedConv && Date.now() - cachedConv.timestamp < INTERACTIONS_TTL_MS ? cachedConv.interactionId : undefined);
+    const convId = conversationId || `conv_${crypto.randomUUID()}`;
     const uniqueKeys = await resolveCandidateKeys(req, { apiKeys, apiKey });
     const geminiKeys = uniqueKeys.filter(
       (k) => k.startsWith('AIzaSy') || k.startsWith('AQ.') || (!k.startsWith('sk-') && k.length >= 20)
@@ -1175,6 +1171,11 @@ async function handleAiRoute(req, res, pathname) {
 
     for (let kIdx = 0; kIdx < geminiKeys.length && attempts < MAX_AI_ATTEMPTS; kIdx++) {
       const validKey = geminiKeys[kIdx];
+      const convCacheKey = `${hashToken(validKey)}:${convId}`;
+      const cachedConv = conversationInteractionsCache.get(convCacheKey);
+      const activePrevInteractionId =
+        previousInteractionId ||
+        (cachedConv && Date.now() - cachedConv.timestamp < INTERACTIONS_TTL_MS ? cachedConv.interactionId : undefined);
       const chatModels = await discoverBestGeminiModels(validKey);
       for (const chatModel of chatModels) {
         if (attempts >= MAX_AI_ATTEMPTS) break;
@@ -1219,11 +1220,11 @@ async function handleAiRoute(req, res, pathname) {
                   .trim();
                 if (replyText) {
                   if (interData.id) {
-                    if (conversationInteractionsCache.size >= MAX_INTERACTIONS_CACHE_SIZE && !conversationInteractionsCache.has(convId)) {
+                    if (conversationInteractionsCache.size >= MAX_INTERACTIONS_CACHE_SIZE && !conversationInteractionsCache.has(convCacheKey)) {
                       const oldest = conversationInteractionsCache.keys().next().value;
                       if (oldest) conversationInteractionsCache.delete(oldest);
                     }
-                    conversationInteractionsCache.set(convId, {
+                    conversationInteractionsCache.set(convCacheKey, {
                       interactionId: interData.id,
                       timestamp: Date.now(),
                     });
@@ -1293,7 +1294,12 @@ async function handleAiRoute(req, res, pathname) {
     );
   }
 
-  return sendError(res, 404, 'NotFound', `Endpoint ${pathname} không tồn tại`);
+  const safePath = sanitizeHeaderValue(pathname).slice(0, 120);
+  return sendError(res, 404, 'NotFound', `Endpoint ${safePath} không tồn tại`);
+}
+
+function getConversationCacheKey(apiKey, conversationId) {
+  return `${hashToken(apiKey)}:${String(conversationId || '')}`;
 }
 
 module.exports = {
@@ -1307,4 +1313,5 @@ module.exports = {
   parseSafeImageDataUrl,
   isVertexExpressKey,
   getGeminiGenerateContentEndpoints,
+  getConversationCacheKey,
 };

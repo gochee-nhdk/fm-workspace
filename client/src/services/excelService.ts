@@ -11,6 +11,7 @@ import {
   ImportPreviewResult,
 } from '@/types/workspace';
 import { idbGetAll, idbBulkPut, idbPut, STORES } from './storage/indexedDb';
+import { sealSecret } from './localSecretVault';
 import { dataService } from './dataService';
 import { noteService } from './noteService';
 import { useNoteStore } from '@/stores/note-store';
@@ -821,13 +822,15 @@ class ExcelService {
             (a) => norm(a.software) === norm(row.software) && norm(a.username) === norm(row.username)
           );
 
+          const sealedPassword = row.password ? await sealSecret(row.password) : '';
+
           if (existing) {
             if (strategy === 'skip') {
               continue;
             } else if (strategy === 'update') {
               existing.software = row.software;
               existing.username = row.username;
-              if (row.password) existing.password = row.password;
+              if (sealedPassword) existing.password = sealedPassword;
               if (row.link) existing.link = row.link;
               if (row.note) existing.note = row.note;
               existing.updatedAt = now;
@@ -842,7 +845,7 @@ class ExcelService {
             stt: row.stt,
             software: row.software,
             username: row.username,
-            password: row.password,
+            password: sealedPassword,
             link: row.link,
             note: row.note,
             createdAt: now,

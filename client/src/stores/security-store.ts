@@ -1,23 +1,38 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import {
+  enablePinVaultProtection,
+  unlockVaultWithSecret,
+  changePinVaultProtection,
+  wrapVaultKeyForRecovery,
+  disablePinVaultProtection,
+  unlockAndDisablePinWithRecovery,
+  hasWrappedMasterKey,
+  lockVault,
+  wipeVaultKeys,
+} from '../services/localSecretVault';
+import { VAULT_KEY_DB_NAME, type LockCredentialMode } from '../services/storage/vaultKeyStore';
+
+export type { LockCredentialMode };
 
 interface SecurityState {
   isLockEnabled: boolean;
+  lockMode: LockCredentialMode;
   pinHash: string | null;
   recoveryKeyHash: string | null;
   isLocked: boolean;
   autoLockMinutes: number; // 0 = never, 5, 15, 30
   lastActiveTimestamp: number;
   failedAttempts: number;
-  lockoutUntil: number; // epoch ms when PIN lockout expires
+  lockoutUntil: number; // epoch ms when lockout expires
 
   // Actions
-  setPin: (pin: string) => Promise<void>;
-  disableLock: (currentPin: string) => Promise<boolean>;
-  verifyPin: (pin: string) => Promise<boolean>;
+  setPin: (secret: string, mode?: LockCredentialMode, currentSecret?: string) => Promise<void>;
+  disableLock: (currentSecret: string) => Promise<boolean>;
+  verifyPin: (secret: string) => Promise<boolean>;
   lockNow: () => void;
-  unlock: (pin: string) => Promise<boolean>;
-  generateRecoveryKey: () => Promise<string>;
+  unlock: (secret: string) => Promise<boolean>;
+  generateRecoveryKey: (currentSecret: string) => Promise<string>;
   unlockWithRecoveryKey: (recoveryKey: string) => Promise<boolean>;
   wipeAndResetAllLocalData: () => Promise<void>;
   setAutoLockMinutes: (minutes: number) => void;
@@ -26,10 +41,10 @@ interface SecurityState {
 }
 
 // Per-device unique salt — generated once, stored independently from PIN hash
-// This ensures rainbow table attacks against the stored hash are infeasible
 const DEVICE_SALT_KEY = 'fm_device_salt_v1';
-const PIN_PBKDF2_ITERATIONS = 100_000;
-const PIN_PBKDF2_PREFIX = `pbkdf2$${PIN_PBKDF2_ITERATIONS}$`;
+const PIN_PBKDF2_ITERATIONS = 600_000;
+const MIN_LEGACY_PBKDF2_ITERATIONS = 100_000;
+const MAX_PBKDF2_ITERATIONS = 2_000_000;
 const RECOVERY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 function computeLockoutDurationMs(attempts: number): number {
@@ -76,7 +91,7 @@ function timingSafeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
-// Legacy SHA-256 hash for backward-compatible verification of existing PINs
+// Legacy SHA-256 hash for backward-compatible verification of pre-PBKDF2 PINs
 async function legacySha256(message: string): Promise<string> {
   const deviceSalt = getOrCreateDeviceSalt();
   const msgBuffer = new TextEncoder().encode(message + '::FM_WORKSPACE::' + deviceSalt);
@@ -85,8 +100,12 @@ async function legacySha256(message: string): Promise<string> {
   return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-// Compute PBKDF2-HMAC-SHA256 hash (100,000 iterations) with per-device salt
-async function hashSecretPBKDF2(secret: string, domainPrefix: string): Promise<string> {
+// Compute PBKDF2-HMAC-SHA256 hash (default 600,000 iterations per OWASP 2023)
+async function hashSecretPBKDF2(
+  secret: string,
+  domainPrefix: string,
+  iterations = PIN_PBKDF2_ITERATIONS
+): Promise<string> {
   const deviceSalt = getOrCreateDeviceSalt();
   const enc = new TextEncoder();
   const keyMaterial = await crypto.subtle.importKey(
@@ -100,7 +119,7 @@ async function hashSecretPBKDF2(secret: string, domainPrefix: string): Promise<s
     {
       name: 'PBKDF2',
       salt: enc.encode(domainPrefix + deviceSalt),
-      iterations: PIN_PBKDF2_ITERATIONS,
+      iterations,
       hash: 'SHA-256',
     },
     keyMaterial,
@@ -109,20 +128,59 @@ async function hashSecretPBKDF2(secret: string, domainPrefix: string): Promise<s
   const hex = Array.from(new Uint8Array(derivedBits))
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('');
-  return `${PIN_PBKDF2_PREFIX}${hex}`;
+  return `pbkdf2$${iterations}$${hex}`;
 }
 
-async function hashPinPBKDF2(pin: string): Promise<string> {
-  return hashSecretPBKDF2(pin, 'FM_WORKSPACE_PIN::');
+async function hashPinPBKDF2(secret: string, iterations = PIN_PBKDF2_ITERATIONS): Promise<string> {
+  return hashSecretPBKDF2(secret, 'FM_WORKSPACE_PIN::', iterations);
 }
 
-async function hashRecoveryKeyPBKDF2(rawKey: string): Promise<string> {
-  return hashSecretPBKDF2(normalizeRecoveryKey(rawKey), 'FM_WORKSPACE_RECOVERY::');
+async function hashRecoveryKeyPBKDF2(rawKey: string, iterations = PIN_PBKDF2_ITERATIONS): Promise<string> {
+  return hashSecretPBKDF2(normalizeRecoveryKey(rawKey), 'FM_WORKSPACE_RECOVERY::', iterations);
+}
+
+function parsePbkdf2Iterations(storedHash: string): number | null {
+  const match = storedHash.match(/^pbkdf2\$(\d+)\$[0-9a-f]{64}$/i);
+  if (!match) return null;
+  const iters = Number(match[1]);
+  if (!Number.isInteger(iters) || iters < MIN_LEGACY_PBKDF2_ITERATIONS || iters > MAX_PBKDF2_ITERATIONS) {
+    return null;
+  }
+  return iters;
+}
+
+async function verifyStoredHash(
+  secret: string,
+  storedHash: string | null,
+  domain: 'PIN' | 'RECOVERY'
+): Promise<{ valid: boolean; needsUpgrade: boolean }> {
+  if (!storedHash) return { valid: false, needsUpgrade: false };
+  if (storedHash.startsWith('pbkdf2$')) {
+    const iters = parsePbkdf2Iterations(storedHash);
+    if (!iters) return { valid: false, needsUpgrade: false };
+    const computed =
+      domain === 'PIN'
+        ? await hashPinPBKDF2(secret, iters)
+        : await hashRecoveryKeyPBKDF2(secret, iters);
+    const valid = timingSafeEqual(computed, storedHash);
+    return { valid, needsUpgrade: valid && iters < PIN_PBKDF2_ITERATIONS };
+  }
+  if (domain === 'PIN') {
+    const legacyComputed = await legacySha256(secret);
+    const valid = timingSafeEqual(legacyComputed, storedHash);
+    return { valid, needsUpgrade: valid };
+  }
+  return { valid: false, needsUpgrade: false };
 }
 
 async function deleteAllIndexedDBDatabases(): Promise<void> {
   if (typeof indexedDB === 'undefined') return;
-  const dbNames = new Set<string>(['FM_WORKSPACE_DB', 'fm_live_text_cache', 'FM_AUTO_SNAPSHOTS_DB']);
+  const dbNames = new Set<string>([
+    'FM_WORKSPACE_DB',
+    'fm_live_text_cache',
+    'FM_AUTO_SNAPSHOTS_DB',
+    VAULT_KEY_DB_NAME,
+  ]);
 
   try {
     const idbWithDatabases = indexedDB as IDBFactory & {
@@ -155,21 +213,11 @@ async function deleteAllIndexedDBDatabases(): Promise<void> {
   );
 }
 
-async function verifyStoredPinHash(pin: string, storedHash: string | null): Promise<{ valid: boolean; needsUpgrade: boolean }> {
-  if (!storedHash) return { valid: false, needsUpgrade: false };
-  if (storedHash.startsWith('pbkdf2$')) {
-    const computed = await hashPinPBKDF2(pin);
-    return { valid: timingSafeEqual(computed, storedHash), needsUpgrade: false };
-  }
-  const legacyComputed = await legacySha256(pin);
-  const valid = timingSafeEqual(legacyComputed, storedHash);
-  return { valid, needsUpgrade: valid };
-}
-
 export const useSecurityStore = create<SecurityState>()(
   persist(
     (set, get) => ({
       isLockEnabled: false,
+      lockMode: 'pin',
       pinHash: null,
       recoveryKeyHash: null,
       isLocked: false,
@@ -178,10 +226,20 @@ export const useSecurityStore = create<SecurityState>()(
       failedAttempts: 0,
       lockoutUntil: 0,
 
-      setPin: async (pin: string) => {
-        const hash = await hashPinPBKDF2(pin);
+      setPin: async (secret: string, mode: LockCredentialMode = 'pin', currentSecret?: string) => {
+        if (get().isLockEnabled && currentSecret) {
+          const changed = await changePinVaultProtection(currentSecret, secret, mode);
+          if (!changed) {
+            throw new Error('Không thể xác thực mã bảo vệ hiện tại để đổi mật khẩu kho.');
+          }
+        } else {
+          await enablePinVaultProtection(secret, mode);
+        }
+
+        const hash = await hashPinPBKDF2(secret);
         set({
           isLockEnabled: true,
+          lockMode: mode,
           pinHash: hash,
           isLocked: false,
           failedAttempts: 0,
@@ -190,42 +248,65 @@ export const useSecurityStore = create<SecurityState>()(
         });
       },
 
-      disableLock: async (currentPin: string) => {
-        const { valid } = await verifyStoredPinHash(currentPin, get().pinHash);
-        if (valid) {
-          set({
-            isLockEnabled: false,
-            pinHash: null,
-            recoveryKeyHash: null,
-            isLocked: false,
-            failedAttempts: 0,
-            lockoutUntil: 0,
-          });
-          return true;
-        }
-        return false;
+      disableLock: async (currentSecret: string) => {
+        const { valid } = await verifyStoredHash(currentSecret, get().pinHash, 'PIN');
+        if (!valid) return false;
+        const unwrapped = await disablePinVaultProtection(currentSecret);
+        if (!unwrapped) return false;
+        set({
+          isLockEnabled: false,
+          lockMode: 'pin',
+          pinHash: null,
+          recoveryKeyHash: null,
+          isLocked: false,
+          failedAttempts: 0,
+          lockoutUntil: 0,
+        });
+        return true;
       },
 
-      verifyPin: async (pin: string) => {
-        const { valid } = await verifyStoredPinHash(pin, get().pinHash);
+      verifyPin: async (secret: string) => {
+        const { valid } = await verifyStoredHash(secret, get().pinHash, 'PIN');
         return valid;
       },
 
       lockNow: () => {
         if (get().isLockEnabled) {
+          lockVault();
           set({ isLocked: true });
         }
       },
 
-      unlock: async (pin: string) => {
+      unlock: async (secret: string) => {
         const now = Date.now();
         if (now < get().lockoutUntil) {
           return false;
         }
 
-        const { valid, needsUpgrade } = await verifyStoredPinHash(pin, get().pinHash);
+        const wrappedExists = await hasWrappedMasterKey();
+        let valid = false;
+        let needsHashUpgrade = false;
+
+        if (wrappedExists) {
+          // Cryptographic unlock: succeeds ONLY if AES-KW unwrapKey succeeds with the real PIN/passphrase
+          const unwrappedOk = await unlockVaultWithSecret(secret);
+          if (unwrappedOk) {
+            valid = true;
+            const hashCheck = await verifyStoredHash(secret, get().pinHash, 'PIN');
+            needsHashUpgrade = !hashCheck.valid || hashCheck.needsUpgrade;
+          }
+        } else {
+          // Legacy pre-v2 PIN migration path: verify stored hash then immediately wrap master key
+          const hashCheck = await verifyStoredHash(secret, get().pinHash, 'PIN');
+          if (hashCheck.valid) {
+            await enablePinVaultProtection(secret, get().lockMode || 'pin');
+            valid = true;
+            needsHashUpgrade = true;
+          }
+        }
+
         if (valid) {
-          const upgradedHash = needsUpgrade ? await hashPinPBKDF2(pin) : get().pinHash;
+          const upgradedHash = needsHashUpgrade ? await hashPinPBKDF2(secret) : get().pinHash;
           set({
             isLocked: false,
             pinHash: upgradedHash,
@@ -245,8 +326,16 @@ export const useSecurityStore = create<SecurityState>()(
         return false;
       },
 
-      generateRecoveryKey: async () => {
+      generateRecoveryKey: async (currentSecret: string) => {
+        const { valid } = await verifyStoredHash(currentSecret, get().pinHash, 'PIN');
+        if (!valid) {
+          throw new Error('Mã bảo vệ hiện tại không chính xác.');
+        }
         const key = createRandomRecoveryKey();
+        const wrapped = await wrapVaultKeyForRecovery(currentSecret, normalizeRecoveryKey(key));
+        if (!wrapped) {
+          throw new Error('Không thể bọc khóa kho bằng Mã Khôi Phục.');
+        }
         const hash = await hashRecoveryKeyPBKDF2(key);
         set({ recoveryKeyHash: hash });
         return key;
@@ -255,23 +344,27 @@ export const useSecurityStore = create<SecurityState>()(
       unlockWithRecoveryKey: async (recoveryKey: string) => {
         const storedHash = get().recoveryKeyHash;
         if (!storedHash || !recoveryKey.trim()) return false;
-        const computed = await hashRecoveryKeyPBKDF2(recoveryKey);
-        if (timingSafeEqual(computed, storedHash)) {
-          set({
-            isLocked: false,
-            isLockEnabled: false,
-            pinHash: null,
-            recoveryKeyHash: null,
-            failedAttempts: 0,
-            lockoutUntil: 0,
-            lastActiveTimestamp: Date.now(),
-          });
-          return true;
-        }
-        return false;
+        const { valid } = await verifyStoredHash(recoveryKey, storedHash, 'RECOVERY');
+        if (!valid) return false;
+
+        const unwrapped = await unlockAndDisablePinWithRecovery(normalizeRecoveryKey(recoveryKey));
+        if (!unwrapped) return false;
+
+        set({
+          isLocked: false,
+          isLockEnabled: false,
+          lockMode: 'pin',
+          pinHash: null,
+          recoveryKeyHash: null,
+          failedAttempts: 0,
+          lockoutUntil: 0,
+          lastActiveTimestamp: Date.now(),
+        });
+        return true;
       },
 
       wipeAndResetAllLocalData: async () => {
+        await wipeVaultKeys();
         await deleteAllIndexedDBDatabases();
         try {
           if (typeof localStorage !== 'undefined') {
@@ -285,6 +378,7 @@ export const useSecurityStore = create<SecurityState>()(
         }
         set({
           isLockEnabled: false,
+          lockMode: 'pin',
           pinHash: null,
           recoveryKeyHash: null,
           isLocked: false,
@@ -302,7 +396,6 @@ export const useSecurityStore = create<SecurityState>()(
       recordActivity: () => {
         if (get().isLocked) return;
         const now = Date.now();
-        // Throttle updates: only write to store if >30 seconds have elapsed since last recorded activity
         if (now - get().lastActiveTimestamp > 30_000) {
           set({ lastActiveTimestamp: now });
         }
@@ -315,22 +408,31 @@ export const useSecurityStore = create<SecurityState>()(
         }
         const elapsedMinutes = (Date.now() - state.lastActiveTimestamp) / (1000 * 60);
         if (elapsedMinutes >= state.autoLockMinutes) {
+          lockVault();
           set({ isLocked: true });
         }
       },
     }),
     {
       name: 'fm_local_security_v1',
+      // Security: `isLocked` is NEVER persisted to localStorage.
+      // Whenever `isLockEnabled` is true, every page reload starts locked until the vault key is unwrapped.
       partialize: (state) => ({
         isLockEnabled: state.isLockEnabled,
+        lockMode: state.lockMode,
         pinHash: state.pinHash,
         recoveryKeyHash: state.recoveryKeyHash,
-        isLocked: state.isLocked,
         autoLockMinutes: state.autoLockMinutes,
         lastActiveTimestamp: state.lastActiveTimestamp,
         failedAttempts: state.failedAttempts,
         lockoutUntil: state.lockoutUntil,
       }),
+      onRehydrateStorage: () => (state) => {
+        if (state && state.isLockEnabled) {
+          state.isLocked = true;
+          lockVault();
+        }
+      },
     }
   )
 );

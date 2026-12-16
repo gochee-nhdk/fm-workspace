@@ -8,7 +8,7 @@
 
 import { dataService } from './dataService';
 import { persistentStorage } from './storage/persistentStorage';
-import { sealLocalSecret, unsealLocalSecret } from './localSecretVault';
+import { sealSecret, unsealSecret, isVaultUnlocked } from './localSecretVault';
 
 // ──────────────────────────────────────────────
 // Dedicated IndexedDB for real workspace snapshots (capped to last N)
@@ -66,11 +66,14 @@ async function snapshotTx<T>(
 export async function listAutoSnapshots(): Promise<AutoSnapshotRecord[]> {
   try {
     const all = await snapshotTx<AutoSnapshotRecord[]>('readonly', (s) => s.getAll());
-    return (all || [])
-      .map((rec) => ({
+    const unsealed = await Promise.all(
+      (all || []).map(async (rec) => ({
         ...rec,
-        payload: unsealLocalSecret(rec.payload),
+        payload: rec.payload ? await unsealSecret(rec.payload).catch(() => '') : '',
       }))
+    );
+    return unsealed
+      .filter((rec) => Boolean(rec.payload))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   } catch (_) {
     return [];
@@ -78,14 +81,17 @@ export async function listAutoSnapshots(): Promise<AutoSnapshotRecord[]> {
 }
 
 async function saveAutoSnapshot(record: AutoSnapshotRecord): Promise<void> {
+  // Never attempt to seal/write snapshots while vault is locked
+  if (!isVaultUnlocked()) return;
   const sealedRecord: AutoSnapshotRecord = {
     ...record,
-    payload: sealLocalSecret(record.payload),
+    payload: await sealSecret(record.payload),
   };
   await snapshotTx('readwrite', (s) => s.put(sealedRecord));
   // Enforce cap: keep only the newest MAX_AUTO_SNAPSHOTS
-  const all = await listAutoSnapshots();
-  for (const stale of all.slice(MAX_AUTO_SNAPSHOTS)) {
+  const all = await snapshotTx<AutoSnapshotRecord[]>('readonly', (s) => s.getAll());
+  const sorted = (all || []).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  for (const stale of sorted.slice(MAX_AUTO_SNAPSHOTS)) {
     await snapshotTx('readwrite', (s) => s.delete(stale.id));
   }
 }
