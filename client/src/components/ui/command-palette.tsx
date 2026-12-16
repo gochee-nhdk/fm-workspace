@@ -520,6 +520,16 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           if (prev <= 0) return results.length - 1;
           return prev - 1;
         });
+      } else if (e.key === 'Home') {
+        if (document.activeElement !== inputRef.current && results.length > 0) {
+          e.preventDefault();
+          setSelectedIndex(0);
+        }
+      } else if (e.key === 'End') {
+        if (document.activeElement !== inputRef.current && results.length > 0) {
+          e.preventDefault();
+          setSelectedIndex(results.length - 1);
+        }
       } else if (e.key === 'Enter') {
         e.preventDefault();
         if (hoverTimeoutRef.current) {
@@ -529,6 +539,12 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         const targetIdx = selectedIndex >= 0 ? selectedIndex : 0;
         if (results[targetIdx]) {
           handleExecute(results[targetIdx]);
+        }
+      } else if (e.key === ' ' && document.activeElement !== inputRef.current && selectedIndex >= 0 && results[selectedIndex]) {
+        const activeEl = document.activeElement as HTMLElement | null;
+        if (activeEl?.getAttribute('role') === 'option') {
+          e.preventDefault();
+          handleExecute(results[selectedIndex]);
         }
       }
     };
@@ -612,6 +628,12 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             ref={inputRef}
             autoFocus
             type="text"
+            role="combobox"
+            aria-expanded="true"
+            aria-controls="command-palette-listbox"
+            aria-autocomplete="list"
+            aria-activedescendant={selectedIndex >= 0 ? `cp-option-${selectedIndex}` : undefined}
+            aria-label="Tìm kiếm liên kết, tài khoản, cửa hàng, trang, tác vụ"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Tìm kiếm liên kết, tài khoản, cửa hàng, trang, tác vụ..."
@@ -649,7 +671,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         </div>
 
         {/* Category Filter Tabs */}
-        <div className="flex items-center gap-1.5 px-4 py-2 border-b border-black/[0.04] dark:border-white/[0.06] bg-black/[0.01] dark:bg-white/[0.02] overflow-x-auto scrollbar-none text-[12px]">
+        <div
+          role="tablist"
+          aria-label="Lọc danh mục tìm kiếm"
+          className="flex items-center gap-1.5 px-4 py-2 border-b border-black/[0.04] dark:border-white/[0.06] bg-black/[0.01] dark:bg-white/[0.02] overflow-x-auto scrollbar-none text-[12px]"
+        >
           {[
             { id: 'all' as FilterCategory, label: 'Tất cả', count: counts.all },
             { id: 'link' as FilterCategory, label: 'Quick Links', count: counts.link },
@@ -657,11 +683,23 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             { id: 'store' as FilterCategory, label: 'Cửa hàng', count: counts.store },
             { id: 'action' as FilterCategory, label: 'Tác vụ', count: counts.action },
             { id: 'nav' as FilterCategory, label: 'Trang', count: counts.nav },
-          ].map((cat) => (
+          ].map((cat, catIdx, arr) => (
             <button
               key={cat.id}
               type="button"
+              role="tab"
+              aria-selected={activeCategory === cat.id}
+              aria-controls="command-palette-listbox"
               onClick={() => setActiveCategory(cat.id)}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowRight') {
+                  e.preventDefault();
+                  setActiveCategory(arr[(catIdx + 1) % arr.length].id);
+                } else if (e.key === 'ArrowLeft') {
+                  e.preventDefault();
+                  setActiveCategory(arr[(catIdx - 1 + arr.length) % arr.length].id);
+                }
+              }}
               className={cn(
                 'px-2.5 py-1 rounded-full font-bold active:scale-95 transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-180 ease-spring cursor-pointer flex items-center gap-1 whitespace-nowrap text-[11.5px]',
                 activeCategory === cat.id
@@ -678,6 +716,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               </span>
             </button>
           ))}
+        </div>
+
+        <div className="sr-only" role="status" aria-live="polite">
+          {query ? `Có ${results.length} kết quả cho ${query}` : `${results.length} mục đề xuất`}
         </div>
 
         {/* Content Body */}
@@ -760,22 +802,27 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
           {/* Results List */}
           {results.length > 0 ? (
-            results.map((item: any, idx: number) => {
-              const isSelected = idx === selectedIndex;
-              return (
-                <button
-                  key={`${item.type}-${item.id || item.path}-${idx}`}
-                  data-cp-index={idx}
-                  onClick={() => handleExecute(item)}
-                  onMouseEnter={() => handleItemMouseEnter(idx)}
-                  onMouseLeave={handleItemMouseLeave}
-                  className={cn(
-                    'w-full flex items-center gap-3 px-3 py-2 rounded-xl text-left active:scale-[0.985] transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ease-spring group cursor-pointer',
-                    isSelected
-                      ? 'bg-[#0088FF]/10 dark:bg-[#0091FF]/18 shadow-2xs'
-                      : 'hover:bg-black/[0.03] dark:hover:bg-white/[0.04]'
-                  )}
-                >
+            <div id="command-palette-listbox" role="listbox" aria-label="Kết quả tìm kiếm" className="space-y-1">
+              {results.map((item: any, idx: number) => {
+                const isSelected = idx === selectedIndex;
+                return (
+                  <button
+                    key={`${item.type}-${item.id || item.path}-${idx}`}
+                    id={`cp-option-${idx}`}
+                    type="button"
+                    role="option"
+                    aria-selected={isSelected}
+                    data-cp-index={idx}
+                    onClick={() => handleExecute(item)}
+                    onMouseEnter={() => handleItemMouseEnter(idx)}
+                    onMouseLeave={handleItemMouseLeave}
+                    className={cn(
+                      'w-full flex items-center gap-3 px-3 py-2 rounded-xl text-left active:scale-[0.985] transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ease-spring group cursor-pointer',
+                      isSelected
+                        ? 'bg-[#0088FF]/10 dark:bg-[#0091FF]/18 shadow-2xs'
+                        : 'hover:bg-black/[0.03] dark:hover:bg-white/[0.04]'
+                    )}
+                  >
                   {/* Category-Colored Icon Tile */}
                   <div
                     className={cn(
@@ -827,9 +874,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                   )}
                 </button>
               );
-            })
+            })}
+            </div>
           ) : (
-            <div className="py-10 text-center px-4">
+            <div id="command-palette-listbox" role="listbox" aria-label="Kết quả tìm kiếm" className="py-10 text-center px-4">
               <div className="w-10 h-10 rounded-xl bg-black/[0.03] dark:bg-white/[0.05] border border-black/[0.06] dark:border-white/10 flex items-center justify-center mx-auto mb-2 text-[#76767b]">
                 <SFMagnifyingglass size={20} className="opacity-40" />
               </div>

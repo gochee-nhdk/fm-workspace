@@ -48,6 +48,18 @@ function parseSafeImageDataUrl(dataUrl) {
   return { mimeType, base64Data };
 }
 
+function getGeminiGenerateContentEndpoints(apiKey) {
+  if (isVertexExpressKey(apiKey)) {
+    return [
+      (m) => `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(m)}:generateContent`,
+      (m) => `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent`,
+    ];
+  }
+  return [
+    (m) => `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent`,
+  ];
+}
+
 function isVertexExpressKey(apiKey) {
   return typeof apiKey === 'string' && apiKey.trim().startsWith('AQ.');
 }
@@ -236,8 +248,14 @@ async function discoverBestGeminiModels(apiKey) {
     return [...FALLBACK_STABLE_FLASH_MODELS];
   }
   const cleanKey = apiKey.trim();
-  const cacheKey = hashToken(cleanKey);
   const workingModel = getCachedWorkingModel(cleanKey);
+  if (isVertexExpressKey(cleanKey)) {
+    const fallback = [...FALLBACK_STABLE_FLASH_MODELS];
+    return workingModel
+      ? [workingModel, ...fallback.filter((m) => m !== workingModel)]
+      : fallback;
+  }
+  const cacheKey = hashToken(cleanKey);
 
   const cached = serverModelCache.get(cacheKey);
   if (cached && Date.now() - cached.timestamp < MODEL_CACHE_TTL_MS && cached.models.length > 0) {
@@ -371,7 +389,7 @@ async function handleAiRoute(req, res, pathname) {
         return res.status(400).json({
           success: false,
           provider: 'claude',
-          message: errJson.error?.message || `Xác thực Claude thất bại (Mã lỗi ${fetchRes.status})`,
+          message: redactSecrets(errJson.error?.message || `Xác thực Claude thất bại (Mã lỗi ${fetchRes.status})`),
         });
       } catch (_) {
         return res.status(400).json({
@@ -421,7 +439,7 @@ async function handleAiRoute(req, res, pathname) {
         return res.status(400).json({
           success: false,
           provider: 'openai',
-          message: errJson.error?.message || `Xác thực OpenAI thất bại (Mã lỗi ${fetchRes.status})`,
+          message: redactSecrets(errJson.error?.message || `Xác thực OpenAI thất bại (Mã lỗi ${fetchRes.status})`),
         });
       } catch (_) {
         return res.status(400).json({
@@ -474,7 +492,7 @@ async function handleAiRoute(req, res, pathname) {
         return res.status(400).json({
           success: false,
           provider: 'deepseek',
-          message: errJson.error?.message || `Xác thực DeepSeek thất bại (Mã lỗi ${fetchRes.status})`,
+          message: redactSecrets(errJson.error?.message || `Xác thực DeepSeek thất bại (Mã lỗi ${fetchRes.status})`),
         });
       } catch (_) {
         return res.status(400).json({
@@ -615,7 +633,7 @@ async function handleAiRoute(req, res, pathname) {
           status: 'quota_exceeded',
           provider: 'gemini',
           latencyMs,
-          message: lastErrMsg,
+          message: redactSecrets(lastErrMsg),
         });
       }
       if (sawInvalid) {
@@ -641,7 +659,7 @@ async function handleAiRoute(req, res, pathname) {
         status: 'invalid',
         provider: 'gemini',
         latencyMs,
-        message: `Xác thực API Key Gemini thất bại: ${lastErrMsg || 'Lỗi không xác định'}`,
+        message: redactSecrets(`Xác thực API Key Gemini thất bại: ${lastErrMsg || 'Lỗi không xác định'}`),
       });
     } catch (_) {
       return res.status(503).json({
@@ -689,60 +707,64 @@ async function handleAiRoute(req, res, pathname) {
     for (let kIdx = 0; kIdx < geminiKeys.length && attempts < MAX_AI_ATTEMPTS; kIdx++) {
       const k = geminiKeys[kIdx];
       const models = await discoverBestGeminiModels(k);
-      for (const model of models) {
-        if (attempts >= MAX_AI_ATTEMPTS) break;
-        const remaining = deadline - Date.now();
-        if (remaining <= 500) {
-          lastErrorCode = 'TIMEOUT';
-          lastErr = 'Quá thời gian chờ xử lý OCR';
-          break;
-        }
-        attempts++;
-        try {
-          const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-          const fetchRes = await fetch(url, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-goog-api-key': k,
-            },
-            body: JSON.stringify({
-              contents: [
-                {
-                  parts: [{ text: ocrPrompt }, { inlineData: { mimeType, data: base64Data } }],
-                },
-              ],
-              generationConfig: buildGeminiGenerationConfig(model, {
-                temperature: 0.1,
-                maxOutputTokens: 4096,
-              }),
-            }),
-            signal: AbortSignal.timeout(Math.min(PER_ATTEMPT_TIMEOUT_MS, remaining)),
-          });
-
-          if (!fetchRes.ok) {
-            const err = await fetchRes.json().catch(() => ({}));
-            const msg = err.error?.message || `HTTP ${fetchRes.status}`;
-            lastErr = msg;
-            lastErrorCode = classifyAiError(fetchRes.status, msg);
-            if (lastErrorCode === 'INVALID_KEY') break;
-            continue;
+      const endpointsToTry = getGeminiGenerateContentEndpoints(k);
+      for (const buildUrl of endpointsToTry) {
+        if (attempts >= MAX_AI_ATTEMPTS || Date.now() >= deadline) break;
+        for (const model of models) {
+          if (attempts >= MAX_AI_ATTEMPTS) break;
+          const remaining = deadline - Date.now();
+          if (remaining <= 500) {
+            lastErrorCode = 'TIMEOUT';
+            lastErr = 'Quá thời gian chờ xử lý OCR';
+            break;
           }
+          attempts++;
+          try {
+            const url = buildUrl(model);
+            const fetchRes = await fetch(url, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'x-goog-api-key': k,
+              },
+              body: JSON.stringify({
+                contents: [
+                  {
+                    parts: [{ text: ocrPrompt }, { inlineData: { mimeType, data: base64Data } }],
+                  },
+                ],
+                generationConfig: buildGeminiGenerationConfig(model, {
+                  temperature: 0.1,
+                  maxOutputTokens: 4096,
+                }),
+              }),
+              signal: AbortSignal.timeout(Math.min(PER_ATTEMPT_TIMEOUT_MS, remaining)),
+            });
 
-          const data = await fetchRes.json();
-          const extracted = extractGeminiText(data);
-          setCachedWorkingModel(k, model);
-          return res.status(200).json({
-            success: true,
-            text: extracted === '[KHÔNG CÓ VĂN BẢN]' ? '' : extracted,
-            noText: !extracted || extracted === '[KHÔNG CÓ VĂN BẢN]',
-            model,
-            usedKeyIndex: kIdx,
-            fallbackKeyUsed: kIdx > 0,
-          });
-        } catch (err) {
-          lastErr = err.message;
-          lastErrorCode = classifyAiError(0, err.message, err);
+            if (!fetchRes.ok) {
+              const err = await fetchRes.json().catch(() => ({}));
+              const msg = err.error?.message || `HTTP ${fetchRes.status}`;
+              lastErr = msg;
+              lastErrorCode = classifyAiError(fetchRes.status, msg);
+              if (lastErrorCode === 'INVALID_KEY') break; // Try next endpoint (for AQ. fallback) or next key
+              continue;
+            }
+
+            const data = await fetchRes.json();
+            const extracted = extractGeminiText(data);
+            setCachedWorkingModel(k, model);
+            return res.status(200).json({
+              success: true,
+              text: extracted === '[KHÔNG CÓ VĂN BẢN]' ? '' : extracted,
+              noText: !extracted || extracted === '[KHÔNG CÓ VĂN BẢN]',
+              model,
+              usedKeyIndex: kIdx,
+              fallbackKeyUsed: kIdx > 0,
+            });
+          } catch (err) {
+            lastErr = err.message;
+            lastErrorCode = classifyAiError(0, err.message, err);
+          }
         }
       }
       if (Date.now() >= deadline) break;
@@ -1196,4 +1218,6 @@ module.exports = {
   isSafeApiKey,
   redactSecrets,
   parseSafeImageDataUrl,
+  isVertexExpressKey,
+  getGeminiGenerateContentEndpoints,
 };

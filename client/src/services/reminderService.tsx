@@ -8,6 +8,59 @@ import toast from 'react-hot-toast';
 const PREFERRED_EMAIL_KEY = 'fm_user_preferred_reminder_email';
 const PREFERRED_PROVIDER_KEY = 'fm_user_preferred_email_provider';
 const LOCAL_SMTP_KEY = 'fm_user_smtp_vault';
+const REMINDER_LOCK_NAME = 'fm_workspace_reminder_check_lock';
+const REMINDER_LEASE_KEY = 'fm_workspace_reminder_check_lease';
+const REMINDER_FIRED_LOG_KEY = 'fm_workspace_reminder_fired_log';
+const REMINDER_CHANNEL_NAME = 'fm_workspace_reminder_sync';
+const LEASE_TTL_MS = 15000;
+const FIRED_DEDUPE_TTL_MS = 10 * 60 * 1000;
+
+interface ReminderLease {
+  owner: string;
+  expiresAt: number;
+}
+
+interface ReminderSyncMessage {
+  type: 'REMINDER_FIRED';
+  key: string;
+  noteId: string;
+  tabId: string;
+  firedAt: number;
+}
+
+function createTabId(): string {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID();
+    }
+  } catch (_) {}
+  return `tab_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function readFiredLog(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(REMINDER_FIRED_LOG_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return {};
+    const now = Date.now();
+    const cleaned: Record<string, number> = {};
+    for (const [k, ts] of Object.entries(parsed)) {
+      if (typeof ts === 'number' && now - ts < FIRED_DEDUPE_TTL_MS) {
+        cleaned[k] = ts;
+      }
+    }
+    return cleaned;
+  } catch (_) {
+    return {};
+  }
+}
+
+function writeFiredLog(log: Record<string, number>): void {
+  try {
+    localStorage.setItem(REMINDER_FIRED_LOG_KEY, JSON.stringify(log));
+  } catch (_) {}
+}
 
 interface StoredSmtpConfig {
   user: string;
@@ -65,6 +118,148 @@ export const playAppleChime = () => {
 class ReminderService {
   private timer: ReturnType<typeof setInterval> | null = null;
   private isChecking = false;
+  private readonly tabId = createTabId();
+  private channel: BroadcastChannel | null = null;
+  private recentlyFired = new Map<string, number>();
+
+  private initBroadcastChannel(): void {
+    if (this.channel || typeof BroadcastChannel === 'undefined') return;
+    try {
+      const bc = new BroadcastChannel(REMINDER_CHANNEL_NAME);
+      bc.onmessage = (event: MessageEvent<ReminderSyncMessage>) => {
+        const msg = event?.data;
+        if (!msg || msg.tabId === this.tabId) return;
+        if (msg.type === 'REMINDER_FIRED' && msg.key) {
+          this.recentlyFired.set(msg.key, msg.firedAt || Date.now());
+          void useNoteStore.getState().loadNotes().catch(() => {});
+        }
+      };
+      this.channel = bc;
+    } catch (_) {
+      this.channel = null;
+    }
+  }
+
+  private closeBroadcastChannel(): void {
+    if (!this.channel) return;
+    try {
+      this.channel.close();
+    } catch (_) {}
+    this.channel = null;
+  }
+
+  private hasRecentlyFired(dedupeKey: string): boolean {
+    const now = Date.now();
+    const memTs = this.recentlyFired.get(dedupeKey);
+    if (memTs && now - memTs < FIRED_DEDUPE_TTL_MS) {
+      return true;
+    }
+    const log = readFiredLog();
+    const storedTs = log[dedupeKey];
+    if (storedTs && now - storedTs < FIRED_DEDUPE_TTL_MS) {
+      this.recentlyFired.set(dedupeKey, storedTs);
+      return true;
+    }
+    return false;
+  }
+
+  private markReminderFired(dedupeKey: string, noteId: string): void {
+    const now = Date.now();
+    this.recentlyFired.set(dedupeKey, now);
+    // Prune stale in-memory entries
+    for (const [k, ts] of this.recentlyFired.entries()) {
+      if (now - ts >= FIRED_DEDUPE_TTL_MS) {
+        this.recentlyFired.delete(k);
+      }
+    }
+    const log = readFiredLog();
+    log[dedupeKey] = now;
+    writeFiredLog(log);
+
+    try {
+      this.channel?.postMessage({
+        type: 'REMINDER_FIRED',
+        key: dedupeKey,
+        noteId,
+        tabId: this.tabId,
+        firedAt: now,
+      } satisfies ReminderSyncMessage);
+    } catch (_) {}
+  }
+
+  private tryAcquireStorageLease(): boolean {
+    try {
+      const now = Date.now();
+      const raw = localStorage.getItem(REMINDER_LEASE_KEY);
+      if (raw) {
+        const existing = JSON.parse(raw) as Partial<ReminderLease>;
+        if (
+          existing &&
+          typeof existing.expiresAt === 'number' &&
+          existing.expiresAt > now &&
+          existing.owner &&
+          existing.owner !== this.tabId
+        ) {
+          return false;
+        }
+      }
+      const nextLease: ReminderLease = {
+        owner: this.tabId,
+        expiresAt: now + LEASE_TTL_MS,
+      };
+      localStorage.setItem(REMINDER_LEASE_KEY, JSON.stringify(nextLease));
+      // Re-read to reduce race window between concurrent tabs
+      const verifyRaw = localStorage.getItem(REMINDER_LEASE_KEY);
+      if (!verifyRaw) return false;
+      const verified = JSON.parse(verifyRaw) as Partial<ReminderLease>;
+      return verified?.owner === this.tabId;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  private releaseStorageLease(): void {
+    try {
+      const raw = localStorage.getItem(REMINDER_LEASE_KEY);
+      if (!raw) return;
+      const existing = JSON.parse(raw) as Partial<ReminderLease>;
+      if (existing?.owner === this.tabId) {
+        localStorage.removeItem(REMINDER_LEASE_KEY);
+      }
+    } catch (_) {}
+  }
+
+  private async withCrossTabLock(fn: () => Promise<void>): Promise<void> {
+    if (
+      typeof navigator !== 'undefined' &&
+      'locks' in navigator &&
+      navigator.locks &&
+      typeof navigator.locks.request === 'function'
+    ) {
+      try {
+        await navigator.locks.request(
+          REMINDER_LOCK_NAME,
+          { ifAvailable: true },
+          async (lock) => {
+            if (!lock) return;
+            await fn();
+          }
+        );
+        return;
+      } catch (_) {
+        // Fall through to localStorage lease fallback
+      }
+    }
+
+    if (!this.tryAcquireStorageLease()) {
+      return;
+    }
+    try {
+      await fn();
+    } finally {
+      this.releaseStorageLease();
+    }
+  }
 
   /**
    * Request browser notification permission
@@ -288,6 +483,8 @@ class ReminderService {
    * Start background monitoring
    */
   startMonitoring(): () => void {
+    this.initBroadcastChannel();
+
     if (this.timer) {
       return () => this.stopMonitoring();
     }
@@ -311,6 +508,7 @@ class ReminderService {
       clearInterval(this.timer);
       this.timer = null;
     }
+    this.closeBroadcastChannel();
   }
 
   /**
@@ -321,46 +519,51 @@ class ReminderService {
     this.isChecking = true;
 
     try {
-      const notes = await noteService.getAllNotes();
-      const now = Date.now();
+      await this.withCrossTabLock(async () => {
+        const notes = await noteService.getAllNotes();
+        const now = Date.now();
 
-      for (const note of notes) {
-        try {
-          // 1. Note-level reminder check
-          if (note.reminderAt && !note.reminderCompleted) {
-            const reminderTime = new Date(note.reminderAt).getTime();
-            if (reminderTime <= now) {
-              const isOverdue = now - reminderTime > 4 * 60 * 60 * 1000;
-              await this.fireNoteReminder(note, isOverdue);
+        for (const note of notes) {
+          try {
+            // 1. Note-level reminder check
+            if (note.reminderAt && !note.reminderCompleted) {
+              const reminderTime = new Date(note.reminderAt).getTime();
+              if (reminderTime <= now) {
+                const isOverdue = now - reminderTime > 4 * 60 * 60 * 1000;
+                await this.fireNoteReminder(note, isOverdue);
+              }
             }
-          }
 
-          // 2. Checklist task-level reminders check
-          if (note.taskReminders && note.taskReminders.length > 0) {
-            let updated = false;
-            for (const tr of note.taskReminders) {
-              if (tr.reminderAt && !tr.reminderCompleted) {
-                const reminderTime = new Date(tr.reminderAt).getTime();
-                if (reminderTime <= now) {
-                  const isOverdue = now - reminderTime > 4 * 60 * 60 * 1000;
-                  tr.reminderCompleted = true;
-                  updated = true;
-                  await this.fireTaskReminder(note, tr, isOverdue);
+            // 2. Checklist task-level reminders check
+            if (note.taskReminders && note.taskReminders.length > 0) {
+              const dueTasks: Array<{ task: TaskReminder; isOverdue: boolean }> = [];
+              for (const tr of note.taskReminders) {
+                if (tr.reminderAt && !tr.reminderCompleted) {
+                  const reminderTime = new Date(tr.reminderAt).getTime();
+                  if (reminderTime <= now) {
+                    const isOverdue = now - reminderTime > 4 * 60 * 60 * 1000;
+                    tr.reminderCompleted = true;
+                    dueTasks.push({ task: tr, isOverdue });
+                  }
+                }
+              }
+              if (dueTasks.length > 0) {
+                // Persist completion before firing notifications/emails so other tabs never re-fire
+                await noteService.saveNote({
+                  id: note.id,
+                  taskReminders: note.taskReminders,
+                });
+                await useNoteStore.getState().loadNotes().catch(() => {});
+                for (const { task, isOverdue } of dueTasks) {
+                  await this.fireTaskReminder(note, task, isOverdue);
                 }
               }
             }
-            if (updated) {
-              await noteService.saveNote({
-                id: note.id,
-                taskReminders: note.taskReminders,
-              });
-              await useNoteStore.getState().loadNotes().catch(() => {});
-            }
+          } catch (noteErr) {
+            console.warn(`Error processing reminder for note ${note.id}:`, noteErr);
           }
-        } catch (noteErr) {
-          console.warn(`Error processing reminder for note ${note.id}:`, noteErr);
         }
-      }
+      });
     } catch (err) {
       console.warn('Reminder check error:', err);
     } finally {
@@ -372,6 +575,12 @@ class ReminderService {
    * Fire note-level reminder
    */
   async fireNoteReminder(note: QuickNoteItem, isOverdue = false): Promise<void> {
+    const dedupeKey = `note:${note.id}:${note.reminderAt || ''}`;
+    if (this.hasRecentlyFired(dedupeKey)) {
+      return;
+    }
+    this.markReminderFired(dedupeKey, note.id);
+
     await noteService.saveNote({
       id: note.id,
       reminderCompleted: true,
@@ -456,6 +665,12 @@ class ReminderService {
    * Fire task-level reminder for a specific checklist item
    */
   async fireTaskReminder(note: QuickNoteItem, task: TaskReminder, isOverdue = false): Promise<void> {
+    const dedupeKey = `task:${note.id}:${task.id}:${task.reminderAt || ''}`;
+    if (this.hasRecentlyFired(dedupeKey)) {
+      return;
+    }
+    this.markReminderFired(dedupeKey, note.id);
+
     playAppleChime();
 
     const titlePrefix = isOverdue ? '⚠️ Nhắc việc quá hạn: ' : '⏰ Nhắc việc: ';
