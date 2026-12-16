@@ -63,11 +63,23 @@ export const MIN_TEXT_BOX_WIDTH = 48;
 const DEFAULT_FONT_FAMILY =
   '"SF Pro Display", "SF Pro Text", "SF Pro", -apple-system, BlinkMacSystemFont, sans-serif';
 
+export function getCanvasLogicalSize(canvas: HTMLCanvasElement | null): { w: number; h: number } {
+  if (!canvas) return { w: 0, h: 0 };
+  const lw = Number(canvas.dataset.logicalW);
+  const lh = Number(canvas.dataset.logicalH);
+  return {
+    w: lw > 0 ? lw : canvas.width,
+    h: lh > 0 ? lh : canvas.height,
+  };
+}
+
 export function getCanvasInvScale(canvas: HTMLCanvasElement | null): number {
-  if (!canvas || canvas.width <= 0) return 1;
+  if (!canvas) return 1;
+  const { w } = getCanvasLogicalSize(canvas);
+  if (w <= 0) return 1;
   const rect = canvas.getBoundingClientRect();
   if (!rect || rect.width <= 0) return 1;
-  return canvas.width / rect.width;
+  return w / rect.width;
 }
 
 export function buildTextFont(style: {
@@ -351,11 +363,25 @@ export function renderEditorCanvas(params: {
   const targetW = isRotated90or270 ? naturalSize.h : naturalSize.w;
   const targetH = isRotated90or270 ? naturalSize.w : naturalSize.h;
 
-  if (canvas.width !== targetW || canvas.height !== targetH) {
-    canvas.width = targetW;
-    canvas.height = targetH;
+  // Render at Retina HiDPI backing resolution (capped at 3200px) so canvas text stays razor-sharp
+  const rawDpr = typeof window !== 'undefined' ? Math.max(1, window.devicePixelRatio || 1) : 1;
+  const maxSafeEdge = 3200;
+  const maxScaleByEdge = Math.min(maxSafeEdge / Math.max(1, targetW), maxSafeEdge / Math.max(1, targetH));
+  const backingScale = Math.max(1, Math.min(2, rawDpr, maxScaleByEdge));
+  const backingW = Math.round(targetW * backingScale);
+  const backingH = Math.round(targetH * backingScale);
+
+  canvas.dataset.logicalW = String(targetW);
+  canvas.dataset.logicalH = String(targetH);
+
+  if (canvas.width !== backingW || canvas.height !== backingH) {
+    canvas.width = backingW;
+    canvas.height = backingH;
   }
 
+  ctx.setTransform(backingScale, 0, 0, backingScale, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   ctx.clearRect(0, 0, targetW, targetH);
 
   ctx.save();
@@ -365,10 +391,13 @@ export function renderEditorCanvas(params: {
   ctx.restore();
 
   const invScale = getCanvasInvScale(canvas);
-  const allToDraw = extraAnnotation ? [...annotations, extraAnnotation] : annotations;
+  // Filter hiddenAnnotationId ONLY from committed annotations — never hide extraAnnotation (live drag/resize preview!)
+  const baseToDraw = hiddenAnnotationId
+    ? annotations.filter((a) => a.id !== hiddenAnnotationId)
+    : annotations;
+  const allToDraw = extraAnnotation ? [...baseToDraw, extraAnnotation] : baseToDraw;
 
   for (const item of allToDraw) {
-    if (hiddenAnnotationId && item.id === hiddenAnnotationId) continue;
 
     if (item.type === 'pen') {
       const path = item as PathAnnotation;
@@ -498,6 +527,7 @@ export function renderEditorCanvas(params: {
         ctx.strokeStyle = eff.strokeColor || '#000000';
         ctx.lineWidth = (eff.strokeWidth || 2) * 2;
         ctx.lineJoin = 'round';
+        ctx.miterLimit = 2;
         ctx.textBaseline = 'middle';
         lines.forEach((line, index) => {
           ctx.strokeText(line, lineX, textItem.y + index * lineHeight + lineHeight / 2);

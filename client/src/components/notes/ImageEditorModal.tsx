@@ -43,6 +43,7 @@ import {
 } from './image-editor/types';
 import {
   MIN_TEXT_BOX_WIDTH,
+  getCanvasLogicalSize,
   measureTextBox,
   measureInlineTextAutoWidth,
   isHitResizeHandle as checkHitResizeHandle,
@@ -449,11 +450,12 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
 
     // Cache layout metrics ONCE at drag start (eliminates layout thrashing on every mousemove)
     const rect = canvas.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    const scaleX = canvas.width / rect.width;
-    const scaleY = canvas.height / rect.height;
-    const invScaleX = rect.width / canvas.width;
-    const invScaleY = rect.height / canvas.height;
+    const { w: logicalW, h: logicalH } = getCanvasLogicalSize(canvas);
+    if (!rect.width || !rect.height || !logicalW || !logicalH) return;
+    const scaleX = logicalW / rect.width;
+    const scaleY = logicalH / rect.height;
+    const invScaleX = rect.width / logicalW;
+    const invScaleY = rect.height / logicalH;
 
     let rafId = 0;
     let latestClientX = start.clientX;
@@ -470,8 +472,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
       const dyCanvas = (latestClientY - start.clientY) * scaleY;
 
       if (inlineDragMode === 'move') {
-        const nextX = Math.max(0, Math.min(canvas.width - 40, start.canvasX + dxCanvas));
-        const nextY = Math.max(0, Math.min(canvas.height - 24, start.canvasY + dyCanvas));
+        const nextX = Math.max(0, Math.min(logicalW - 40, start.canvasX + dxCanvas));
+        const nextY = Math.max(0, Math.min(logicalH - 24, start.canvasY + dyCanvas));
         finalCanvasX = nextX;
         finalCanvasY = nextY;
         const clampedDxScreen = (nextX - start.canvasX) * invScaleX;
@@ -482,7 +484,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
       } else if (inlineDragMode === 'resize-x') {
         const nextW = Math.max(
           MIN_TEXT_BOX_WIDTH,
-          Math.min(canvas.width - start.canvasX, Math.round(start.width + dxCanvas))
+          Math.min(logicalW - start.canvasX, Math.round(start.width + dxCanvas))
         );
         finalWidth = nextW;
         if (inlineFrameRef.current) {
@@ -492,7 +494,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
       } else if (inlineDragMode === 'resize-xy') {
         const nextW = Math.max(
           MIN_TEXT_BOX_WIDTH,
-          Math.min(canvas.width - start.canvasX, Math.round(start.width + dxCanvas))
+          Math.min(logicalW - start.canvasX, Math.round(start.width + dxCanvas))
         );
         const nextFont = Math.min(80, Math.max(10, Math.round(start.fontSize + dyCanvas * 0.2)));
         finalWidth = nextW;
@@ -1009,11 +1011,13 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     if (!canvas) return null;
 
     const rect = canvas.getBoundingClientRect();
+    const { w: logicalW, h: logicalH } = getCanvasLogicalSize(canvas);
+    if (!rect.width || !rect.height || !logicalW || !logicalH) return null;
     const clientX = 'touches' in e ? e.touches[0].clientX : (e as React.MouseEvent).clientX;
     const clientY = 'touches' in e ? e.touches[0].clientY : (e as React.MouseEvent).clientY;
 
-    const scaleX = canvas.width / rect.width;
-    const scaleY = canvas.height / rect.height;
+    const scaleX = logicalW / rect.width;
+    const scaleY = logicalH / rect.height;
 
     return {
       x: (clientX - rect.left) * scaleX,
@@ -1026,8 +1030,10 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     const canvas = canvasRef.current;
     if (!canvas) return null;
     const rect = canvas.getBoundingClientRect();
-    const scaleX = rect.width / canvas.width;
-    const scaleY = rect.height / canvas.height;
+    const { w: logicalW, h: logicalH } = getCanvasLogicalSize(canvas);
+    if (!logicalW || !logicalH) return null;
+    const scaleX = rect.width / logicalW;
+    const scaleY = rect.height / logicalH;
     return {
       x: rect.left + canvasPt.x * scaleX,
       y: rect.top + canvasPt.y * scaleY,
@@ -1590,23 +1596,28 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
 
     let blob: Blob | null = null;
 
-    if (activeCrop && canvas.width > 0 && canvas.height > 0) {
-      const safeBox = clampCropBox(activeCrop, canvas.width, canvas.height);
+    const { w: logicalW, h: logicalH } = getCanvasLogicalSize(canvas);
+    if (activeCrop && logicalW > 0 && logicalH > 0) {
+      const safeBox = clampCropBox(activeCrop, logicalW, logicalH);
+      const backingScaleX = canvas.width / logicalW;
+      const backingScaleY = canvas.height / logicalH;
       const cropCanvas = document.createElement('canvas');
-      cropCanvas.width = safeBox.w;
-      cropCanvas.height = safeBox.h;
+      cropCanvas.width = Math.max(1, Math.round(safeBox.w * backingScaleX));
+      cropCanvas.height = Math.max(1, Math.round(safeBox.h * backingScaleY));
       const cropCtx = cropCanvas.getContext('2d');
       if (cropCtx) {
+        cropCtx.imageSmoothingEnabled = true;
+        cropCtx.imageSmoothingQuality = 'high';
         cropCtx.drawImage(
           canvas,
-          safeBox.x,
-          safeBox.y,
-          safeBox.w,
-          safeBox.h,
+          safeBox.x * backingScaleX,
+          safeBox.y * backingScaleY,
+          safeBox.w * backingScaleX,
+          safeBox.h * backingScaleY,
           0,
           0,
-          safeBox.w,
-          safeBox.h
+          cropCanvas.width,
+          cropCanvas.height
         );
         blob = await new Promise<Blob | null>((resolve) => {
           if (typeof cropCanvas.toBlob === 'function') {

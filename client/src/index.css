@@ -2811,6 +2811,15 @@ button:not(:disabled):not([data-no-motion]):active,
   animation: universalFadeIn var(--motion-duration-exit) var(--motion-ease-spring) both;
 }
 
+.scrollbar-none {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
 /* ==========================================================================
    WCAG 2.2 SC 2.3.3 — Respect OS prefers-reduced-motion: reduce (unless user explicitly turns OFF Low-Power Mode)
    ========================================================================== */
