@@ -36,6 +36,9 @@ interface ImageEditorHeaderProps {
   onClose: () => void;
 }
 
+const SPRING_HEADER_BTN =
+  'touch-manipulation transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-200 ease-spring hover:scale-[1.06] active:scale-[0.90] cursor-pointer';
+
 export const ImageEditorHeader: React.FC<ImageEditorHeaderProps> = React.memo(
   ({
     imageName,
@@ -81,7 +84,8 @@ export const ImageEditorHeader: React.FC<ImageEditorHeaderProps> = React.memo(
             disabled={!canUndo}
             aria-label="Hoàn tác"
             className={cn(
-              'w-8 h-8 rounded-full flex items-center justify-center text-white/90 hover:text-white hover:bg-white/15 transition-[transform,opacity,background-color,border-color,color,box-shadow] active:scale-90 cursor-pointer',
+              'w-8 h-8 rounded-full flex items-center justify-center text-white/90 hover:text-white hover:bg-white/15',
+              SPRING_HEADER_BTN,
               !canUndo && 'opacity-35 pointer-events-none'
             )}
             title="Hoàn tác (Ctrl+Z)"
@@ -95,7 +99,8 @@ export const ImageEditorHeader: React.FC<ImageEditorHeaderProps> = React.memo(
             disabled={!canRedo}
             aria-label="Làm lại"
             className={cn(
-              'w-8 h-8 rounded-full flex items-center justify-center text-white/90 hover:text-white hover:bg-white/15 transition-[transform,opacity,background-color,border-color,color,box-shadow] active:scale-90 cursor-pointer',
+              'w-8 h-8 rounded-full flex items-center justify-center text-white/90 hover:text-white hover:bg-white/15',
+              SPRING_HEADER_BTN,
               !canRedo && 'opacity-35 pointer-events-none'
             )}
             title="Làm lại (Ctrl+Y)"
@@ -109,7 +114,10 @@ export const ImageEditorHeader: React.FC<ImageEditorHeaderProps> = React.memo(
             type="button"
             onClick={onRotate}
             aria-label="Xoay ảnh 90 độ"
-            className="w-8 h-8 rounded-full flex items-center justify-center text-white/90 hover:text-white hover:bg-white/15 transition-[transform,opacity,background-color,border-color,color,box-shadow] active:scale-90 cursor-pointer"
+            className={cn(
+              'w-8 h-8 rounded-full flex items-center justify-center text-white/90 hover:text-white hover:bg-white/15',
+              SPRING_HEADER_BTN
+            )}
             title="Xoay ảnh 90° (Phím R)"
           >
             <SFArrowClockwise size={14} />
@@ -121,7 +129,8 @@ export const ImageEditorHeader: React.FC<ImageEditorHeaderProps> = React.memo(
             disabled={!canReset}
             aria-label="Khôi phục ảnh gốc"
             className={cn(
-              'w-8 h-8 rounded-full flex items-center justify-center text-white/90 hover:text-white hover:bg-white/15 transition-[transform,opacity,background-color,border-color,color,box-shadow] active:scale-90 cursor-pointer',
+              'w-8 h-8 rounded-full flex items-center justify-center text-white/90 hover:text-white hover:bg-white/15',
+              SPRING_HEADER_BTN,
               !canReset && 'opacity-35 pointer-events-none'
             )}
             title="Khôi phục ảnh gốc ban đầu"
@@ -134,7 +143,10 @@ export const ImageEditorHeader: React.FC<ImageEditorHeaderProps> = React.memo(
               type="button"
               onClick={onDeleteSelected}
               aria-label="Xóa đối tượng đang chọn"
-              className="w-8 h-8 rounded-full flex items-center justify-center text-red-400 hover:text-red-300 hover:bg-red-500/20 transition-[transform,opacity,background-color,border-color,color,box-shadow] active:scale-90 cursor-pointer"
+              className={cn(
+                'w-8 h-8 rounded-full flex items-center justify-center text-red-400 hover:text-red-300 hover:bg-red-500/20',
+                SPRING_HEADER_BTN
+              )}
               title="Xóa đối tượng đang chọn (Phím Del)"
             >
               <SFTrash size={14} />
@@ -147,7 +159,8 @@ export const ImageEditorHeader: React.FC<ImageEditorHeaderProps> = React.memo(
             disabled={annotationCount === 0}
             aria-label="Xóa tất cả chú thích"
             className={cn(
-              'w-8 h-8 rounded-full flex items-center justify-center text-white/90 hover:text-white hover:bg-white/15 transition-[transform,opacity,background-color,border-color,color,box-shadow] active:scale-90 cursor-pointer',
+              'w-8 h-8 rounded-full flex items-center justify-center text-white/90 hover:text-white hover:bg-white/15',
+              SPRING_HEADER_BTN,
               annotationCount === 0 && 'opacity-35 pointer-events-none'
             )}
             title="Xóa tất cả chú thích"
@@ -161,7 +174,10 @@ export const ImageEditorHeader: React.FC<ImageEditorHeaderProps> = React.memo(
             type="button"
             onClick={onCopy}
             aria-label="Sao chép ảnh đã chỉnh sửa"
-            className="w-9 h-9 rounded-full hidden sm:flex items-center justify-center bg-white/10 hover:bg-white/20 active:scale-90 text-white/90 hover:text-white border border-white/15 transition-[transform,opacity,background-color,border-color,color,box-shadow] shadow-xs cursor-pointer"
+            className={cn(
+              'w-9 h-9 rounded-full hidden sm:flex items-center justify-center bg-white/10 hover:bg-white/20 text-white/90 hover:text-white border border-white/15 shadow-xs hover:shadow-[0_4px_14px_rgba(255,255,255,0.12)]',
+              SPRING_HEADER_BTN
+            )}
             title="Sao chép ảnh đã chỉnh sửa (Clipboard)"
           >
             <SFSquareOnSquare size={15} />
@@ -171,7 +187,10 @@ export const ImageEditorHeader: React.FC<ImageEditorHeaderProps> = React.memo(
             type="button"
             onClick={onDownload}
             aria-label="Tải ảnh về máy"
-            className="w-9 h-9 rounded-full hidden sm:flex items-center justify-center bg-white/10 hover:bg-white/20 active:scale-90 text-white/90 hover:text-white border border-white/15 transition-[transform,opacity,background-color,border-color,color,box-shadow] shadow-xs cursor-pointer"
+            className={cn(
+              'w-9 h-9 rounded-full hidden sm:flex items-center justify-center bg-white/10 hover:bg-white/20 text-white/90 hover:text-white border border-white/15 shadow-xs hover:shadow-[0_4px_14px_rgba(255,255,255,0.12)]',
+              SPRING_HEADER_BTN
+            )}
             title="Tải ảnh về máy"
           >
             <SFArrowDownToLine size={15} />
@@ -181,18 +200,24 @@ export const ImageEditorHeader: React.FC<ImageEditorHeaderProps> = React.memo(
             type="button"
             onClick={onSave}
             disabled={isSaving}
-            aria-label="Lưu ảnh đã chỉnh sửa"
-            className="flex items-center gap-1.5 px-4 py-1.5 rounded-full text-[13px] font-semibold text-white bg-[#007AFF] hover:bg-[#0066D6] shadow-[0_4px_16px_rgba(0,122,255,0.35)] transition-[transform,opacity,background-color,border-color,color,box-shadow] active:scale-95 disabled:opacity-50 cursor-pointer"
-            title="Lưu thay đổi vào ghi chú (Ctrl+S)"
+            aria-label={isSaving ? 'Đang lưu ảnh' : 'Lưu ảnh đã chỉnh sửa'}
+            className={cn(
+              'w-9 h-9 rounded-full flex items-center justify-center text-white bg-[#007AFF] hover:bg-[#0066D6] shadow-[0_4px_16px_rgba(0,122,255,0.42),inset_0_1px_0.5px_rgba(255,255,255,0.35)] hover:shadow-[0_6px_20px_rgba(0,122,255,0.55),inset_0_1px_0.5px_rgba(255,255,255,0.4)] disabled:opacity-50 disabled:pointer-events-none',
+              SPRING_HEADER_BTN
+            )}
+            title={isSaving ? 'Đang lưu...' : 'Lưu ảnh (Ctrl+S)'}
           >
-            <SFCheckmark size={14} />
-            <span>{isSaving ? 'Đang lưu...' : 'Lưu ảnh'}</span>
+            {isSaving ? (
+              <span className="w-4 h-4 rounded-full border-2 border-white/35 border-t-white animate-spin" />
+            ) : (
+              <SFCheckmark size={15} />
+            )}
           </button>
 
           <CloseButton
             onClick={onClose}
             size="md"
-            className="bg-white/10 hover:bg-white/20 active:bg-white/30 text-white/80 hover:text-white"
+            className="bg-white/10 hover:bg-white/20 active:bg-white/30 text-white/80 hover:text-white touch-manipulation transition-[transform,background-color,color] duration-200 ease-spring hover:scale-[1.06] active:scale-[0.90]"
             title="Đóng trình sửa ảnh (Esc)"
           />
         </div>

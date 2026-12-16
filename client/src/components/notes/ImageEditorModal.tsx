@@ -62,6 +62,15 @@ export type {
   ImageEditorModalProps,
 };
 
+const SPRING_ICON_BTN =
+  'touch-manipulation transition-[transform,background-color,color,box-shadow,border-color,opacity] duration-200 ease-spring hover:scale-[1.06] active:scale-[0.90] cursor-pointer';
+
+const SPRING_COMPACT_BTN =
+  'touch-manipulation transition-[transform,background-color,color,box-shadow,border-color,opacity] duration-200 ease-spring hover:scale-[1.04] active:scale-[0.92] cursor-pointer';
+
+const SPRING_SWATCH_BTN =
+  'touch-manipulation transition-[transform,box-shadow,border-color] duration-200 ease-bounce active:scale-[0.88] cursor-pointer';
+
 export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
   isOpen,
   onClose,
@@ -152,6 +161,17 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     text: string;
   } | null>(null);
   const [isInlineColorOpen, setIsInlineColorOpen] = useState<boolean>(false);
+  const inlineColorRef = useRef<HTMLDivElement>(null);
+
+  // Apple Liquid Glass popover spring enter/exit lifecycle
+  const inlineColorPresence = useAnimatedPresence(
+    isInlineColorOpen && Boolean(activeInlineText),
+    motionTokens.duration.hover
+  );
+  const shapeMenuPresence = useAnimatedPresence(isShapeMenuOpen, motionTokens.duration.hover);
+  const colorPickerPresence = useAnimatedPresence(isColorPickerOpen, motionTokens.duration.hover);
+  const fontDropdownPresence = useAnimatedPresence(isFontDropdownOpen, motionTokens.duration.hover);
+  const textEffectsPresence = useAnimatedPresence(isTextEffectsOpen, motionTokens.duration.hover);
   const [inlineDragMode, setInlineDragMode] = useState<'move' | 'resize-x' | 'resize-xy' | null>(null);
   const inlineDragStartRef = useRef<{
     clientX: number;
@@ -222,6 +242,9 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
       }
       if (shapeMenuRef.current && !shapeMenuRef.current.contains(target)) {
         setIsShapeMenuOpen(false);
+      }
+      if (inlineColorRef.current && !inlineColorRef.current.contains(target)) {
+        setIsInlineColorOpen(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -1105,7 +1128,11 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
         e.preventDefault();
         e.stopPropagation();
         if (activeInlineText) {
-          commitActiveInlineText();
+          if (isInlineColorOpen) {
+            setIsInlineColorOpen(false);
+          } else {
+            commitActiveInlineText();
+          }
         } else if (activeTool === 'crop') {
           handleCancelCrop();
         } else if (isColorPickerOpen || isShapeMenuOpen || isFontDropdownOpen || isTextEffectsOpen) {
@@ -1196,6 +1223,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     shouldRender,
     isExiting,
     activeInlineText,
+    isInlineColorOpen,
     handleUndo,
     handleRedo,
     handleApplyCrop,
@@ -1459,7 +1487,10 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
 
           {/* Direct In-Image Inline Textarea Editor — Apple Liquid Glass Floating Toolbar + Minimal #007AFF Selection Frame */}
           {activeInlineText && inlineScreenPos && (() => {
-            const flipToolbarBelow = inlineScreenPos.y < 120;
+            // Flip toolbar below text box when near the top header so both toolbar + upward color popover have clear room
+            const flipToolbarBelow = inlineScreenPos.y < 175;
+            const alignInlineColorRight =
+              typeof window !== 'undefined' && inlineScreenPos.x + 260 > window.innerWidth;
             const computedFontSizePx = Math.max(8, selectedFontSize * canvasScale);
             const boxScreenWidth = Math.max(140, (activeInlineText.width || 220) * canvasScale);
             const shadowStyle = textEffects.shadowEnabled
@@ -1473,30 +1504,61 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                 })()
               : undefined;
 
+            const inlinePopoverAnimClass = flipToolbarBelow
+              ? alignInlineColorRight
+                ? inlineColorPresence.isExiting
+                  ? 'apple-popover-close-tr'
+                  : 'apple-popover-tr'
+                : inlineColorPresence.isExiting
+                ? 'apple-popover-close-tl'
+                : 'apple-popover-tl'
+              : alignInlineColorRight
+              ? inlineColorPresence.isExiting
+                ? 'apple-popover-close-br'
+                : 'apple-popover-br'
+              : inlineColorPresence.isExiting
+              ? 'apple-popover-close-bl'
+              : 'apple-popover-bl';
+
             const toolbarEl = (
               <div
                 className={cn(
-                  'relative flex items-center gap-1 px-2 py-1.5 rounded-2xl bg-white/90 dark:bg-[#1c1c22]/90 backdrop-blur-2xl border border-black/10 dark:border-white/12 shadow-[0_12px_36px_rgba(0,0,0,0.22),inset_0_1px_0_rgba(255,255,255,0.45)] dark:shadow-[0_12px_36px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.1)] text-[#1d1d1f] dark:text-white w-max',
-                  flipToolbarBelow ? 'mt-2' : 'mb-2'
+                  'absolute left-0 z-30 flex items-center gap-1 px-2 py-1.5 rounded-2xl bg-white/90 dark:bg-[#1c1c22]/90 backdrop-blur-2xl border border-black/10 dark:border-white/12 shadow-[0_12px_36px_rgba(0,0,0,0.22),inset_0_1px_0_rgba(255,255,255,0.45)] dark:shadow-[0_12px_36px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.1)] text-[#1d1d1f] dark:text-white w-max',
+                  flipToolbarBelow ? 'top-full mt-3 apple-popover-tl' : 'bottom-full mb-3.5 apple-popover-bl'
                 )}
               >
-                {/* Color Swatch Trigger */}
-                <div className="relative flex items-center pr-1.5 border-r border-black/10 dark:border-white/12">
+                {/* Color Swatch Trigger — popover always opens AWAY from the text box */}
+                <div
+                  ref={inlineColorRef}
+                  className="relative z-40 flex items-center pr-1.5 border-r border-black/10 dark:border-white/12"
+                >
                   <button
                     type="button"
                     onClick={() => setIsInlineColorOpen((prev) => !prev)}
                     aria-label="Chọn màu chữ"
+                    aria-expanded={isInlineColorOpen}
                     title="Chọn màu chữ"
-                    className="w-7 h-7 rounded-lg flex items-center justify-center hover:bg-black/[0.06] dark:hover:bg-white/10 transition-colors cursor-pointer"
+                    className={cn(
+                      'w-7 h-7 rounded-lg flex items-center justify-center hover:bg-black/[0.06] dark:hover:bg-white/10',
+                      SPRING_ICON_BTN,
+                      isInlineColorOpen && 'bg-black/[0.07] dark:bg-white/15 ring-1 ring-[#007AFF]/40'
+                    )}
                   >
                     <span
-                      className="w-4 h-4 rounded-full border border-black/20 dark:border-white/30 shadow-2xs"
+                      className="w-4 h-4 rounded-full border border-black/20 dark:border-white/30 shadow-2xs transition-transform duration-200 ease-spring"
                       style={{ backgroundColor: selectedColor }}
                     />
                   </button>
 
-                  {isInlineColorOpen && (
-                    <div className="absolute left-0 top-full mt-2 p-2.5 rounded-2xl bg-white/95 dark:bg-[#1c1c22]/95 backdrop-blur-2xl border border-black/10 dark:border-white/12 shadow-[0_16px_40px_rgba(0,0,0,0.28)] z-50 flex items-center gap-1.5 w-max">
+                  {inlineColorPresence.shouldRender && (
+                    <div
+                      className={cn(
+                        'absolute z-50 p-2.5 rounded-2xl bg-white/95 dark:bg-[#1c1c22]/95 backdrop-blur-2xl border border-black/10 dark:border-white/12 shadow-[0_16px_40px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.45)] dark:shadow-[0_16px_40px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.12)] flex items-center gap-1.5 w-max',
+                        flipToolbarBelow ? 'top-full mt-2.5' : 'bottom-full mb-2.5',
+                        alignInlineColorRight ? 'right-0' : 'left-0',
+                        inlinePopoverAnimClass
+                      )}
+                    >
                       {PRESET_COLORS.map((col) => {
                         const isActive = selectedColor.toLowerCase() === col.hex.toLowerCase();
                         return (
@@ -1508,12 +1570,14 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                               setIsInlineColorOpen(false);
                             }}
                             aria-label={`Màu ${col.name}`}
+                            aria-pressed={isActive}
                             title={col.name}
                             className={cn(
-                              'w-5 h-5 rounded-full transition-transform duration-150 cursor-pointer border',
+                              'w-5 h-5 rounded-full border',
+                              SPRING_SWATCH_BTN,
                               isActive
-                                ? 'scale-115 ring-2 ring-[#007AFF] ring-offset-1 ring-offset-white dark:ring-offset-[#1c1c22] border-transparent'
-                                : 'border-black/20 dark:border-white/25 hover:scale-110'
+                                ? 'scale-115 ring-2 ring-[#007AFF] ring-offset-1 ring-offset-white dark:ring-offset-[#1c1c22] border-transparent shadow-xs'
+                                : 'border-black/20 dark:border-white/25 hover:scale-115 hover:shadow-xs'
                             )}
                             style={{ backgroundColor: col.hex }}
                           />
@@ -1531,7 +1595,10 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                     disabled={selectedFontSize <= 10}
                     aria-label="Giảm cỡ chữ"
                     title="Giảm cỡ chữ"
-                    className="w-6 h-6 rounded-lg flex items-center justify-center text-[14px] font-medium hover:bg-black/[0.06] dark:hover:bg-white/10 active:scale-90 disabled:opacity-35 disabled:pointer-events-none transition-colors cursor-pointer"
+                    className={cn(
+                      'w-6 h-6 rounded-lg flex items-center justify-center text-[14px] font-medium hover:bg-black/[0.06] dark:hover:bg-white/10 disabled:opacity-35 disabled:pointer-events-none',
+                      SPRING_ICON_BTN
+                    )}
                   >
                     −
                   </button>
@@ -1544,7 +1611,10 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                     disabled={selectedFontSize >= 80}
                     aria-label="Tăng cỡ chữ"
                     title="Tăng cỡ chữ"
-                    className="w-6 h-6 rounded-lg flex items-center justify-center text-[14px] font-medium hover:bg-black/[0.06] dark:hover:bg-white/10 active:scale-90 disabled:opacity-35 disabled:pointer-events-none transition-colors cursor-pointer"
+                    className={cn(
+                      'w-6 h-6 rounded-lg flex items-center justify-center text-[14px] font-medium hover:bg-black/[0.06] dark:hover:bg-white/10 disabled:opacity-35 disabled:pointer-events-none',
+                      SPRING_ICON_BTN
+                    )}
                   >
                     +
                   </button>
@@ -1559,7 +1629,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                     aria-pressed={isBold}
                     title="In đậm (Bold)"
                     className={cn(
-                      'w-7 h-7 rounded-lg flex items-center justify-center transition-colors active:scale-95 cursor-pointer',
+                      'w-7 h-7 rounded-lg flex items-center justify-center',
+                      SPRING_ICON_BTN,
                       isBold
                         ? 'bg-[#007AFF]/15 text-[#007AFF] dark:bg-[#007AFF]/25 dark:text-[#60a5fa]'
                         : 'text-[#1d1d1f]/75 dark:text-white/75 hover:bg-black/[0.06] dark:hover:bg-white/10'
@@ -1574,7 +1645,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                     aria-pressed={isItalic}
                     title="In nghiêng (Italic)"
                     className={cn(
-                      'w-7 h-7 rounded-lg flex items-center justify-center transition-colors active:scale-95 cursor-pointer',
+                      'w-7 h-7 rounded-lg flex items-center justify-center',
+                      SPRING_ICON_BTN,
                       isItalic
                         ? 'bg-[#007AFF]/15 text-[#007AFF] dark:bg-[#007AFF]/25 dark:text-[#60a5fa]'
                         : 'text-[#1d1d1f]/75 dark:text-white/75 hover:bg-black/[0.06] dark:hover:bg-white/10'
@@ -1611,7 +1683,10 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                         ? 'Căn giữa (nhấn để chuyển)'
                         : 'Căn lề phải (nhấn để chuyển)'
                     }
-                    className="w-7 h-7 rounded-lg flex items-center justify-center text-[#1d1d1f]/80 dark:text-white/80 hover:bg-black/[0.06] dark:hover:bg-white/10 active:scale-95 transition-colors cursor-pointer"
+                    className={cn(
+                      'w-7 h-7 rounded-lg flex items-center justify-center text-[#1d1d1f]/80 dark:text-white/80 hover:bg-black/[0.06] dark:hover:bg-white/10',
+                      SPRING_ICON_BTN
+                    )}
                   >
                     {selectedTextAlign === 'center' ? (
                       <SFTextAligncenter size={13} />
@@ -1632,46 +1707,52 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                   }}
                   aria-label="Xóa hộp văn bản"
                   title="Xóa hộp văn bản này"
-                  className="w-7 h-7 rounded-lg flex items-center justify-center text-[#86868b] hover:text-[#FF3B30] hover:bg-red-500/10 active:scale-95 transition-colors cursor-pointer"
+                  className={cn(
+                    'w-7 h-7 rounded-lg flex items-center justify-center text-[#86868b] hover:text-[#FF3B30] hover:bg-red-500/10',
+                    SPRING_ICON_BTN
+                  )}
                 >
                   <SFTrash size={13} />
                 </button>
 
-                {/* Crisp Apple-blue Xong Pill Button */}
+                {/* Crisp Apple Liquid Glass Circular Checkmark Icon Button */}
                 <button
                   type="button"
                   onClick={commitActiveInlineText}
-                  aria-label="Hoàn tất nhập chữ"
-                  title="Hoàn tất nhập chữ (Ctrl+Enter)"
-                  className="ml-0.5 px-3 py-1 rounded-full bg-[#007AFF] hover:bg-[#0066D6] text-white text-[12px] font-semibold shadow-xs active:scale-95 transition-all cursor-pointer"
+                  aria-label="Xong"
+                  title="Xong"
+                  className={cn(
+                    'ml-0.5 w-7 h-7 rounded-full flex items-center justify-center bg-[#007AFF] hover:bg-[#0066D6] text-white shadow-[0_3px_12px_rgba(0,122,255,0.4),inset_0_1px_0.5px_rgba(255,255,255,0.35)] hover:shadow-[0_4px_16px_rgba(0,122,255,0.52),inset_0_1px_0.5px_rgba(255,255,255,0.4)]',
+                    SPRING_ICON_BTN
+                  )}
                 >
-                  Xong
+                  <SFCheckmark size={13} />
                 </button>
               </div>
             );
 
             return (
               <div
-                className="fixed z-50 select-none flex flex-col items-start"
+                className="fixed z-50 select-none"
                 style={{
                   left: inlineScreenPos.x - 8,
-                  top: flipToolbarBelow ? inlineScreenPos.y - 8 : inlineScreenPos.y - 52,
+                  top: inlineScreenPos.y - 8,
                 }}
                 onClick={(e) => e.stopPropagation()}
               >
-                {!flipToolbarBelow && toolbarEl}
+                {toolbarEl}
 
-                {/* Minimal Apple #007AFF Selection Frame */}
+                {/* Minimal Apple #007AFF Selection Frame (z-10, always below toolbar z-30 & popover z-50) */}
                 <div
                   style={{ width: boxScreenWidth + 16 }}
-                  className="relative rounded-xl border-[1.5px] border-[#007AFF] bg-black/20 dark:bg-black/30 backdrop-blur-[2px] shadow-[0_8px_28px_rgba(0,0,0,0.28)] px-2 py-1.5"
+                  className="relative z-10 rounded-xl border-[1.5px] border-[#007AFF] bg-black/20 dark:bg-black/30 backdrop-blur-[2px] shadow-[0_8px_28px_rgba(0,0,0,0.28)] px-2 py-1.5"
                 >
                   {/* Top-Center Subtle Drag-to-Move Handle Pill */}
                   <div
                     onMouseDown={(e) => startInlineDrag(e, 'move')}
                     onTouchStart={(e) => startInlineDrag(e, 'move')}
                     title="Kéo để di chuyển hộp văn bản"
-                    className="absolute -top-2.5 left-1/2 -translate-x-1/2 h-3.5 px-3 rounded-full bg-[#007AFF] hover:bg-[#0066D6] shadow-xs flex items-center justify-center cursor-grab active:cursor-grabbing z-10"
+                    className="absolute -top-2.5 left-1/2 -translate-x-1/2 h-3.5 px-3 rounded-full bg-[#007AFF] hover:bg-[#0066D6] shadow-xs flex items-center justify-center cursor-grab active:cursor-grabbing z-10 touch-manipulation transition-[transform,background-color] duration-150 ease-spring hover:scale-105 active:scale-95"
                   >
                     <span className="w-5 h-[2px] rounded-full bg-white/90" />
                   </div>
@@ -1710,7 +1791,11 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                         commitActiveInlineText();
                       } else if (e.key === 'Escape') {
                         e.preventDefault();
-                        commitActiveInlineText();
+                        if (isInlineColorOpen) {
+                          setIsInlineColorOpen(false);
+                        } else {
+                          commitActiveInlineText();
+                        }
                       }
                     }}
                   />
@@ -1720,7 +1805,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                     onMouseDown={(e) => startInlineDrag(e, 'resize-x')}
                     onTouchStart={(e) => startInlineDrag(e, 'resize-x')}
                     title="Kéo ngang để thay đổi chiều rộng"
-                    className="absolute -right-[7px] top-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full bg-white border-2 border-[#007AFF] shadow-sm cursor-ew-resize z-10 hover:scale-125 transition-transform"
+                    className="absolute -right-[7px] top-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full bg-white border-2 border-[#007AFF] shadow-sm cursor-ew-resize z-10 touch-manipulation transition-transform duration-150 ease-spring hover:scale-125 active:scale-95"
                   />
 
                   {/* Bottom-Right Corner Circular Resize Handle (Width & Font Size) */}
@@ -1728,11 +1813,9 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                     onMouseDown={(e) => startInlineDrag(e, 'resize-xy')}
                     onTouchStart={(e) => startInlineDrag(e, 'resize-xy')}
                     title="Kéo góc để thay đổi chiều rộng và cỡ chữ"
-                    className="absolute -right-[7px] -bottom-[7px] w-3.5 h-3.5 rounded-full bg-white border-2 border-[#007AFF] shadow-sm cursor-nwse-resize z-10 hover:scale-125 transition-transform"
+                    className="absolute -right-[7px] -bottom-[7px] w-3.5 h-3.5 rounded-full bg-white border-2 border-[#007AFF] shadow-sm cursor-nwse-resize z-10 touch-manipulation transition-transform duration-150 ease-spring hover:scale-125 active:scale-95"
                   />
                 </div>
-
-                {flipToolbarBelow && toolbarEl}
               </div>
             );
           })()}
@@ -1749,10 +1832,11 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
             aria-label="Chọn và di chuyển"
             aria-pressed={activeTool === 'select'}
             className={cn(
-              "w-9 h-9 rounded-full flex items-center justify-center transition-[transform,opacity] duration-200 active:scale-90 cursor-pointer",
+              "w-9 h-9 rounded-full flex items-center justify-center",
+              SPRING_ICON_BTN,
               activeTool === 'select'
                 ? "bg-[#007AFF] text-white scale-105 shadow-[0_4px_16px_rgba(0,122,255,0.45),inset_0_1px_1px_rgba(255,255,255,0.3)]"
-                : "text-white/70 hover:text-white hover:bg-white/10"
+                : "text-white/70 hover:text-white hover:bg-white/12"
             )}
             title="Công cụ chọn & di chuyển (Phím V hoặc S)"
           >
@@ -1769,10 +1853,11 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
             aria-label="Bút vẽ tự do"
             aria-pressed={activeTool === 'pen'}
             className={cn(
-              "w-9 h-9 rounded-full flex items-center justify-center transition-[transform,opacity] duration-200 active:scale-90 cursor-pointer",
+              "w-9 h-9 rounded-full flex items-center justify-center",
+              SPRING_ICON_BTN,
               activeTool === 'pen'
                 ? "bg-[#007AFF] text-white scale-105 shadow-[0_4px_16px_rgba(0,122,255,0.45),inset_0_1px_1px_rgba(255,255,255,0.3)]"
-                : "text-white/70 hover:text-white hover:bg-white/10"
+                : "text-white/70 hover:text-white hover:bg-white/12"
             )}
             title="Bút vẽ tự do (Phím P)"
           >
@@ -1786,10 +1871,11 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
             aria-label="Bút dạ quang"
             aria-pressed={activeTool === 'highlighter'}
             className={cn(
-              "w-9 h-9 rounded-full flex items-center justify-center transition-[transform,opacity] duration-200 active:scale-90 cursor-pointer",
+              "w-9 h-9 rounded-full flex items-center justify-center",
+              SPRING_ICON_BTN,
               activeTool === 'highlighter'
                 ? "bg-[#007AFF] text-white scale-105 shadow-[0_4px_16px_rgba(0,122,255,0.45),inset_0_1px_1px_rgba(255,255,255,0.3)]"
-                : "text-white/70 hover:text-white hover:bg-white/10"
+                : "text-white/70 hover:text-white hover:bg-white/12"
             )}
             title="Bút dạ quang (Phím H)"
           >
@@ -1812,10 +1898,11 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
               aria-pressed={activeTool === 'rect'}
               aria-expanded={isShapeMenuOpen}
               className={cn(
-                "w-9 h-9 rounded-full flex items-center justify-center transition-[transform,opacity] duration-200 active:scale-90 cursor-pointer relative",
+                "w-9 h-9 rounded-full flex items-center justify-center relative",
+                SPRING_ICON_BTN,
                 activeTool === 'rect'
                   ? "bg-[#007AFF] text-white scale-105 shadow-[0_4px_16px_rgba(0,122,255,0.45),inset_0_1px_1px_rgba(255,255,255,0.3)]"
-                  : "text-white/70 hover:text-white hover:bg-white/10"
+                  : "text-white/70 hover:text-white hover:bg-white/12"
               )}
               title="Kẻ khung hình học (Phím U — Vuông, Bo góc, Tròn, Elip, Tam giác, Ngôi sao)"
             >
@@ -1841,8 +1928,14 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
             </button>
 
             {/* Pop-up ô nhỏ ngay phía trên nút khung hình - Apple Liquid Glass */}
-            {isShapeMenuOpen && (
-              <div className="absolute bottom-full mb-3 left-1/2 -translate-x-1/2 rounded-2xl bg-white/90 dark:bg-[#1c1c22]/90 backdrop-blur-2xl border border-black/10 dark:border-white/12 shadow-[0_20px_50px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,255,255,0.45)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.12)] p-2 z-50 flex items-center gap-1.5 animate-in fade-in slide-in-from-bottom-2 zoom-in-95 duration-200 select-none">
+            {shapeMenuPresence.shouldRender && (
+              <div className="absolute bottom-full mb-3 left-1/2 -translate-x-1/2 z-50">
+                <div
+                  className={cn(
+                    "rounded-2xl bg-white/90 dark:bg-[#1c1c22]/90 backdrop-blur-2xl border border-black/10 dark:border-white/12 shadow-[0_20px_50px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,255,255,0.45)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.12)] p-2 flex items-center gap-1.5 select-none",
+                    shapeMenuPresence.isExiting ? "apple-picker-close-up" : "apple-picker-open-up"
+                  )}
+                >
                 {[
                   {
                     id: 'rect' as ShapeVariant,
@@ -1903,7 +1996,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                       aria-label={s.label}
                       aria-pressed={isActive}
                       className={cn(
-                        "w-8 h-8 rounded-xl flex items-center justify-center transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 cursor-pointer",
+                        "w-8 h-8 rounded-xl flex items-center justify-center",
+                        SPRING_ICON_BTN,
                         isActive
                           ? "bg-[#007AFF] text-white shadow-xs scale-105"
                           : "text-[#1d1d1f]/75 dark:text-white/75 hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/12"
@@ -1914,6 +2008,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                     </button>
                   );
                 })}
+                </div>
               </div>
             )}
           </div>
@@ -1925,10 +2020,11 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
             aria-label="Mũi tên chỉ dẫn"
             aria-pressed={activeTool === 'arrow'}
             className={cn(
-              "w-9 h-9 rounded-full flex items-center justify-center transition-[transform,opacity] duration-200 active:scale-90 cursor-pointer",
+              "w-9 h-9 rounded-full flex items-center justify-center",
+              SPRING_ICON_BTN,
               activeTool === 'arrow'
                 ? "bg-[#007AFF] text-white scale-105 shadow-[0_4px_16px_rgba(0,122,255,0.45),inset_0_1px_1px_rgba(255,255,255,0.3)]"
-                : "text-white/70 hover:text-white hover:bg-white/10"
+                : "text-white/70 hover:text-white hover:bg-white/12"
             )}
             title="Mũi tên chỉ dẫn (Phím A)"
           >
@@ -1942,10 +2038,11 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
             aria-label="Thêm văn bản"
             aria-pressed={activeTool === 'text'}
             className={cn(
-              "w-9 h-9 rounded-full flex items-center justify-center transition-[transform,opacity] duration-200 active:scale-90 cursor-pointer",
+              "w-9 h-9 rounded-full flex items-center justify-center",
+              SPRING_ICON_BTN,
               activeTool === 'text'
                 ? "bg-[#007AFF] text-white scale-105 shadow-[0_4px_16px_rgba(0,122,255,0.45),inset_0_1px_1px_rgba(255,255,255,0.3)]"
-                : "text-white/70 hover:text-white hover:bg-white/10"
+                : "text-white/70 hover:text-white hover:bg-white/12"
             )}
             title="Thêm văn bản chữ vào ảnh (Phím T)"
           >
@@ -1959,10 +2056,11 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
             aria-label="Tẩy xóa nét vẽ"
             aria-pressed={activeTool === 'eraser'}
             className={cn(
-              "w-9 h-9 rounded-full flex items-center justify-center transition-[transform,opacity] duration-200 active:scale-90 cursor-pointer",
+              "w-9 h-9 rounded-full flex items-center justify-center",
+              SPRING_ICON_BTN,
               activeTool === 'eraser'
                 ? "bg-[#007AFF] text-white scale-105 shadow-[0_4px_16px_rgba(0,122,255,0.45),inset_0_1px_1px_rgba(255,255,255,0.3)]"
-                : "text-white/70 hover:text-white hover:bg-white/10"
+                : "text-white/70 hover:text-white hover:bg-white/12"
             )}
             title="Tẩy xóa nét vẽ / chữ (Phím E)"
           >
@@ -1993,10 +2091,11 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
             aria-label="Cắt xén hình ảnh"
             aria-pressed={activeTool === 'crop'}
             className={cn(
-              "w-9 h-9 rounded-full flex items-center justify-center transition-[transform,opacity] duration-200 active:scale-90 cursor-pointer",
+              "w-9 h-9 rounded-full flex items-center justify-center",
+              SPRING_ICON_BTN,
               activeTool === 'crop'
                 ? "bg-[#007AFF] text-white scale-105 shadow-[0_4px_16px_rgba(0,122,255,0.45),inset_0_1px_1px_rgba(255,255,255,0.3)]"
-                : "text-white/70 hover:text-white hover:bg-white/10"
+                : "text-white/70 hover:text-white hover:bg-white/12"
             )}
             title="Cắt xén hình ảnh (Phím C)"
           >
@@ -2011,7 +2110,10 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
             type="button"
             onClick={handleRotate}
             aria-label="Xoay ảnh 90 độ"
-            className="w-9 h-9 rounded-full flex items-center justify-center text-white/70 hover:text-white hover:bg-white/10 transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-200 active:scale-90 cursor-pointer"
+            className={cn(
+              "w-9 h-9 rounded-full flex items-center justify-center text-white/70 hover:text-white hover:bg-white/12",
+              SPRING_ICON_BTN
+            )}
             title="Xoay ảnh 90° (Phím R)"
           >
             <SFArrowClockwise size={16} />
@@ -2036,7 +2138,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                   aria-label={`Tỷ lệ cắt ${r.label}`}
                   aria-pressed={cropAspectRatio === r.val}
                   className={cn(
-                    "px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer",
+                    "px-2.5 py-1 rounded-lg text-[11px] font-medium",
+                    SPRING_COMPACT_BTN,
                     cropAspectRatio === r.val
                       ? "bg-white/25 text-white font-semibold shadow-xs"
                       : "text-white/60 hover:text-white hover:bg-white/10"
@@ -2050,20 +2153,25 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                 type="button"
                 onClick={handleCancelCrop}
                 aria-label="Hủy cắt ảnh"
-                className="px-3 py-1 rounded-full text-[11.5px] font-medium text-white/70 hover:text-white hover:bg-white/10 active:scale-95 transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer"
+                className={cn(
+                  "w-8 h-8 rounded-full flex items-center justify-center bg-white/10 hover:bg-white/20 text-white/80 hover:text-white border border-white/15",
+                  SPRING_ICON_BTN
+                )}
                 title="Hủy cắt ảnh (Esc)"
               >
-                Hủy
+                <SFXmark size={13} />
               </button>
               <button
                 type="button"
                 onClick={handleApplyCrop}
                 aria-label="Áp dụng cắt ảnh"
-                className="flex items-center gap-1 px-3.5 py-1 rounded-full text-[11.5px] font-semibold text-white bg-[#007AFF] hover:bg-[#0066D6] shadow-xs active:scale-95 transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer"
+                className={cn(
+                  "w-8 h-8 rounded-full flex items-center justify-center text-white bg-[#007AFF] hover:bg-[#0066D6] shadow-[0_4px_14px_rgba(0,122,255,0.45),inset_0_1px_0.5px_rgba(255,255,255,0.35)] hover:shadow-[0_6px_18px_rgba(0,122,255,0.55),inset_0_1px_0.5px_rgba(255,255,255,0.4)]",
+                  SPRING_ICON_BTN
+                )}
                 title="Áp dụng cắt ảnh (Enter)"
               >
-                <SFCheckmark size={12} />
-                <span>Áp dụng</span>
+                <SFCheckmark size={14} />
               </button>
             </div>
           ) : (
@@ -2076,10 +2184,11 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                   aria-label="Mở bảng chọn màu"
                   aria-expanded={isColorPickerOpen}
                   className={cn(
-                    "w-9 h-9 rounded-full flex items-center justify-center transition-[transform,opacity] duration-200 cursor-pointer active:scale-90 relative",
+                    "w-9 h-9 rounded-full flex items-center justify-center relative",
+                    SPRING_ICON_BTN,
                     isColorPickerOpen
                       ? "ring-2 ring-white scale-105 shadow-[0_0_12px_rgba(255,255,255,0.6)]"
-                      : "hover:scale-105 hover:bg-white/10"
+                      : "hover:bg-white/10"
                   )}
                   title="Màu sắc hiện tại & Bảng chọn màu nâng cao"
                 >
@@ -2100,8 +2209,14 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                 </button>
 
                 {/* Apple Liquid Glass Advanced Color Popover */}
-                {isColorPickerOpen && (
-                  <div className="absolute bottom-full mb-3 left-1/2 -translate-x-1/2 w-72 rounded-[20px] bg-white/90 dark:bg-[#1c1c22]/90 backdrop-blur-2xl border border-black/10 dark:border-white/10 shadow-[0_24px_60px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.5)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.12)] p-4 z-50 animate-in fade-in slide-in-from-bottom-2 zoom-in-95 duration-200 text-[#1d1d1f] dark:text-white select-none">
+                {colorPickerPresence.shouldRender && (
+                  <div className="absolute bottom-full mb-3 left-1/2 -translate-x-1/2 z-50">
+                    <div
+                      className={cn(
+                        "w-72 rounded-[20px] bg-white/90 dark:bg-[#1c1c22]/90 backdrop-blur-2xl border border-black/10 dark:border-white/10 shadow-[0_24px_60px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.5)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.12)] p-4 text-[#1d1d1f] dark:text-white select-none",
+                        colorPickerPresence.isExiting ? "apple-picker-close-up" : "apple-picker-open-up"
+                      )}
+                    >
                     <div className="flex items-center justify-between pb-2.5 mb-3 border-b border-black/10 dark:border-white/10">
                       <span className="flex items-center gap-2 text-[13px] font-semibold tracking-tight">
                         <span
@@ -2115,7 +2230,10 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                         onClick={() => setIsColorPickerOpen(false)}
                         aria-label="Đóng bảng màu"
                         title="Đóng"
-                        className="w-6 h-6 rounded-full flex items-center justify-center text-[#86868b] hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/10 transition-colors cursor-pointer"
+                        className={cn(
+                          "w-6 h-6 rounded-full flex items-center justify-center text-[#86868b] hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/10",
+                          SPRING_ICON_BTN
+                        )}
                       >
                         <SFXmark size={11} />
                       </button>
@@ -2137,10 +2255,11 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                               aria-label={`Chọn màu ${col.name}`}
                               aria-pressed={isSelected}
                               className={cn(
-                                "w-6 h-6 rounded-full transition-transform duration-150 cursor-pointer relative flex items-center justify-center border",
+                                "w-6 h-6 rounded-full relative flex items-center justify-center border",
+                                SPRING_SWATCH_BTN,
                                 isSelected
-                                  ? "scale-110 border-transparent ring-2 ring-[#007AFF] ring-offset-2 ring-offset-white dark:ring-offset-[#1c1c22]"
-                                  : "border-black/15 dark:border-white/20 hover:scale-110"
+                                  ? "scale-115 border-transparent ring-2 ring-[#007AFF] ring-offset-2 ring-offset-white dark:ring-offset-[#1c1c22] shadow-xs"
+                                  : "border-black/15 dark:border-white/20 hover:scale-115 hover:shadow-xs"
                               )}
                               style={{ backgroundColor: col.hex }}
                               title={col.name}
@@ -2157,7 +2276,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                       </span>
                       <div className="flex items-center gap-2">
                         <label
-                          className="w-10 h-10 rounded-xl overflow-hidden border border-black/15 dark:border-white/15 shrink-0 cursor-pointer shadow-2xs block"
+                          className="w-10 h-10 rounded-xl overflow-hidden border border-black/15 dark:border-white/15 shrink-0 cursor-pointer shadow-2xs block touch-manipulation transition-transform duration-200 ease-spring hover:scale-[1.04] active:scale-[0.94]"
                           title="Nhấp để mở bảng màu gradient tự do"
                         >
                           <input
@@ -2219,13 +2338,16 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                             }
                           }}
                           aria-label="Hút màu từ ảnh hoặc màn hình"
-                          className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.08] dark:hover:bg-white/[0.14] active:scale-[0.98] border border-black/10 dark:border-white/12 text-[12px] font-medium transition-all cursor-pointer"
+                          className={cn(
+                            "w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.08] dark:hover:bg-white/[0.14] border border-black/10 dark:border-white/12 text-[12px] font-medium touch-manipulation transition-[transform,background-color,border-color,box-shadow] duration-200 ease-spring hover:scale-[1.01] active:scale-[0.97] cursor-pointer"
+                          )}
                           title="Bút hút màu từ bất kỳ điểm nào trên màn hình"
                         >
                           <SFEyedropper size={14} className="text-[#007AFF]" />
                           <span>Hút màu từ ảnh / màn hình</span>
                         </button>
                       )}
+                    </div>
                     </div>
                   </div>
                 )}
@@ -2285,17 +2407,25 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                       onClick={() => setIsFontDropdownOpen(!isFontDropdownOpen)}
                       aria-label="Chọn phông chữ"
                       aria-expanded={isFontDropdownOpen}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/20 text-white text-[12px] font-medium transition-[transform,opacity,background-color,border-color,color,box-shadow] shadow-2xs active:scale-95 cursor-pointer"
+                      className={cn(
+                        "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/20 text-white text-[12px] font-medium shadow-2xs",
+                        SPRING_COMPACT_BTN
+                      )}
                       title="Chọn phông chữ"
                     >
                       <span className="truncate max-w-[120px]">
                         {FONT_FAMILIES.find((f) => f.value === selectedFontFamily)?.label.split('(')[0].trim() || 'Phông chữ'}
                       </span>
-                      <SFChevronDown size={11} className={cn("transition-transform duration-200 text-white/60", isFontDropdownOpen && "rotate-180")} />
+                      <SFChevronDown size={11} className={cn("transition-transform duration-200 ease-spring text-white/60", isFontDropdownOpen && "rotate-180")} />
                     </button>
 
-                    {isFontDropdownOpen && (
-                      <div className="absolute bottom-full mb-2 left-0 w-56 rounded-2xl bg-white/90 dark:bg-[#1c1c22]/90 backdrop-blur-2xl border border-black/10 dark:border-white/12 shadow-[0_16px_40px_rgba(0,0,0,0.3)] dark:shadow-[0_16px_40px_rgba(0,0,0,0.6)] py-1.5 z-50 animate-in fade-in zoom-in-95 duration-150">
+                    {fontDropdownPresence.shouldRender && (
+                      <div
+                        className={cn(
+                          "absolute bottom-full mb-2 left-0 w-56 rounded-2xl bg-white/90 dark:bg-[#1c1c22]/90 backdrop-blur-2xl border border-black/10 dark:border-white/12 shadow-[0_16px_40px_rgba(0,0,0,0.3)] dark:shadow-[0_16px_40px_rgba(0,0,0,0.6)] py-1.5 z-50",
+                          fontDropdownPresence.isExiting ? "apple-popover-close-bl" : "apple-popover-bl"
+                        )}
+                      >
                         {FONT_FAMILIES.map((f) => {
                           const isSelected = selectedFontFamily === f.value;
                           return (
@@ -2307,7 +2437,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                                 setIsFontDropdownOpen(false);
                               }}
                               className={cn(
-                                "w-full text-left px-3 py-2 text-[12px] flex items-center justify-between transition-colors cursor-pointer",
+                                "w-full text-left px-3 py-2 text-[12px] flex items-center justify-between touch-manipulation transition-[background-color,color,transform] duration-150 ease-spring active:scale-[0.98] cursor-pointer",
                                 isSelected
                                   ? "bg-[#007AFF] text-white font-medium"
                                   : "text-[#1d1d1f]/85 dark:text-white/85 hover:bg-black/[0.06] dark:hover:bg-white/10"
@@ -2330,8 +2460,9 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                     aria-label="In đậm"
                     aria-pressed={isBold}
                     className={cn(
-                      "w-7 h-7 rounded-lg flex items-center justify-center transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer",
-                      isBold ? "bg-white/25 text-white" : "text-white/60 hover:text-white hover:bg-white/10"
+                      "w-7 h-7 rounded-lg flex items-center justify-center",
+                      SPRING_ICON_BTN,
+                      isBold ? "bg-white/25 text-white shadow-xs" : "text-white/60 hover:text-white hover:bg-white/12"
                     )}
                     title="In đậm (Bold)"
                   >
@@ -2345,8 +2476,9 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                     aria-label="In nghiêng"
                     aria-pressed={isItalic}
                     className={cn(
-                      "w-7 h-7 rounded-lg flex items-center justify-center transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer",
-                      isItalic ? "bg-white/25 text-white" : "text-white/60 hover:text-white hover:bg-white/10"
+                      "w-7 h-7 rounded-lg flex items-center justify-center",
+                      SPRING_ICON_BTN,
+                      isItalic ? "bg-white/25 text-white shadow-xs" : "text-white/60 hover:text-white hover:bg-white/12"
                     )}
                     title="In nghiêng (Italic)"
                   >
@@ -2363,8 +2495,9 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                       aria-label="Căn lề trái"
                       aria-pressed={selectedTextAlign === 'left'}
                       className={cn(
-                        "w-6 h-6 rounded flex items-center justify-center transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer",
-                        selectedTextAlign === 'left' ? "bg-white/25 text-white" : "text-white/60 hover:text-white"
+                        "w-6 h-6 rounded flex items-center justify-center",
+                        SPRING_ICON_BTN,
+                        selectedTextAlign === 'left' ? "bg-white/25 text-white shadow-xs" : "text-white/60 hover:text-white hover:bg-white/10"
                       )}
                       title="Căn lề trái"
                     >
@@ -2376,8 +2509,9 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                       aria-label="Căn giữa"
                       aria-pressed={selectedTextAlign === 'center'}
                       className={cn(
-                        "w-6 h-6 rounded flex items-center justify-center transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer",
-                        selectedTextAlign === 'center' ? "bg-white/25 text-white" : "text-white/60 hover:text-white"
+                        "w-6 h-6 rounded flex items-center justify-center",
+                        SPRING_ICON_BTN,
+                        selectedTextAlign === 'center' ? "bg-white/25 text-white shadow-xs" : "text-white/60 hover:text-white hover:bg-white/10"
                       )}
                       title="Căn giữa"
                     >
@@ -2389,8 +2523,9 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                       aria-label="Căn lề phải"
                       aria-pressed={selectedTextAlign === 'right'}
                       className={cn(
-                        "w-6 h-6 rounded flex items-center justify-center transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer",
-                        selectedTextAlign === 'right' ? "bg-white/25 text-white" : "text-white/60 hover:text-white"
+                        "w-6 h-6 rounded flex items-center justify-center",
+                        SPRING_ICON_BTN,
+                        selectedTextAlign === 'right' ? "bg-white/25 text-white shadow-xs" : "text-white/60 hover:text-white hover:bg-white/10"
                       )}
                       title="Căn lề phải"
                     >
@@ -2400,7 +2535,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
 
                   <span className="w-[1px] h-4 bg-white/20 mx-0.5" />
 
-                  {/* Text Effects Popover Button */}
+                  {/* Text Effects Popover Button — Compact Icon-First */}
                   <div className="relative" ref={textEffectsRef}>
                     <button
                       type="button"
@@ -2408,27 +2543,36 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                       aria-label="Hiệu ứng chữ"
                       aria-expanded={isTextEffectsOpen}
                       className={cn(
-                        "inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11.5px] font-medium border transition-colors cursor-pointer",
+                        "w-8 h-8 rounded-lg flex items-center justify-center border",
+                        SPRING_ICON_BTN,
                         isTextEffectsOpen || textEffects.shadowEnabled || textEffects.strokeEnabled || textEffects.blurEnabled
                           ? "bg-[#007AFF]/25 text-sky-200 border-[#007AFF]/50 shadow-xs"
-                          : "bg-white/10 text-white/80 hover:text-white border-white/20"
+                          : "bg-white/10 text-white/80 hover:text-white hover:bg-white/15 border-white/20"
                       )}
                       title="Hiệu ứng chữ: Đổ bóng, Viền chữ, Làm mờ"
                     >
-                      <SFSparkles size={12} />
-                      <span>Hiệu ứng</span>
+                      <SFSparkles size={14} />
                     </button>
 
                     {/* Text Effects Menu */}
-                    {isTextEffectsOpen && (
-                      <div className="absolute bottom-full mb-2 right-0 w-72 rounded-[20px] bg-white/90 dark:bg-[#1c1c22]/90 backdrop-blur-2xl border border-black/10 dark:border-white/12 shadow-[0_24px_60px_rgba(0,0,0,0.3)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.65)] p-4 z-50 animate-in fade-in zoom-in-95 duration-150 text-[#1d1d1f] dark:text-white">
+                    {textEffectsPresence.shouldRender && (
+                      <div
+                        className={cn(
+                          "absolute bottom-full mb-2.5 right-0 w-72 rounded-[20px] bg-white/90 dark:bg-[#1c1c22]/90 backdrop-blur-2xl border border-black/10 dark:border-white/12 shadow-[0_24px_60px_rgba(0,0,0,0.3)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.65)] p-4 z-50 text-[#1d1d1f] dark:text-white",
+                          textEffectsPresence.isExiting ? "apple-popover-close-br" : "apple-popover-br"
+                        )}
+                      >
                         <div className="flex items-center justify-between pb-2.5 mb-2.5 border-b border-black/10 dark:border-white/10 text-[13px] font-semibold">
                           <span>Hiệu ứng chữ văn bản</span>
                           <button
                             type="button"
                             onClick={() => setIsTextEffectsOpen(false)}
                             aria-label="Đóng hiệu ứng chữ"
-                            className="w-6 h-6 rounded-full flex items-center justify-center text-[#86868b] hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/10 cursor-pointer"
+                            title="Đóng"
+                            className={cn(
+                              "w-6 h-6 rounded-full flex items-center justify-center text-[#86868b] hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/10",
+                              SPRING_ICON_BTN
+                            )}
                           >
                             <SFXmark size={11} />
                           </button>

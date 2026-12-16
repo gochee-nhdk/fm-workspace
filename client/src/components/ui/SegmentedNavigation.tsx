@@ -67,14 +67,14 @@ export const SegmentedNavigation: React.FC<SegmentedNavigationProps> = ({
       aria-label={label}
       onKeyDown={handleKeyDown}
       className={cn(
-        'liquid-glass-segmented-track p-1 inline-flex items-center self-start shrink-0 relative select-none',
+        'liquid-glass-segmented-track touch-manipulation p-1 inline-flex items-center self-start shrink-0 relative select-none',
         className
       )}
     >
       <div
         ref={indicatorRef}
         aria-hidden="true"
-        className="absolute inset-y-1 left-0 rounded-full pointer-events-none z-0 liquid-lens-pill-active origin-center opacity-0 transition-opacity duration-100"
+        className="absolute inset-y-1 left-0 rounded-full pointer-events-none z-0 liquid-lens-pill-active origin-center transform-gpu opacity-0 transition-opacity duration-120 ease-spring before:content-[''] before:absolute before:inset-x-2.5 before:top-0 before:h-px before:bg-gradient-to-r before:from-transparent before:via-white/85 before:to-transparent before:opacity-80 dark:before:via-white/35"
       />
       {items.map((item) => {
         const isActive = item.id === activeId;
@@ -88,16 +88,16 @@ export const SegmentedNavigation: React.FC<SegmentedNavigationProps> = ({
             data-tab-id={item.id}
             onClick={() => onChange(item.id)}
             className={cn(
-              'group relative z-10 inline-flex h-[32px] min-w-0 sm:min-w-[100px] items-center justify-center gap-1.5 sm:gap-2 whitespace-nowrap rounded-full px-2.5 sm:px-3.5 text-[12px] sm:text-[13px] leading-none select-none cursor-pointer active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0088FF]/50 dark:focus-visible:ring-[#0091FF]/60 focus-visible:shadow-[0_0_10px_rgba(0,136,255,0.3)] transition-[color,transform] duration-200 ease-spring',
+              'group touch-manipulation transform-gpu relative z-10 inline-flex h-[30px] min-w-0 sm:min-w-[100px] items-center justify-center gap-1.5 sm:gap-2 whitespace-nowrap rounded-full px-2.5 sm:px-3.5 text-[12px] sm:text-[13px] leading-none select-none cursor-pointer active:scale-[0.95] active:duration-120 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0088FF]/50 dark:focus-visible:ring-[#0091FF]/60 focus-visible:shadow-[0_0_10px_rgba(0,136,255,0.3)] transition-[color,background-color,transform] duration-180 ease-spring',
               isActive
                 ? 'font-semibold text-[#0088FF] dark:text-[#0091FF]'
-                : 'font-medium text-[#6e6e73] hover:text-[#1d1d1f] dark:text-[#a1a1a6] dark:hover:text-white'
+                : 'font-medium text-[#6e6e73] hover:text-[#1d1d1f] hover:bg-black/[0.04] dark:text-[#a1a1a6] dark:hover:text-white dark:hover:bg-white/[0.06]'
             )}
           >
             <span
               aria-hidden="true"
               className={cn(
-                'shrink-0 transition-colors duration-200',
+                'shrink-0 transition-[color,transform] duration-180 ease-spring group-hover:scale-[1.06] group-active:scale-95',
                 isActive
                   ? 'text-[#0088FF] dark:text-[#0091FF]'
                   : 'text-[#8e8e93] group-hover:text-[#555558] dark:group-hover:text-[#d1d1d6]'
@@ -105,7 +105,15 @@ export const SegmentedNavigation: React.FC<SegmentedNavigationProps> = ({
             >
               {item.icon}
             </span>
-            <span>{item.label}</span>
+            <span className="inline-grid">
+              <span
+                aria-hidden="true"
+                className="col-start-1 row-start-1 invisible font-semibold select-none pointer-events-none"
+              >
+                {item.label}
+              </span>
+              <span className="col-start-1 row-start-1">{item.label}</span>
+            </span>
           </button>
         );
       })}
