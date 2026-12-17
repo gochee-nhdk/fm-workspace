@@ -2536,10 +2536,24 @@ export const QuickNoteWindow: React.FC = () => {
   }, [isLightboxPanning]);
 
   // Keyboard controls for Lightbox (Escape, ArrowLeft, ArrowRight, Zoom)
+  // Must stay completely inactive while ImageEditorModal is open or user is typing/composing
   useEffect(() => {
-    if (!lightboxImage) return;
+    if (!lightboxImage || isEditingImage) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      const target = e.target as HTMLElement | null;
+      const activeEl = document.activeElement as HTMLElement | null;
+      const isEditable = (el: HTMLElement | null) =>
+        Boolean(
+          el &&
+            (el.tagName === 'INPUT' ||
+              el.tagName === 'TEXTAREA' ||
+              el.tagName === 'SELECT' ||
+              el.isContentEditable)
+        );
+      if (isEditable(target) || isEditable(activeEl)) return;
+
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
@@ -2568,7 +2582,15 @@ export const QuickNoteWindow: React.FC = () => {
 
     window.addEventListener('keydown', handleKeyDown, { capture: true });
     return () => window.removeEventListener('keydown', handleKeyDown, { capture: true });
-  }, [lightboxImage, handlePrevImage, handleNextImage, handleZoomInLightbox, handleZoomOutLightbox, handleResetLightboxZoom]);
+  }, [
+    lightboxImage,
+    isEditingImage,
+    handlePrevImage,
+    handleNextImage,
+    handleZoomInLightbox,
+    handleZoomOutLightbox,
+    handleResetLightboxZoom,
+  ]);
 
   // Auto-dismiss Writing Tools menu on outside click
   useEffect(() => {

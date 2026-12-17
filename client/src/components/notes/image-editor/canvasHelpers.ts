@@ -235,7 +235,31 @@ export function isHitResizeHandle(
   const { textW, textH } = measureTextBox(ctx, t);
   const handleX = t.x + textW + padX;
   const handleY = t.y + textH + padY;
-  return Math.hypot(pt.x - handleX, pt.y - handleY) <= 14 * invScale;
+  return Math.hypot(pt.x - handleX, pt.y - handleY) <= 15 * invScale;
+}
+
+export function isHitTextRightResizeHandle(
+  canvas: HTMLCanvasElement | null,
+  pt: Point,
+  t: TextAnnotation
+): boolean {
+  const ctx = canvas?.getContext('2d');
+  if (!ctx) return false;
+  const invScale = getCanvasInvScale(canvas);
+  const padX = 10 * invScale;
+  const padY = 6 * invScale;
+  const { textW, textH } = measureTextBox(ctx, t);
+  const boxH = textH + padY * 2;
+  const handleX = t.x + textW + padX;
+  const handleY = t.y - padY + boxH / 2;
+  // Avoid overlapping top-right close button and bottom-right corner knob on compact boxes
+  const cornerClearance = 13 * invScale;
+  if (Math.abs(pt.y - (t.y - padY)) <= cornerClearance) return false;
+  if (Math.abs(pt.y - (t.y + textH + padY)) <= cornerClearance) return false;
+  return (
+    Math.abs(pt.x - handleX) <= 12 * invScale &&
+    Math.abs(pt.y - handleY) <= Math.max(12 * invScale, Math.min(22 * invScale, boxH * 0.35))
+  );
 }
 
 export function isHitTextCloseBtn(
@@ -268,11 +292,11 @@ export function isHitTextMoveHandle(
   const boxX = t.x - padX;
   const boxY = t.y - padY;
   const boxH = textH + padY * 2;
-  const handleCx = boxX - 9 * invScale;
+  const handleCx = boxX - 10 * invScale;
   const handleCy = boxY + boxH / 2;
   return (
-    Math.abs(pt.x - handleCx) <= 12 * invScale &&
-    Math.abs(pt.y - handleCy) <= 18 * invScale
+    Math.abs(pt.x - handleCx) <= 14 * invScale &&
+    Math.abs(pt.y - handleCy) <= 20 * invScale
   );
 }
 
@@ -366,6 +390,389 @@ export function findAnnotationAt(
   return null;
 }
 
+function computeCanvasBacking(
+  naturalSize: { w: number; h: number },
+  rotation: number
+): {
+  targetW: number;
+  targetH: number;
+  backingScale: number;
+  backingW: number;
+  backingH: number;
+} {
+  const isRotated90or270 = rotation === 90 || rotation === 270;
+  const targetW = isRotated90or270 ? naturalSize.h : naturalSize.w;
+  const targetH = isRotated90or270 ? naturalSize.w : naturalSize.h;
+
+  // Render at Retina HiDPI backing resolution (capped at 3200px) so canvas text stays razor-sharp
+  const rawDpr = typeof window !== 'undefined' ? Math.max(1, window.devicePixelRatio || 1) : 1;
+  const maxSafeEdge = 3200;
+  const maxScaleByEdge = Math.min(
+    maxSafeEdge / Math.max(1, targetW),
+    maxSafeEdge / Math.max(1, targetH)
+  );
+  const backingScale = Math.max(1, Math.min(2, rawDpr, maxScaleByEdge));
+  const backingW = Math.round(targetW * backingScale);
+  const backingH = Math.round(targetH * backingScale);
+  return { targetW, targetH, backingScale, backingW, backingH };
+}
+
+function drawAnnotationAndSelection(
+  ctx: CanvasRenderingContext2D,
+  item: Annotation,
+  selectedAnnotationId: string | null,
+  invScale: number
+): void {
+  if (item.type === 'pen') {
+    const path = item as PathAnnotation;
+    if (path.points.length < 2) return;
+    ctx.save();
+    ctx.strokeStyle = path.color;
+    ctx.lineWidth = path.strokeWidth;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(path.points[0].x, path.points[0].y);
+    for (let i = 1; i < path.points.length; i++) {
+      ctx.lineTo(path.points[i].x, path.points[i].y);
+    }
+    ctx.stroke();
+    ctx.restore();
+  } else if (item.type === 'highlighter') {
+    const path = item as PathAnnotation;
+    if (path.points.length < 2) return;
+    ctx.save();
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.strokeStyle = hexToRgba(path.color, 0.45);
+    ctx.lineWidth = Math.max(16, path.strokeWidth * 3);
+    ctx.lineCap = 'square';
+    ctx.lineJoin = 'bevel';
+    ctx.beginPath();
+    ctx.moveTo(path.points[0].x, path.points[0].y);
+    for (let i = 1; i < path.points.length; i++) {
+      ctx.lineTo(path.points[i].x, path.points[i].y);
+    }
+    ctx.stroke();
+    ctx.restore();
+  } else if (item.type === 'rect') {
+    const shape = item as ShapeAnnotation;
+    ctx.save();
+    ctx.strokeStyle = shape.color;
+    ctx.lineWidth = shape.strokeWidth;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    const x = Math.min(shape.startX, shape.endX);
+    const y = Math.min(shape.startY, shape.endY);
+    const w = Math.abs(shape.endX - shape.startX);
+    const h = Math.abs(shape.endY - shape.startY);
+    const variant = shape.shapeVariant || 'rect';
+
+    ctx.beginPath();
+    if (variant === 'roundRect') {
+      ctx.roundRect(x, y, w, h, Math.min(16, w / 4, h / 4));
+    } else if (variant === 'circle' || variant === 'ellipse') {
+      ctx.ellipse(x + w / 2, y + h / 2, Math.max(1, w / 2), Math.max(1, h / 2), 0, 0, Math.PI * 2);
+    } else if (variant === 'triangle') {
+      ctx.moveTo(x + w / 2, y);
+      ctx.lineTo(x + w, y + h);
+      ctx.lineTo(x, y + h);
+      ctx.closePath();
+    } else if (variant === 'star') {
+      const cx = x + w / 2;
+      const cy = y + h / 2;
+      const outerR = Math.min(w, h) / 2;
+      const innerR = outerR * 0.42;
+      const points = 5;
+      for (let pIdx = 0; pIdx < points * 2; pIdx++) {
+        const r = pIdx % 2 === 0 ? outerR : innerR;
+        const angle = (pIdx * Math.PI) / points - Math.PI / 2;
+        const px = cx + r * Math.cos(angle);
+        const py = cy + r * Math.sin(angle);
+        if (pIdx === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+    } else {
+      ctx.rect(x, y, w, h);
+    }
+    ctx.stroke();
+    ctx.restore();
+  } else if (item.type === 'arrow') {
+    const shape = item as ShapeAnnotation;
+    ctx.save();
+    ctx.strokeStyle = shape.color;
+    ctx.lineWidth = shape.strokeWidth;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(shape.startX, shape.startY);
+    ctx.lineTo(shape.endX, shape.endY);
+    ctx.stroke();
+    drawArrowhead(ctx, shape.startX, shape.startY, shape.endX, shape.endY, shape.strokeWidth);
+    ctx.restore();
+  } else if (item.type === 'text') {
+    const textItem = item as TextAnnotation;
+    if (!textItem.text.trim()) return;
+
+    ctx.save();
+    const { textW: boxW, lines, lineHeight } = measureTextBox(ctx, textItem);
+    const align = textItem.textAlign || 'left';
+    ctx.textAlign = align;
+
+    const lineX =
+      align === 'center'
+        ? textItem.x + boxW / 2
+        : align === 'right'
+        ? textItem.x + boxW
+        : textItem.x;
+
+    const eff = textItem.effects;
+    if (eff?.blurEnabled && (eff.blurRadius || 0) > 0) {
+      ctx.filter = `blur(${eff.blurRadius}px)`;
+    } else {
+      ctx.filter = 'none';
+    }
+
+    if (eff?.shadowEnabled) {
+      const angleRad = ((eff.shadowAngle || 45) * Math.PI) / 180;
+      const dist = eff.shadowOffset || 2;
+      ctx.shadowColor = eff.shadowColor || 'rgba(0,0,0,0.7)';
+      ctx.shadowBlur = eff.shadowBlur ?? 4;
+      ctx.shadowOffsetX = Math.round(dist * Math.cos(angleRad));
+      ctx.shadowOffsetY = Math.round(dist * Math.sin(angleRad));
+    } else {
+      ctx.shadowColor = 'transparent';
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 0;
+    }
+
+    if (eff?.strokeEnabled && (eff.strokeWidth || 0) > 0) {
+      ctx.strokeStyle = eff.strokeColor || '#000000';
+      ctx.lineWidth = (eff.strokeWidth || 2) * 2;
+      ctx.lineJoin = 'round';
+      ctx.miterLimit = 2;
+      ctx.textBaseline = 'middle';
+      lines.forEach((line, index) => {
+        ctx.strokeText(line, lineX, textItem.y + index * lineHeight + lineHeight / 2);
+      });
+    }
+
+    ctx.fillStyle = textItem.color;
+    ctx.textBaseline = 'middle';
+    lines.forEach((line, index) => {
+      ctx.fillText(line, lineX, textItem.y + index * lineHeight + lineHeight / 2);
+    });
+    ctx.restore();
+  }
+
+  if (selectedAnnotationId === item.id) {
+    ctx.save();
+    const pad = 6 * invScale;
+    ctx.strokeStyle = '#007AFF';
+    ctx.lineWidth = 1.5 * invScale;
+
+    if (item.type === 'rect') {
+      ctx.setLineDash([5 * invScale, 5 * invScale]);
+      const bounds = getShapeVisualBounds(item as ShapeAnnotation);
+      ctx.beginPath();
+      ctx.roundRect(
+        bounds.x - pad,
+        bounds.y - pad,
+        bounds.w + pad * 2,
+        bounds.h + pad * 2,
+        6 * invScale
+      );
+      ctx.stroke();
+    } else if (item.type === 'text') {
+      const t = item as TextAnnotation;
+      const { textW, textH } = measureTextBox(ctx, t);
+      const padX = 10 * invScale;
+      const padY = 6 * invScale;
+      const boxX = t.x - padX;
+      const boxY = t.y - padY;
+      const boxW = textW + padX * 2;
+      const boxH = textH + padY * 2;
+      const radius = 8 * invScale;
+
+      // 100% transparent interior — subtle white contrast halo + crisp Apple Blue border
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+      ctx.lineWidth = 3 * invScale;
+      ctx.beginPath();
+      ctx.roundRect(boxX, boxY, boxW, boxH, radius);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#007AFF';
+      ctx.lineWidth = 1.5 * invScale;
+      ctx.beginPath();
+      ctx.roundRect(boxX, boxY, boxW, boxH, radius);
+      ctx.stroke();
+
+      // Sleek LEFT-side Apple vertical move grip pill (12×24px with 6-dot grip)
+      const gripW = 12 * invScale;
+      const gripH = 24 * invScale;
+      const gripX = boxX - gripW - 4 * invScale;
+      const gripY = boxY + boxH / 2 - gripH / 2;
+      ctx.save();
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.28)';
+      ctx.shadowBlur = 6 * invScale;
+      ctx.shadowOffsetY = 2 * invScale;
+      ctx.fillStyle = 'rgba(22, 22, 27, 0.90)';
+      ctx.beginPath();
+      ctx.roundRect(gripX, gripY, gripW, gripH, 6 * invScale);
+      ctx.fill();
+      ctx.restore();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
+      ctx.lineWidth = 1 * invScale;
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+      const dotR = 1.05 * invScale;
+      const colOffsets = [-2 * invScale, 2 * invScale];
+      const rowOffsets = [-4.5 * invScale, 0, 4.5 * invScale];
+      for (const ox of colOffsets) {
+        for (const oy of rowOffsets) {
+          ctx.beginPath();
+          ctx.arc(gripX + gripW / 2 + ox, gripY + gripH / 2 + oy, dotR, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Right-edge vertical pill handle for horizontal width/wrap adjustment (shown when box has clearance)
+      const pillH = Math.min(16 * invScale, Math.max(0, boxH - 28 * invScale));
+      if (pillH >= 8 * invScale) {
+        const pillW = 4.5 * invScale;
+        const pillX = boxX + boxW - pillW / 2;
+        const pillY = boxY + boxH / 2 - pillH / 2;
+        ctx.save();
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.2)';
+        ctx.shadowBlur = 4 * invScale;
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.roundRect(pillX, pillY, pillW, pillH, 3 * invScale);
+        ctx.fill();
+        ctx.restore();
+        ctx.strokeStyle = '#007AFF';
+        ctx.lineWidth = 1.5 * invScale;
+        ctx.beginPath();
+        ctx.roundRect(pillX, pillY, pillW, pillH, 3 * invScale);
+        ctx.stroke();
+      }
+
+      // Top-right quick-delete × button (18px dark Apple glass circle — shown in Canvas Selected Mode)
+      const closeX = boxX + boxW;
+      const closeY = boxY;
+      const closeRadius = 9 * invScale;
+      ctx.save();
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.28)';
+      ctx.shadowBlur = 6 * invScale;
+      ctx.shadowOffsetY = 2 * invScale;
+      ctx.fillStyle = 'rgba(22, 22, 27, 0.90)';
+      ctx.beginPath();
+      ctx.arc(closeX, closeY, closeRadius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+      ctx.lineWidth = 1.1 * invScale;
+      ctx.stroke();
+
+      const crossHalf = 2.9 * invScale;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+      ctx.lineWidth = 1.55 * invScale;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(closeX - crossHalf, closeY - crossHalf);
+      ctx.lineTo(closeX + crossHalf, closeY + crossHalf);
+      ctx.moveTo(closeX + crossHalf, closeY - crossHalf);
+      ctx.lineTo(closeX - crossHalf, closeY + crossHalf);
+      ctx.stroke();
+
+      // Bottom-right circular scale handle (11px crisp white circle with #007AFF border)
+      const handleRadius = 5.5 * invScale;
+      ctx.save();
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.24)';
+      ctx.shadowBlur = 5 * invScale;
+      ctx.shadowOffsetY = 1.5 * invScale;
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(boxX + boxW, boxY + boxH, handleRadius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      ctx.strokeStyle = '#007AFF';
+      ctx.lineWidth = 2 * invScale;
+      ctx.beginPath();
+      ctx.arc(boxX + boxW, boxY + boxH, handleRadius, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+}
+
+export function renderDragBackdropCanvas(params: {
+  backdropCanvas: HTMLCanvasElement;
+  img: HTMLImageElement;
+  naturalSize: { w: number; h: number };
+  rotation: number;
+  annotations: Annotation[];
+  hiddenAnnotationId: string | null;
+}): { backingScale: number; logicalW: number; logicalH: number } {
+  const { backdropCanvas, img, naturalSize, rotation, annotations, hiddenAnnotationId } = params;
+  const { targetW, targetH, backingScale, backingW, backingH } = computeCanvasBacking(
+    naturalSize,
+    rotation
+  );
+
+  if (backdropCanvas.width !== backingW || backdropCanvas.height !== backingH) {
+    backdropCanvas.width = backingW;
+    backdropCanvas.height = backingH;
+  }
+
+  const ctx = backdropCanvas.getContext('2d');
+  if (!ctx) return { backingScale, logicalW: targetW, logicalH: targetH };
+
+  ctx.setTransform(backingScale, 0, 0, backingScale, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.clearRect(0, 0, targetW, targetH);
+
+  ctx.save();
+  ctx.translate(targetW / 2, targetH / 2);
+  ctx.rotate((rotation * Math.PI) / 180);
+  ctx.drawImage(img, -naturalSize.w / 2, -naturalSize.h / 2, naturalSize.w, naturalSize.h);
+  ctx.restore();
+
+  const baseToDraw = hiddenAnnotationId
+    ? annotations.filter((a) => a.id !== hiddenAnnotationId)
+    : annotations;
+  for (const item of baseToDraw) {
+    drawAnnotationAndSelection(ctx, item, null, 1);
+  }
+
+  return { backingScale, logicalW: targetW, logicalH: targetH };
+}
+
+export function renderFastDragFrame(params: {
+  canvas: HTMLCanvasElement;
+  backdropCanvas: HTMLCanvasElement;
+  backingScale: number;
+  invScale: number;
+  activeAnnotation: Annotation;
+  selectedAnnotationId: string | null;
+}): void {
+  const { canvas, backdropCanvas, backingScale, invScale, activeAnnotation, selectedAnnotationId } =
+    params;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  // 1:1 GPU-accelerated pixel blit from cached static scene (no image resampling, no other annotations)
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(backdropCanvas, 0, 0);
+
+  // Draw ONLY the moving/resizing annotation + its selection frame
+  ctx.setTransform(backingScale, 0, 0, backingScale, 0, 0);
+  drawAnnotationAndSelection(ctx, activeAnnotation, selectedAnnotationId, invScale);
+}
+
 export function renderEditorCanvas(params: {
   canvas: HTMLCanvasElement;
   img: HTMLImageElement;
@@ -389,17 +796,10 @@ export function renderEditorCanvas(params: {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
-  const isRotated90or270 = rotation === 90 || rotation === 270;
-  const targetW = isRotated90or270 ? naturalSize.h : naturalSize.w;
-  const targetH = isRotated90or270 ? naturalSize.w : naturalSize.h;
-
-  // Render at Retina HiDPI backing resolution (capped at 3200px) so canvas text stays razor-sharp
-  const rawDpr = typeof window !== 'undefined' ? Math.max(1, window.devicePixelRatio || 1) : 1;
-  const maxSafeEdge = 3200;
-  const maxScaleByEdge = Math.min(maxSafeEdge / Math.max(1, targetW), maxSafeEdge / Math.max(1, targetH));
-  const backingScale = Math.max(1, Math.min(2, rawDpr, maxScaleByEdge));
-  const backingW = Math.round(targetW * backingScale);
-  const backingH = Math.round(targetH * backingScale);
+  const { targetW, targetH, backingScale, backingW, backingH } = computeCanvasBacking(
+    naturalSize,
+    rotation
+  );
 
   canvas.dataset.logicalW = String(targetW);
   canvas.dataset.logicalH = String(targetH);
@@ -428,247 +828,6 @@ export function renderEditorCanvas(params: {
   const allToDraw = extraAnnotation ? [...baseToDraw, extraAnnotation] : baseToDraw;
 
   for (const item of allToDraw) {
-
-    if (item.type === 'pen') {
-      const path = item as PathAnnotation;
-      if (path.points.length < 2) continue;
-      ctx.save();
-      ctx.strokeStyle = path.color;
-      ctx.lineWidth = path.strokeWidth;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.beginPath();
-      ctx.moveTo(path.points[0].x, path.points[0].y);
-      for (let i = 1; i < path.points.length; i++) {
-        ctx.lineTo(path.points[i].x, path.points[i].y);
-      }
-      ctx.stroke();
-      ctx.restore();
-    } else if (item.type === 'highlighter') {
-      const path = item as PathAnnotation;
-      if (path.points.length < 2) continue;
-      ctx.save();
-      ctx.globalCompositeOperation = 'multiply';
-      ctx.strokeStyle = hexToRgba(path.color, 0.45);
-      ctx.lineWidth = Math.max(16, path.strokeWidth * 3);
-      ctx.lineCap = 'square';
-      ctx.lineJoin = 'bevel';
-      ctx.beginPath();
-      ctx.moveTo(path.points[0].x, path.points[0].y);
-      for (let i = 1; i < path.points.length; i++) {
-        ctx.lineTo(path.points[i].x, path.points[i].y);
-      }
-      ctx.stroke();
-      ctx.restore();
-    } else if (item.type === 'rect') {
-      const shape = item as ShapeAnnotation;
-      ctx.save();
-      ctx.strokeStyle = shape.color;
-      ctx.lineWidth = shape.strokeWidth;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-
-      const x = Math.min(shape.startX, shape.endX);
-      const y = Math.min(shape.startY, shape.endY);
-      const w = Math.abs(shape.endX - shape.startX);
-      const h = Math.abs(shape.endY - shape.startY);
-      const variant = shape.shapeVariant || 'rect';
-
-      ctx.beginPath();
-      if (variant === 'roundRect') {
-        ctx.roundRect(x, y, w, h, Math.min(16, w / 4, h / 4));
-      } else if (variant === 'circle' || variant === 'ellipse') {
-        ctx.ellipse(x + w / 2, y + h / 2, Math.max(1, w / 2), Math.max(1, h / 2), 0, 0, Math.PI * 2);
-      } else if (variant === 'triangle') {
-        ctx.moveTo(x + w / 2, y);
-        ctx.lineTo(x + w, y + h);
-        ctx.lineTo(x, y + h);
-        ctx.closePath();
-      } else if (variant === 'star') {
-        const cx = x + w / 2;
-        const cy = y + h / 2;
-        const outerR = Math.min(w, h) / 2;
-        const innerR = outerR * 0.42;
-        const points = 5;
-        for (let pIdx = 0; pIdx < points * 2; pIdx++) {
-          const r = pIdx % 2 === 0 ? outerR : innerR;
-          const angle = (pIdx * Math.PI) / points - Math.PI / 2;
-          const px = cx + r * Math.cos(angle);
-          const py = cy + r * Math.sin(angle);
-          if (pIdx === 0) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
-        }
-        ctx.closePath();
-      } else {
-        ctx.rect(x, y, w, h);
-      }
-      ctx.stroke();
-      ctx.restore();
-    } else if (item.type === 'arrow') {
-      const shape = item as ShapeAnnotation;
-      ctx.save();
-      ctx.strokeStyle = shape.color;
-      ctx.lineWidth = shape.strokeWidth;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(shape.startX, shape.startY);
-      ctx.lineTo(shape.endX, shape.endY);
-      ctx.stroke();
-      drawArrowhead(ctx, shape.startX, shape.startY, shape.endX, shape.endY, shape.strokeWidth);
-      ctx.restore();
-    } else if (item.type === 'text') {
-      const textItem = item as TextAnnotation;
-      if (!textItem.text.trim()) continue;
-
-      ctx.save();
-      const { textW: boxW, lines, lineHeight } = measureTextBox(ctx, textItem);
-      const align = textItem.textAlign || 'left';
-      ctx.textAlign = align;
-
-      const lineX =
-        align === 'center'
-          ? textItem.x + boxW / 2
-          : align === 'right'
-          ? textItem.x + boxW
-          : textItem.x;
-
-      const eff = textItem.effects;
-      if (eff?.blurEnabled && (eff.blurRadius || 0) > 0) {
-        ctx.filter = `blur(${eff.blurRadius}px)`;
-      } else {
-        ctx.filter = 'none';
-      }
-
-      if (eff?.shadowEnabled) {
-        const angleRad = ((eff.shadowAngle || 45) * Math.PI) / 180;
-        const dist = eff.shadowOffset || 2;
-        ctx.shadowColor = eff.shadowColor || 'rgba(0,0,0,0.7)';
-        ctx.shadowBlur = eff.shadowBlur ?? 4;
-        ctx.shadowOffsetX = Math.round(dist * Math.cos(angleRad));
-        ctx.shadowOffsetY = Math.round(dist * Math.sin(angleRad));
-      } else {
-        ctx.shadowColor = 'transparent';
-        ctx.shadowBlur = 0;
-        ctx.shadowOffsetX = 0;
-        ctx.shadowOffsetY = 0;
-      }
-
-      if (eff?.strokeEnabled && (eff.strokeWidth || 0) > 0) {
-        ctx.strokeStyle = eff.strokeColor || '#000000';
-        ctx.lineWidth = (eff.strokeWidth || 2) * 2;
-        ctx.lineJoin = 'round';
-        ctx.miterLimit = 2;
-        ctx.textBaseline = 'middle';
-        lines.forEach((line, index) => {
-          ctx.strokeText(line, lineX, textItem.y + index * lineHeight + lineHeight / 2);
-        });
-      }
-
-      ctx.fillStyle = textItem.color;
-      ctx.textBaseline = 'middle';
-      lines.forEach((line, index) => {
-        ctx.fillText(line, lineX, textItem.y + index * lineHeight + lineHeight / 2);
-      });
-      ctx.restore();
-    }
-
-    if (selectedAnnotationId === item.id) {
-      ctx.save();
-      const pad = 6 * invScale;
-      ctx.strokeStyle = '#007AFF';
-      ctx.lineWidth = 1.5 * invScale;
-
-      if (item.type === 'rect') {
-        ctx.setLineDash([5 * invScale, 5 * invScale]);
-        const bounds = getShapeVisualBounds(item as ShapeAnnotation);
-        ctx.beginPath();
-        ctx.roundRect(
-          bounds.x - pad,
-          bounds.y - pad,
-          bounds.w + pad * 2,
-          bounds.h + pad * 2,
-          6 * invScale
-        );
-        ctx.stroke();
-      } else if (item.type === 'text') {
-        const t = item as TextAnnotation;
-        const { textW, textH } = measureTextBox(ctx, t);
-        const padX = 10 * invScale;
-        const padY = 6 * invScale;
-        const boxX = t.x - padX;
-        const boxY = t.y - padY;
-        const boxW = textW + padX * 2;
-        const boxH = textH + padY * 2;
-        const radius = 8 * invScale;
-
-        // 100% transparent interior — ONLY crisp Apple Blue border outline (zero fill, zero blur)
-        ctx.strokeStyle = '#007AFF';
-        ctx.lineWidth = 1.8 * invScale;
-        ctx.beginPath();
-        ctx.roundRect(boxX, boxY, boxW, boxH, radius);
-        ctx.stroke();
-
-        // Dedicated LEFT-side Apple vertical move handle pill (14×26px with 6-dot grip)
-        const gripW = 14 * invScale;
-        const gripH = 26 * invScale;
-        const gripX = boxX - gripW - 2 * invScale;
-        const gripY = boxY + boxH / 2 - gripH / 2;
-        ctx.fillStyle = 'rgba(22, 22, 27, 0.92)';
-        ctx.beginPath();
-        ctx.roundRect(gripX, gripY, gripW, gripH, 7 * invScale);
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
-        ctx.lineWidth = 1.1 * invScale;
-        ctx.stroke();
-
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
-        const dotR = 1.15 * invScale;
-        const colOffsets = [-2.2 * invScale, 2.2 * invScale];
-        const rowOffsets = [-5 * invScale, 0, 5 * invScale];
-        for (const ox of colOffsets) {
-          for (const oy of rowOffsets) {
-            ctx.beginPath();
-            ctx.arc(gripX + gripW / 2 + ox, gripY + gripH / 2 + oy, dotR, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        }
-
-        // Top-right quick-delete × button (18px dark Apple glass circle)
-        const closeX = boxX + boxW;
-        const closeY = boxY;
-        const closeRadius = 9 * invScale;
-        ctx.fillStyle = 'rgba(22, 22, 27, 0.92)';
-        ctx.beginPath();
-        ctx.arc(closeX, closeY, closeRadius, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.32)';
-        ctx.lineWidth = 1.2 * invScale;
-        ctx.stroke();
-
-        const crossHalf = 3 * invScale;
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
-        ctx.lineWidth = 1.6 * invScale;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(closeX - crossHalf, closeY - crossHalf);
-        ctx.lineTo(closeX + crossHalf, closeY + crossHalf);
-        ctx.moveTo(closeX + crossHalf, closeY - crossHalf);
-        ctx.lineTo(closeX - crossHalf, closeY + crossHalf);
-        ctx.stroke();
-
-        // Bottom-right circular resize handle (12px crisp white circle with #007AFF border)
-        const handleRadius = 6 * invScale;
-        ctx.fillStyle = '#FFFFFF';
-        ctx.beginPath();
-        ctx.arc(boxX + boxW, boxY + boxH, handleRadius, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = '#007AFF';
-        ctx.lineWidth = 2 * invScale;
-        ctx.beginPath();
-        ctx.arc(boxX + boxW, boxY + boxH, handleRadius, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
+    drawAnnotationAndSelection(ctx, item, selectedAnnotationId, invScale);
   }
 }
