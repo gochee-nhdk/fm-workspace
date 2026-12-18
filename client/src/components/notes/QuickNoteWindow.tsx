@@ -3979,7 +3979,7 @@ export const QuickNoteWindow: React.FC = () => {
             <div
               aria-hidden={!showSidebar}
               className={cn(
-                "absolute top-0 left-0 bottom-0 w-full max-w-[285px] z-30 flex flex-col bg-white/[0.97] dark:bg-[#181820]/[0.97] shrink-0 transition-[transform,opacity] duration-200 ease-spring",
+                "absolute top-0 left-0 bottom-0 w-full max-w-[285px] z-30 flex flex-col bg-white dark:bg-[#181820] shrink-0 transition-[transform,opacity] duration-200 ease-spring",
                 showSidebar
                   ? "translate-x-0 opacity-100 border-r border-black/[0.08] dark:border-white/10 shadow-[8px_0_28px_rgba(0,0,0,0.08)] dark:shadow-[8px_0_32px_rgba(0,0,0,0.42)] pointer-events-auto"
                   : "-translate-x-full opacity-0 border-r-0 shadow-none pointer-events-none"

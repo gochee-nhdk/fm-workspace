@@ -1835,9 +1835,9 @@ tbody td {
   position: sticky;
   top: -1rem;
   z-index: 30;
-  background-color: rgba(248, 249, 252, 0.94);
-  backdrop-filter: blur(18px) saturate(180%);
-  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  background-color: rgba(248, 249, 252, 0.985);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
   border-bottom: 1px solid rgba(0, 0, 0, 0.08);
   box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.06);
 }
@@ -1855,9 +1855,9 @@ tbody td {
 }
 
 .dark .sticky-liquid-header {
-  background-color: rgba(18, 18, 22, 0.94);
-  backdrop-filter: blur(18px) saturate(185%);
-  -webkit-backdrop-filter: blur(18px) saturate(185%);
+  background-color: rgba(18, 18, 22, 0.985);
+  backdrop-filter: blur(24px) saturate(185%);
+  -webkit-backdrop-filter: blur(24px) saturate(185%);
   border-bottom: 1px solid rgba(255, 255, 255, 0.10);
   box-shadow: 0 14px 40px -10px rgba(0, 0, 0, 0.85);
 }

@@ -3361,7 +3361,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                     {textEffectsPresence.shouldRender && (
                       <div
                         className={cn(
-                          "absolute bottom-full mb-2.5 right-0 w-[264px] rounded-[20px] bg-[#16161b]/95 backdrop-blur-3xl border border-white/15 shadow-[0_24px_64px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.18)] p-2.5 z-50 text-white",
+                          "absolute bottom-full mb-2.5 right-0 w-[284px] rounded-[20px] bg-[#16161b]/95 backdrop-blur-3xl border border-white/15 shadow-[0_24px_64px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.18)] p-2.5 z-50 text-white",
                           textEffectsPresence.isExiting ? "apple-popover-close-br" : "apple-popover-br"
                         )}
                       >
@@ -3381,8 +3381,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                             </div>
                             {textEffects.shadowEnabled && (
                               <div className="flex flex-col gap-2 pt-2 border-t border-white/10">
-                                <div className="flex items-center justify-between">
-                                  <span className="text-white/60">Độ nhòe:</span>
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-white/60 whitespace-nowrap">Độ nhòe:</span>
                                   <input
                                     type="range"
                                     aria-label="Độ nhòe bóng chữ"
@@ -3396,8 +3396,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                                   />
                                   <span className="font-mono text-white/80 w-6 text-right tabular-nums">{textEffects.shadowBlur || 4}</span>
                                 </div>
-                                <div className="flex items-center justify-between">
-                                  <span className="text-white/60">Khoảng cách:</span>
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-white/60 whitespace-nowrap">Khoảng cách:</span>
                                   <input
                                     type="range"
                                     aria-label="Khoảng cách bóng chữ"
@@ -3411,8 +3411,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                                   />
                                   <span className="font-mono text-white/80 w-6 text-right tabular-nums">{textEffects.shadowOffset || 2}</span>
                                 </div>
-                                <div className="flex items-center justify-between">
-                                  <span className="text-white/60">Góc đổ (°):</span>
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-white/60 whitespace-nowrap">Góc đổ (°):</span>
                                   <input
                                     type="range"
                                     aria-label="Góc đổ bóng chữ"
