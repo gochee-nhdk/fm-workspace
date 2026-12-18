@@ -13,8 +13,43 @@ export interface StoredAttachment {
   createdAt: string;
 }
 
-// In-memory URL cache for instantaneous zero-latency preview & download
+// Bounded LRU object URL cache for zero-latency preview without unbounded memory growth
+const MAX_OBJECT_URL_CACHE_SIZE = 100;
 const objectUrlCache = new Map<string, string>();
+
+function getCachedObjectUrl(id: string): string | undefined {
+  const url = objectUrlCache.get(id);
+  if (!url) return undefined;
+  // Refresh LRU recency
+  objectUrlCache.delete(id);
+  objectUrlCache.set(id, url);
+  return url;
+}
+
+function setCachedObjectUrl(id: string, url: string): void {
+  if (!url) return;
+  if (objectUrlCache.has(id)) {
+    const prev = objectUrlCache.get(id);
+    if (prev && prev !== url) {
+      try {
+        URL.revokeObjectURL(prev);
+      } catch (_) {}
+    }
+    objectUrlCache.delete(id);
+  }
+  while (objectUrlCache.size >= MAX_OBJECT_URL_CACHE_SIZE) {
+    const oldestKey = objectUrlCache.keys().next().value;
+    if (!oldestKey) break;
+    const oldestUrl = objectUrlCache.get(oldestKey);
+    objectUrlCache.delete(oldestKey);
+    if (oldestUrl) {
+      try {
+        URL.revokeObjectURL(oldestUrl);
+      } catch (_) {}
+    }
+  }
+  objectUrlCache.set(id, url);
+}
 
 /**
  * Computes SHA-256 checksum for a Blob or File using Web Crypto API.
@@ -47,12 +82,12 @@ export const attachmentService = {
 
       if (duplicate) {
         // Reuse the existing attachment record to avoid duplicate blob storage
-        let bUrl = objectUrlCache.get(duplicate.id);
+        let bUrl = getCachedObjectUrl(duplicate.id);
         if (!bUrl) {
           try {
             const rawBlob = duplicate.blob || file;
             bUrl = URL.createObjectURL(rawBlob);
-            objectUrlCache.set(duplicate.id, bUrl);
+            setCachedObjectUrl(duplicate.id, bUrl);
           } catch (_) {}
         }
 
@@ -85,7 +120,7 @@ export const attachmentService = {
     let bUrl = '';
     try {
       bUrl = URL.createObjectURL(file);
-      objectUrlCache.set(id, bUrl);
+      setCachedObjectUrl(id, bUrl);
     } catch (_) {}
 
     return {
@@ -139,10 +174,10 @@ export const attachmentService = {
       const res = await this.getAttachmentBlob(id);
       if (!res) return null;
 
-      let cachedUrl = objectUrlCache.get(id);
+      let cachedUrl = getCachedObjectUrl(id);
       if (!cachedUrl) {
         cachedUrl = URL.createObjectURL(res.blob);
-        objectUrlCache.set(id, cachedUrl);
+        setCachedObjectUrl(id, cachedUrl);
       }
       return {
         blob: res.blob,
@@ -158,13 +193,15 @@ export const attachmentService = {
   },
 
   /**
-   * Directly triggers download for an attachment
+   * Directly triggers download for an attachment using an isolated temporary blob URL
+   * so the shared `objectUrlCache` entry is NEVER prematurely revoked (fixes Use-After-Revoke).
    */
   async downloadAttachment(id: string, fallbackName?: string): Promise<void> {
-    const att = await this.getAttachment(id);
+    const att = await this.getAttachmentBlob(id);
     if (!att) return;
+    const tempUrl = URL.createObjectURL(att.blob);
     const a = document.createElement('a');
-    a.href = att.url;
+    a.href = tempUrl;
     a.download = fallbackName || att.name || 'tep_tin';
     document.body.appendChild(a);
     a.click();
@@ -172,8 +209,29 @@ export const attachmentService = {
       if (document.body.contains(a)) {
         document.body.removeChild(a);
       }
-      URL.revokeObjectURL(att.url);
+      try {
+        URL.revokeObjectURL(tempUrl);
+      } catch (_) {}
     }, 1000);
+  },
+
+  /**
+   * Revoke and clear all cached object URLs (used during full local wipe / teardown).
+   */
+  revokeAllObjectUrls(): void {
+    for (const url of objectUrlCache.values()) {
+      try {
+        URL.revokeObjectURL(url);
+      } catch (_) {}
+    }
+    objectUrlCache.clear();
+  },
+
+  /**
+   * Expose cache size for diagnostics & regression tests.
+   */
+  getCachedUrlForTesting(id: string): string | undefined {
+    return objectUrlCache.get(id);
   },
 
   /**
@@ -182,7 +240,9 @@ export const attachmentService = {
   async deleteAttachment(id: string): Promise<boolean> {
     const cachedUrl = objectUrlCache.get(id);
     if (cachedUrl) {
-      URL.revokeObjectURL(cachedUrl);
+      try {
+        URL.revokeObjectURL(cachedUrl);
+      } catch (_) {}
       objectUrlCache.delete(id);
     }
     try {

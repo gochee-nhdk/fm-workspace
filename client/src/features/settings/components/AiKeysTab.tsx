@@ -12,13 +12,13 @@ import {
 } from '@/components/ui/AppleIcon';
 import {
   getGeminiKeysPool,
-  setStoredGeminiKey,
   addGeminiKey,
   updateGeminiKey,
   deleteGeminiKey,
   setPrimaryKey,
   type GeminiKeyItem,
 } from '@/services/writingToolsService';
+import { VAULT_UNLOCKED_EVENT, VAULT_LOCKED_EVENT } from '@/services/localSecretVault';
 import {
   probePoolItemRealtime,
   probeAllKeysRealtime,
@@ -75,6 +75,8 @@ export const AiKeysTab: React.FC = React.memo(() => {
       setNowTick(Date.now());
     };
     window.addEventListener(API_KEY_HEALTH_EVENT, syncFromStorage);
+    window.addEventListener(VAULT_UNLOCKED_EVENT, syncFromStorage);
+    window.addEventListener(VAULT_LOCKED_EVENT, syncFromStorage);
     window.addEventListener('storage', syncFromStorage);
 
     // Tick relative timestamps every 15s
@@ -89,6 +91,8 @@ export const AiKeysTab: React.FC = React.memo(() => {
 
     return () => {
       window.removeEventListener(API_KEY_HEALTH_EVENT, syncFromStorage);
+      window.removeEventListener(VAULT_UNLOCKED_EVENT, syncFromStorage);
+      window.removeEventListener(VAULT_LOCKED_EVENT, syncFromStorage);
       window.removeEventListener('storage', syncFromStorage);
       window.clearInterval(clockTimer);
       window.clearInterval(rescanTimer);
@@ -109,7 +113,6 @@ export const AiKeysTab: React.FC = React.memo(() => {
     setIsAddingKey(true);
     try {
       const newItem = addGeminiKey(key);
-      setStoredGeminiKey(key);
       setGeminiKeys(getGeminiKeysPool());
       setNewKeyInput('');
       toast.success(`Đã thêm ${newItem.name} — Đang kiểm tra trạng thái thực tế...`);

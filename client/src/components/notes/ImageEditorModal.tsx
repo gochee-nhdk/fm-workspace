@@ -47,9 +47,12 @@ import {
   measureTextBox,
   measureInlineTextAutoWidth,
   isHitResizeHandle as checkHitResizeHandle,
+  isHitTextRightResizeHandle as checkHitTextRightResizeHandle,
   isHitTextCloseBtn as checkHitTextCloseBtn,
   isHitTextMoveHandle as checkHitTextMoveHandle,
   findAnnotationAt as locateAnnotationAt,
+  renderDragBackdropCanvas,
+  renderFastDragFrame,
   renderEditorCanvas,
 } from './image-editor/canvasHelpers';
 import { ImageEditorHeader } from './image-editor/ImageEditorHeader';
@@ -169,11 +172,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
 
   // Selected annotation for moving / dragging / resizing in 'select' / 'text' mode
   const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null);
-  const [isDraggingSelected, setIsDraggingSelected] = useState<boolean>(false);
-  const [isResizingText, setIsResizingText] = useState<boolean>(false);
-  const dragStartPointRef = useRef<Point | null>(null);
-  const dragOriginalAnnotationRef = useRef<Annotation | null>(null);
-  const hasDraggedRef = useRef<boolean>(false);
+  const dragBackdropCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const canvasDragCleanupRef = useRef<(() => void) | null>(null);
 
   // Active drawing interaction
   const [isDrawing, setIsDrawing] = useState<boolean>(false);
@@ -181,7 +181,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
   const shapeStartRef = useRef<Point | null>(null);
   const activeAnnotationRef = useRef<Annotation | null>(null);
 
-  // In-image inline direct text editing state
+  // In-image inline direct text editing state (text value lives in DOM/ref while typing = 0 React re-renders per keystroke)
   const [activeInlineText, setActiveInlineText] = useState<{
     id?: string;
     type: 'text';
@@ -191,14 +191,33 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     isFixedWidth: boolean;
     text: string;
   } | null>(null);
+  const activeInlineTextRef = useRef(activeInlineText);
+  activeInlineTextRef.current = activeInlineText;
+  const annotationsRef = useRef(annotations);
+  annotationsRef.current = annotations;
   const [isInlineColorOpen, setIsInlineColorOpen] = useState<boolean>(false);
   const inlineColorRef = useRef<HTMLDivElement>(null);
   const inlineBoxContainerRef = useRef<HTMLDivElement>(null);
+  const inlineToolbarRef = useRef<HTMLDivElement>(null);
   const inlineFrameRef = useRef<HTMLDivElement>(null);
+  const inlineFontSizeBadgeRef = useRef<HTMLSpanElement>(null);
   const inlineTextValueRef = useRef<string>('');
   const isInlineComposingRef = useRef<boolean>(false);
-  const liveDragAnnotationRef = useRef<Annotation | null>(null);
-  const canvasDragRafRef = useRef<number>(0);
+  const lastInlineFrameWidthRef = useRef<number | null>(null);
+  const inlineDragCleanupRef = useRef<(() => void) | null>(null);
+  const displayScaleRef = useRef<number>(1);
+  const textStyleRef = useRef({
+    fontSize: selectedFontSize,
+    fontFamily: selectedFontFamily,
+    isBold,
+    isItalic,
+  });
+  textStyleRef.current = {
+    fontSize: selectedFontSize,
+    fontFamily: selectedFontFamily,
+    isBold,
+    isItalic,
+  };
 
   // Apple Liquid Glass popover spring enter/exit lifecycle
   const inlineColorPresence = useAnimatedPresence(
@@ -209,15 +228,6 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
   const colorPickerPresence = useAnimatedPresence(isColorPickerOpen, motionTokens.duration.hover);
   const fontDropdownPresence = useAnimatedPresence(isFontDropdownOpen, motionTokens.duration.hover);
   const textEffectsPresence = useAnimatedPresence(isTextEffectsOpen, motionTokens.duration.hover);
-  const [inlineDragMode, setInlineDragMode] = useState<'move' | 'resize-x' | 'resize-xy' | null>(null);
-  const inlineDragStartRef = useRef<{
-    clientX: number;
-    clientY: number;
-    canvasX: number;
-    canvasY: number;
-    width: number;
-    fontSize: number;
-  } | null>(null);
 
   // Loaded Image state
   const [imgLoaded, setImgLoaded] = useState<boolean>(false);
@@ -267,19 +277,23 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     };
   }, [shouldRender]);
 
-  const isDirty =
-    annotations.length > 0 ||
-    rotation !== 0 ||
-    hasCropped ||
-    Boolean(activeInlineText?.text.trim());
-
   const handleRequestClose = useCallback(() => {
-    if (isDirty) {
+    const liveInlineText =
+      inlineTextareaRef.current?.value ??
+      inlineTextValueRef.current ??
+      activeInlineTextRef.current?.text ??
+      '';
+    const hasUnsavedChanges =
+      annotations.length > 0 ||
+      rotation !== 0 ||
+      hasCropped ||
+      Boolean(activeInlineTextRef.current && liveInlineText.trim());
+    if (hasUnsavedChanges) {
       setConfirmDiscardOpen(true);
     } else {
       onClose();
     }
-  }, [isDirty, onClose]);
+  }, [annotations.length, rotation, hasCropped, onClose]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -370,8 +384,15 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     setHistory([]);
     setHistoryIndex(0);
     setRotation(0);
+    inlineDragCleanupRef.current?.();
+    inlineDragCleanupRef.current = null;
+    canvasDragCleanupRef.current?.();
+    canvasDragCleanupRef.current = null;
     setActiveInlineText(null);
     setIsInlineColorOpen(false);
+    inlineTextValueRef.current = '';
+    isInlineComposingRef.current = false;
+    lastInlineFrameWidthRef.current = null;
     setSelectedAnnotationId(null);
     setCropBox(null);
     liveCropBoxRef.current = null;
@@ -406,6 +427,16 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     img.src = image.url;
   }, [isOpen, image.url]);
 
+  // Cleanup any active imperative drag listeners on unmount or modal close
+  useEffect(() => {
+    return () => {
+      inlineDragCleanupRef.current?.();
+      inlineDragCleanupRef.current = null;
+      canvasDragCleanupRef.current?.();
+      canvasDragCleanupRef.current = null;
+    };
+  }, []);
+
   // Auto-grow inline textarea height to exact DOM scrollHeight so long/wrapped text is NEVER clipped
   const syncInlineTextareaHeight = useCallback(() => {
     const el = inlineTextareaRef.current;
@@ -414,164 +445,73 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     el.style.height = `${el.scrollHeight}px`;
   }, []);
 
+  // Direct DOM width + height sync while typing/composing (ZERO React re-renders per keystroke!)
+  const syncInlineBoxDimensions = useCallback(
+    (overrideText?: string) => {
+      const inline = activeInlineTextRef.current;
+      if (!inline) return;
+      const val =
+        overrideText ?? inlineTextareaRef.current?.value ?? inlineTextValueRef.current ?? inline.text;
+
+      if (!inline.isFixedWidth && inlineFrameRef.current && canvasRef.current) {
+        const { w: logicalW } = getCanvasLogicalSize(canvasRef.current);
+        const scale = displayScaleRef.current;
+        if (logicalW > 0 && scale > 0) {
+          const maxAvailW = Math.max(MIN_TEXT_BOX_WIDTH, logicalW - inline.canvasX - 12);
+          const autoCanvasW = measureInlineTextAutoWidth(
+            canvasRef.current,
+            val,
+            textStyleRef.current,
+            maxAvailW
+          );
+          const frameOuterW =
+            Math.round((Math.max(MIN_TEXT_BOX_WIDTH * scale, autoCanvasW * scale) + 23) * 10) / 10;
+          if (lastInlineFrameWidthRef.current !== frameOuterW) {
+            inlineFrameRef.current.style.width = `${frameOuterW}px`;
+            lastInlineFrameWidthRef.current = frameOuterW;
+          }
+        }
+      }
+
+      syncInlineTextareaHeight();
+    },
+    [syncInlineTextareaHeight]
+  );
+
   // Focus inline textarea when newly opened & initialize uncontrolled IME value ref
   const activeInlineTextIdKey = activeInlineText ? `${activeInlineText.id || 'new'}` : null;
   useEffect(() => {
     if (activeInlineTextIdKey && inlineTextareaRef.current) {
-      inlineTextValueRef.current = activeInlineText?.text ?? '';
+      const initText = activeInlineTextRef.current?.text ?? '';
+      inlineTextValueRef.current = initText;
       isInlineComposingRef.current = false;
-      inlineTextareaRef.current.focus();
-      syncInlineTextareaHeight();
+      lastInlineFrameWidthRef.current = null;
+      const el = inlineTextareaRef.current;
+      el.focus({ preventScroll: true });
+      const endPos = el.value.length;
+      el.setSelectionRange(endPos, endPos);
+      syncInlineBoxDimensions(initText);
     }
-  }, [activeInlineTextIdKey, syncInlineTextareaHeight]);
+  }, [activeInlineTextIdKey, syncInlineBoxDimensions]);
 
-  // Keep textarea height in sync whenever width, font size, style, stage size, or text changes
+  // Keep textarea box dimensions in sync whenever width, typography, or stage size changes
   useEffect(() => {
-    if (activeInlineText) {
-      syncInlineTextareaHeight();
+    if (activeInlineTextIdKey) {
+      lastInlineFrameWidthRef.current = null;
+      syncInlineBoxDimensions();
     }
   }, [
-    activeInlineText?.text,
+    activeInlineTextIdKey,
     activeInlineText?.width,
+    activeInlineText?.isFixedWidth,
     selectedFontSize,
     selectedFontFamily,
     isBold,
     isItalic,
     stageSize.w,
     stageSize.h,
-    syncInlineTextareaHeight,
+    syncInlineBoxDimensions,
   ]);
-
-  // Global pointer tracking for zero-lag 120fps GPU inline text box drag-to-move & circular resize handles
-  useEffect(() => {
-    if (!inlineDragMode) return;
-    const start = inlineDragStartRef.current;
-    const canvas = canvasRef.current;
-    if (!start || !canvas) return;
-
-    // Cache layout metrics ONCE at drag start (eliminates layout thrashing on every mousemove)
-    const rect = canvas.getBoundingClientRect();
-    const { w: logicalW, h: logicalH } = getCanvasLogicalSize(canvas);
-    if (!rect.width || !rect.height || !logicalW || !logicalH) return;
-    const scaleX = logicalW / rect.width;
-    const scaleY = logicalH / rect.height;
-    const invScaleX = rect.width / logicalW;
-    const invScaleY = rect.height / logicalH;
-
-    let rafId = 0;
-    let latestClientX = start.clientX;
-    let latestClientY = start.clientY;
-    let finalCanvasX = start.canvasX;
-    let finalCanvasY = start.canvasY;
-    let finalWidth = start.width;
-    let finalFontSize = start.fontSize;
-    let hasMoved = false;
-
-    const flushFrame = () => {
-      rafId = 0;
-      const dxCanvas = (latestClientX - start.clientX) * scaleX;
-      const dyCanvas = (latestClientY - start.clientY) * scaleY;
-
-      if (inlineDragMode === 'move') {
-        const nextX = Math.max(0, Math.min(logicalW - 40, start.canvasX + dxCanvas));
-        const nextY = Math.max(0, Math.min(logicalH - 24, start.canvasY + dyCanvas));
-        finalCanvasX = nextX;
-        finalCanvasY = nextY;
-        const clampedDxScreen = (nextX - start.canvasX) * invScaleX;
-        const clampedDyScreen = (nextY - start.canvasY) * invScaleY;
-        if (inlineBoxContainerRef.current) {
-          inlineBoxContainerRef.current.style.transform = `translate3d(${clampedDxScreen}px, ${clampedDyScreen}px, 0)`;
-        }
-      } else if (inlineDragMode === 'resize-x') {
-        const nextW = Math.max(
-          MIN_TEXT_BOX_WIDTH,
-          Math.min(logicalW - start.canvasX, Math.round(start.width + dxCanvas))
-        );
-        finalWidth = nextW;
-        if (inlineFrameRef.current) {
-          inlineFrameRef.current.style.width = `${Math.max(MIN_TEXT_BOX_WIDTH * invScaleX, nextW * invScaleX) + 20}px`;
-        }
-        syncInlineTextareaHeight();
-      } else if (inlineDragMode === 'resize-xy') {
-        const nextW = Math.max(
-          MIN_TEXT_BOX_WIDTH,
-          Math.min(logicalW - start.canvasX, Math.round(start.width + dxCanvas))
-        );
-        const nextFont = Math.min(80, Math.max(10, Math.round(start.fontSize + dyCanvas * 0.2)));
-        finalWidth = nextW;
-        finalFontSize = nextFont;
-        if (inlineFrameRef.current) {
-          inlineFrameRef.current.style.width = `${Math.max(MIN_TEXT_BOX_WIDTH * invScaleX, nextW * invScaleX) + 20}px`;
-        }
-        if (inlineTextareaRef.current) {
-          inlineTextareaRef.current.style.fontSize = `${Math.max(8, nextFont * invScaleX)}px`;
-        }
-        syncInlineTextareaHeight();
-      }
-    };
-
-    const scheduleMove = (clientX: number, clientY: number) => {
-      hasMoved = true;
-      latestClientX = clientX;
-      latestClientY = clientY;
-      if (!rafId) {
-        rafId = requestAnimationFrame(flushFrame);
-      }
-    };
-
-    const onMouseMove = (e: MouseEvent) => scheduleMove(e.clientX, e.clientY);
-    const onTouchMove = (e: TouchEvent) => {
-      if (e.touches[0]) scheduleMove(e.touches[0].clientX, e.touches[0].clientY);
-    };
-    const onEnd = () => {
-      if (rafId) {
-        cancelAnimationFrame(rafId);
-        rafId = 0;
-        flushFrame();
-      }
-      if (inlineDragMode === 'move') {
-        if (inlineBoxContainerRef.current) {
-          inlineBoxContainerRef.current.style.transform = '';
-        }
-        if (hasMoved) {
-          const committedX = finalCanvasX;
-          const committedY = finalCanvasY;
-          setActiveInlineText((prev) =>
-            prev ? { ...prev, canvasX: committedX, canvasY: committedY } : null
-          );
-        }
-      } else if (inlineDragMode === 'resize-x' && hasMoved) {
-        const committedW = finalWidth;
-        setActiveInlineText((prev) =>
-          prev ? { ...prev, width: committedW, isFixedWidth: true } : null
-        );
-      } else if (inlineDragMode === 'resize-xy' && hasMoved) {
-        const committedW = finalWidth;
-        const committedFont = finalFontSize;
-        setActiveInlineText((prev) =>
-          prev ? { ...prev, width: committedW, isFixedWidth: true } : null
-        );
-        setSelectedFontSize(committedFont);
-      }
-      setInlineDragMode(null);
-      inlineDragStartRef.current = null;
-    };
-
-    window.addEventListener('mousemove', onMouseMove, { passive: true });
-    window.addEventListener('mouseup', onEnd);
-    window.addEventListener('touchmove', onTouchMove, { passive: true });
-    window.addEventListener('touchend', onEnd);
-    return () => {
-      if (rafId) cancelAnimationFrame(rafId);
-      if (inlineBoxContainerRef.current) {
-        inlineBoxContainerRef.current.style.transform = '';
-      }
-      window.removeEventListener('mousemove', onMouseMove);
-      window.removeEventListener('mouseup', onEnd);
-      window.removeEventListener('touchmove', onTouchMove);
-      window.removeEventListener('touchend', onEnd);
-    };
-  }, [inlineDragMode]);
 
   // Handle undo/redo state management (full snapshot history including crops)
   const pushSnapshot = useCallback(
@@ -601,8 +541,13 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
 
   const applySnapshot = useCallback((snap: EditorSnapshot) => {
     setSelectedAnnotationId(null);
+    inlineDragCleanupRef.current?.();
+    inlineDragCleanupRef.current = null;
     setActiveInlineText(null);
     setIsInlineColorOpen(false);
+    inlineTextValueRef.current = '';
+    isInlineComposingRef.current = false;
+    lastInlineFrameWidthRef.current = null;
     setCropBox(null);
     liveCropBoxRef.current = null;
     setCropAspectRatio(null);
@@ -661,7 +606,9 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     // Commit any active inline text cleanly before rotating coordinates
     let baseAnnotations = annotations;
     if (activeInlineText) {
-      const trimmed = activeInlineText.text.trim();
+      const rawInline =
+        inlineTextareaRef.current?.value ?? inlineTextValueRef.current ?? activeInlineText.text;
+      const trimmed = rawInline.trim();
       if (trimmed) {
         const committedText: TextAnnotation = {
           id:
@@ -690,8 +637,13 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
       } else if (activeInlineText.id) {
         baseAnnotations = annotations.filter((a) => a.id !== activeInlineText.id);
       }
+      inlineDragCleanupRef.current?.();
+      inlineDragCleanupRef.current = null;
       setActiveInlineText(null);
       setIsInlineColorOpen(false);
+      inlineTextValueRef.current = '';
+      isInlineComposingRef.current = false;
+      lastInlineFrameWidthRef.current = null;
     }
 
     const rotatedAnnotations = rotateAnnotations90CW(baseAnnotations, oldH);
@@ -753,8 +705,13 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
       setHistoryIndex(0);
       setRotation(0);
       setHasCropped(false);
+      inlineDragCleanupRef.current?.();
+      inlineDragCleanupRef.current = null;
       setActiveInlineText(null);
       setIsInlineColorOpen(false);
+      inlineTextValueRef.current = '';
+      isInlineComposingRef.current = false;
+      lastInlineFrameWidthRef.current = null;
       setSelectedAnnotationId(null);
       setCropBox(null);
       liveCropBoxRef.current = null;
@@ -777,8 +734,13 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
 
   const handleEnterCropMode = useCallback(() => {
     setSelectedAnnotationId(null);
+    inlineDragCleanupRef.current?.();
+    inlineDragCleanupRef.current = null;
     setActiveInlineText(null);
     setIsInlineColorOpen(false);
+    inlineTextValueRef.current = '';
+    isInlineComposingRef.current = false;
+    lastInlineFrameWidthRef.current = null;
     setCropAspectRatio(null);
     setActiveTool('crop');
     const { w, h } = getRotatedCanvasSize(naturalSize, rotation);
@@ -970,40 +932,224 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     }
   };
 
+  // Instant zero-React-render imperative PointerEvent engine for 120fps inline text box move & resize
   const startInlineDrag = (
-    e: React.MouseEvent | React.TouchEvent,
+    e: React.PointerEvent,
     mode: 'move' | 'resize-x' | 'resize-xy'
   ) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
     e.stopPropagation();
-    if (!('touches' in e)) e.preventDefault();
-    if (!activeInlineText) return;
-    const clientX = 'touches' in e ? e.touches[0]?.clientX ?? 0 : e.clientX;
-    const clientY = 'touches' in e ? e.touches[0]?.clientY ?? 0 : e.clientY;
-    const { w: curCanvasW } = getRotatedCanvasSize(naturalSize, rotation);
-    const maxAvailW = Math.max(MIN_TEXT_BOX_WIDTH, curCanvasW - activeInlineText.canvasX - 12);
-    const currentWidth =
-      activeInlineText.isFixedWidth && activeInlineText.width
-        ? activeInlineText.width
-        : measureInlineTextAutoWidth(
-            canvasRef.current,
-            activeInlineText.text,
-            {
-              fontSize: selectedFontSize,
-              fontFamily: selectedFontFamily,
-              isBold,
-              isItalic,
-            },
-            maxAvailW
-          );
-    setInlineDragMode(mode);
-    inlineDragStartRef.current = {
-      clientX,
-      clientY,
-      canvasX: activeInlineText.canvasX,
-      canvasY: activeInlineText.canvasY,
-      width: currentWidth,
-      fontSize: selectedFontSize,
+    e.preventDefault();
+
+    const inline = activeInlineTextRef.current;
+    const canvas = canvasRef.current;
+    if (!inline || !canvas) return;
+
+    // Clean up any prior unfinished drag session
+    inlineDragCleanupRef.current?.();
+    inlineDragCleanupRef.current = null;
+
+    // Cache all layout metrics ONCE at pointerdown (0 forced reflows during drag)
+    const rect = canvas.getBoundingClientRect();
+    const { w: logicalW, h: logicalH } = getCanvasLogicalSize(canvas);
+    if (!rect.width || !rect.height || !logicalW || !logicalH) return;
+
+    const scaleX = logicalW / rect.width;
+    const scaleY = logicalH / rect.height;
+    const invScaleX = rect.width / logicalW;
+    const invScaleY = rect.height / logicalH;
+
+    const startClientX = e.clientX;
+    const startClientY = e.clientY;
+    const startCanvasX = inline.canvasX;
+    const startCanvasY = inline.canvasY;
+    const startFontSize = textStyleRef.current.fontSize;
+    const liveText =
+      inlineTextareaRef.current?.value ?? inlineTextValueRef.current ?? inline.text;
+
+    const maxAvailW = Math.max(MIN_TEXT_BOX_WIDTH, logicalW - startCanvasX - 12);
+    const startWidth =
+      inline.isFixedWidth && inline.width
+        ? inline.width
+        : measureInlineTextAutoWidth(canvas, liveText, textStyleRef.current, maxAvailW);
+
+    const frameHeightCanvas = Math.max(
+      24,
+      ((inlineFrameRef.current?.offsetHeight ?? 40) - 15) * scaleY
+    );
+
+    let rafId = 0;
+    let latestClientX = startClientX;
+    let latestClientY = startClientY;
+    let finalCanvasX = startCanvasX;
+    let finalCanvasY = startCanvasY;
+    let finalWidth = startWidth;
+    let finalFontSize = startFontSize;
+    let hasMoved = false;
+    let toolbarHidden = false;
+
+    const activeCursor =
+      mode === 'move' ? 'grabbing' : mode === 'resize-x' ? 'ew-resize' : 'nwse-resize';
+
+    const enterActiveDragVisuals = () => {
+      if (toolbarHidden) return;
+      toolbarHidden = true;
+      document.body.style.cursor = activeCursor;
+      setIsInlineColorOpen(false);
+      // Fade out floating toolbar during motion: eliminates expensive backdrop-blur re-blurring on every frame
+      if (inlineToolbarRef.current) {
+        inlineToolbarRef.current.style.opacity = '0';
+        inlineToolbarRef.current.style.pointerEvents = 'none';
+        inlineToolbarRef.current.style.transform = 'scale(0.96)';
+      }
+      if (inlineFrameRef.current) {
+        inlineFrameRef.current.style.boxShadow =
+          '0 0 0 1px rgba(255,255,255,0.8), 0 8px 24px rgba(0,122,255,0.28)';
+      }
     };
+
+    const flushFrame = () => {
+      rafId = 0;
+      const dxScreenRaw = latestClientX - startClientX;
+      const dyScreenRaw = latestClientY - startClientY;
+      if (!hasMoved && Math.hypot(dxScreenRaw, dyScreenRaw) > 2) {
+        hasMoved = true;
+        enterActiveDragVisuals();
+      }
+      if (!hasMoved) return;
+
+      const dxCanvas = dxScreenRaw * scaleX;
+      const dyCanvas = dyScreenRaw * scaleY;
+
+      if (mode === 'move') {
+        const maxCanvasX = Math.max(0, logicalW - Math.min(startWidth, 80));
+        const maxCanvasY = Math.max(0, logicalH - Math.min(frameHeightCanvas, 32));
+        const nextX = Math.max(0, Math.min(maxCanvasX, startCanvasX + dxCanvas));
+        const nextY = Math.max(0, Math.min(maxCanvasY, startCanvasY + dyCanvas));
+        finalCanvasX = nextX;
+        finalCanvasY = nextY;
+        const clampedDxScreen = (nextX - startCanvasX) * invScaleX;
+        const clampedDyScreen = (nextY - startCanvasY) * invScaleY;
+        if (inlineBoxContainerRef.current) {
+          inlineBoxContainerRef.current.style.transform = `translate3d(${clampedDxScreen}px, ${clampedDyScreen}px, 0)`;
+        }
+      } else if (mode === 'resize-x') {
+        const nextW = Math.max(
+          MIN_TEXT_BOX_WIDTH,
+          Math.min(logicalW - startCanvasX, Math.round(startWidth + dxCanvas))
+        );
+        finalWidth = nextW;
+        if (inlineFrameRef.current) {
+          const nextFrameW = Math.max(MIN_TEXT_BOX_WIDTH * invScaleX, nextW * invScaleX) + 23;
+          inlineFrameRef.current.style.width = `${nextFrameW}px`;
+          lastInlineFrameWidthRef.current = nextFrameW;
+        }
+        syncInlineTextareaHeight();
+      } else if (mode === 'resize-xy') {
+        const nextW = Math.max(
+          MIN_TEXT_BOX_WIDTH,
+          Math.min(logicalW - startCanvasX, Math.round(startWidth + dxCanvas))
+        );
+        const nextFont = Math.min(80, Math.max(10, Math.round(startFontSize + dyCanvas * 0.22)));
+        finalWidth = nextW;
+        finalFontSize = nextFont;
+        if (inlineFrameRef.current) {
+          const nextFrameW = Math.max(MIN_TEXT_BOX_WIDTH * invScaleX, nextW * invScaleX) + 23;
+          inlineFrameRef.current.style.width = `${nextFrameW}px`;
+          lastInlineFrameWidthRef.current = nextFrameW;
+        }
+        if (inlineTextareaRef.current) {
+          inlineTextareaRef.current.style.fontSize = `${Math.max(8, nextFont * invScaleX)}px`;
+        }
+        if (inlineFontSizeBadgeRef.current) {
+          inlineFontSizeBadgeRef.current.textContent = `${nextFont}px`;
+        }
+        syncInlineTextareaHeight();
+      }
+    };
+
+    const onPointerMove = (ev: PointerEvent) => {
+      latestClientX = ev.clientX;
+      latestClientY = ev.clientY;
+      if (!rafId) {
+        rafId = requestAnimationFrame(flushFrame);
+      }
+    };
+
+    const cleanup = () => {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      document.body.style.cursor = '';
+      if (inlineToolbarRef.current) {
+        inlineToolbarRef.current.style.opacity = '';
+        inlineToolbarRef.current.style.pointerEvents = '';
+        inlineToolbarRef.current.style.transform = '';
+      }
+      if (inlineFrameRef.current) {
+        inlineFrameRef.current.style.boxShadow = '';
+      }
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerEnd);
+      window.removeEventListener('pointercancel', onPointerEnd);
+      if (inlineDragCleanupRef.current === cleanup) {
+        inlineDragCleanupRef.current = null;
+      }
+    };
+
+    const onPointerEnd = () => {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+        flushFrame();
+      }
+
+      if (mode === 'move') {
+        if (inlineBoxContainerRef.current) {
+          // Commit final left/top and clear transform atomically BEFORE React re-renders (0 snap-back flicker)
+          if (hasMoved) {
+            inlineBoxContainerRef.current.style.left = `${finalCanvasX * invScaleX - 11.5}px`;
+            inlineBoxContainerRef.current.style.top = `${finalCanvasY * invScaleY - 7.5}px`;
+          }
+          inlineBoxContainerRef.current.style.transform = '';
+        }
+        cleanup();
+        if (hasMoved) {
+          const committedX = finalCanvasX;
+          const committedY = finalCanvasY;
+          setActiveInlineText((prev) =>
+            prev ? { ...prev, canvasX: committedX, canvasY: committedY } : null
+          );
+        }
+      } else if (mode === 'resize-x') {
+        cleanup();
+        if (hasMoved) {
+          const committedW = finalWidth;
+          setActiveInlineText((prev) =>
+            prev ? { ...prev, width: committedW, isFixedWidth: true } : null
+          );
+        }
+      } else if (mode === 'resize-xy') {
+        cleanup();
+        if (hasMoved) {
+          const committedW = finalWidth;
+          const committedFont = finalFontSize;
+          setActiveInlineText((prev) =>
+            prev ? { ...prev, width: committedW, isFixedWidth: true } : null
+          );
+          setSelectedFontSize(committedFont);
+        }
+      }
+
+      // Restore caret inside textarea so user can continue typing immediately after dragging
+      inlineTextareaRef.current?.focus({ preventScroll: true });
+    };
+
+    inlineDragCleanupRef.current = cleanup;
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    window.addEventListener('pointerup', onPointerEnd);
+    window.addEventListener('pointercancel', onPointerEnd);
   };
 
   // Convert mouse/touch event coordinates into canvas natural image coordinates
@@ -1026,23 +1172,11 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     };
   };
 
-  // Convert canvas coords to viewport screen pixels (for inline textarea overlay positioning)
-  const getScreenCoords = (canvasPt: Point): { x: number; y: number } | null => {
-    const canvas = canvasRef.current;
-    if (!canvas) return null;
-    const rect = canvas.getBoundingClientRect();
-    const { w: logicalW, h: logicalH } = getCanvasLogicalSize(canvas);
-    if (!logicalW || !logicalH) return null;
-    const scaleX = rect.width / logicalW;
-    const scaleY = rect.height / logicalH;
-    return {
-      x: rect.left + canvasPt.x * scaleX,
-      y: rect.top + canvasPt.y * scaleY,
-    };
-  };
-
   const isHitResizeHandle = (pt: Point, t: TextAnnotation): boolean =>
     checkHitResizeHandle(canvasRef.current, pt, t);
+
+  const isHitTextRightResizeHandle = (pt: Point, t: TextAnnotation): boolean =>
+    checkHitTextRightResizeHandle(canvasRef.current, pt, t);
 
   const isHitTextCloseBtn = (pt: Point, t: TextAnnotation): boolean =>
     checkHitTextCloseBtn(canvasRef.current, pt, t);
@@ -1052,6 +1186,197 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
 
   const findAnnotationAt = (pt: Point): Annotation | null =>
     locateAnnotationAt(canvasRef.current, annotations, pt);
+
+  // Instant 120fps Offscreen-Cached Canvas Drag & Resize (Window-tracked, zero re-renders per frame!)
+  const startCanvasAnnotationDrag = (
+    e: React.MouseEvent | React.TouchEvent,
+    target: Annotation,
+    mode: 'move' | 'resize-x' | 'resize-xy'
+  ) => {
+    const canvas = canvasRef.current;
+    const img = imageElementRef.current;
+    if (!canvas || !img) return;
+
+    canvasDragCleanupRef.current?.();
+    canvasDragCleanupRef.current = null;
+
+    const rect = canvas.getBoundingClientRect();
+    const { w: logicalW, h: logicalH } = getCanvasLogicalSize(canvas);
+    if (!rect.width || !rect.height || !logicalW || !logicalH) return;
+
+    const scaleX = logicalW / rect.width;
+    const scaleY = logicalH / rect.height;
+    const invScale = scaleX;
+
+    const startClientX = 'touches' in e ? e.touches[0]?.clientX ?? 0 : e.clientX;
+    const startClientY = 'touches' in e ? e.touches[0]?.clientY ?? 0 : e.clientY;
+
+    // Lazily pre-render static scene (base image + all non-dragged annotations) on first actual drag motion
+    // so simple clicks & double-clicks incur ZERO offscreen canvas allocation or draw overhead
+    let backdropCanvas: HTMLCanvasElement | null = null;
+    let backingScale = 1;
+
+    // For text resize, ensure starting width is resolved from actual rendered width
+    let origTarget: Annotation = target;
+    if ((mode === 'resize-x' || mode === 'resize-xy') && target.type === 'text') {
+      const textAnn = target as TextAnnotation;
+      const ctx = canvas.getContext('2d');
+      const measuredW = ctx
+        ? measureTextBox(ctx, textAnn).textW
+        : textAnn.width || MIN_TEXT_BOX_WIDTH;
+      origTarget = { ...textAnn, width: textAnn.width ?? measuredW };
+    }
+
+    const activeCursor =
+      mode === 'move' ? 'grabbing' : mode === 'resize-x' ? 'ew-resize' : 'nwse-resize';
+
+    let rafId = 0;
+    let latestClientX = startClientX;
+    let latestClientY = startClientY;
+    let hasMoved = false;
+    let latestAnnotation: Annotation = origTarget;
+
+    const computeNextAnnotation = (): Annotation => {
+      const dx = (latestClientX - startClientX) * scaleX;
+      const dy = (latestClientY - startClientY) * scaleY;
+
+      if (mode === 'resize-x' && origTarget.type === 'text') {
+        const orig = origTarget as TextAnnotation;
+        const nextW = Math.max(
+          MIN_TEXT_BOX_WIDTH,
+          Math.min(logicalW - orig.x, Math.round((orig.width || MIN_TEXT_BOX_WIDTH) + dx))
+        );
+        return { ...orig, width: nextW };
+      }
+
+      if (mode === 'resize-xy' && origTarget.type === 'text') {
+        const orig = origTarget as TextAnnotation;
+        const nextW = Math.max(
+          MIN_TEXT_BOX_WIDTH,
+          Math.min(logicalW - orig.x, Math.round((orig.width || MIN_TEXT_BOX_WIDTH) + dx))
+        );
+        const nextFont = Math.min(80, Math.max(10, Math.round(orig.fontSize + dy * 0.2)));
+        return { ...orig, width: nextW, fontSize: nextFont };
+      }
+
+      if (origTarget.type === 'pen' || origTarget.type === 'highlighter') {
+        const pOrig = origTarget as PathAnnotation;
+        return {
+          ...pOrig,
+          points: pOrig.points.map((p) => ({ x: p.x + dx, y: p.y + dy })),
+        };
+      }
+      if (origTarget.type === 'rect' || origTarget.type === 'arrow') {
+        const sOrig = origTarget as ShapeAnnotation;
+        return {
+          ...sOrig,
+          startX: sOrig.startX + dx,
+          startY: sOrig.startY + dy,
+          endX: sOrig.endX + dx,
+          endY: sOrig.endY + dy,
+        };
+      }
+      const tOrig = origTarget as TextAnnotation;
+      return {
+        ...tOrig,
+        x: Math.max(0, Math.min(logicalW - 32, tOrig.x + dx)),
+        y: Math.max(0, Math.min(logicalH - 20, tOrig.y + dy)),
+      };
+    };
+
+    const flushFrame = () => {
+      rafId = 0;
+      if (
+        !hasMoved &&
+        Math.hypot(latestClientX - startClientX, latestClientY - startClientY) > 1.5
+      ) {
+        hasMoved = true;
+        document.body.style.cursor = activeCursor;
+        canvas.style.cursor = activeCursor;
+        if (!dragBackdropCanvasRef.current) {
+          dragBackdropCanvasRef.current = document.createElement('canvas');
+        }
+        backdropCanvas = dragBackdropCanvasRef.current;
+        const meta = renderDragBackdropCanvas({
+          backdropCanvas,
+          img,
+          naturalSize,
+          rotation,
+          annotations: annotationsRef.current,
+          hiddenAnnotationId: target.id,
+        });
+        backingScale = meta.backingScale;
+      }
+      if (!hasMoved || !backdropCanvas) return;
+      latestAnnotation = computeNextAnnotation();
+      renderFastDragFrame({
+        canvas,
+        backdropCanvas,
+        backingScale,
+        invScale,
+        activeAnnotation: latestAnnotation,
+        selectedAnnotationId: origTarget.id,
+      });
+    };
+
+    const schedule = (clientX: number, clientY: number) => {
+      latestClientX = clientX;
+      latestClientY = clientY;
+      if (!rafId) {
+        rafId = requestAnimationFrame(flushFrame);
+      }
+    };
+
+    const onMouseMove = (ev: MouseEvent) => schedule(ev.clientX, ev.clientY);
+    const onTouchMove = (ev: TouchEvent) => {
+      if (ev.touches[0]) schedule(ev.touches[0].clientX, ev.touches[0].clientY);
+    };
+
+    const cleanup = () => {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      document.body.style.cursor = '';
+      if (canvasRef.current && canvasRef.current.style.cursor === activeCursor) {
+        canvasRef.current.style.cursor = '';
+      }
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onEnd);
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('touchend', onEnd);
+      window.removeEventListener('touchcancel', onEnd);
+      if (canvasDragCleanupRef.current === cleanup) {
+        canvasDragCleanupRef.current = null;
+      }
+    };
+
+    const onEnd = () => {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+        flushFrame();
+      }
+      cleanup();
+      if (hasMoved) {
+        const committed = latestAnnotation;
+        const next = annotationsRef.current.map((item) =>
+          item.id === committed.id ? committed : item
+        );
+        pushState(next);
+        if (mode === 'resize-xy' && committed.type === 'text') {
+          setSelectedFontSize((committed as TextAnnotation).fontSize);
+        }
+      }
+    };
+
+    canvasDragCleanupRef.current = cleanup;
+    window.addEventListener('mousemove', onMouseMove, { passive: true });
+    window.addEventListener('mouseup', onEnd);
+    window.addEventListener('touchmove', onTouchMove, { passive: true });
+    window.addEventListener('touchend', onEnd);
+    window.addEventListener('touchcancel', onEnd);
+  };
 
   // Erase annotation at coordinate
   const eraseAt = (pt: Point) => {
@@ -1079,7 +1404,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
 
     // ── SELECT / MOVE / RESIZE MODE (and direct interaction with existing text in Text mode) ──
     if (activeTool === 'select' || activeTool === 'text') {
-      // Check if clicking close button or resize handle of an already selected text
+      // Check if clicking close button, move handle, or resize handles of an already selected text
       if (selectedAnnotationId) {
         const selected = annotations.find((a) => a.id === selectedAnnotationId);
         if (selected && selected.type === 'text' && isHitTextCloseBtn(pt, selected as TextAnnotation)) {
@@ -1091,24 +1416,21 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
         }
 
         if (selected && selected.type === 'text' && isHitTextMoveHandle(pt, selected as TextAnnotation)) {
-          setIsDraggingSelected(true);
-          hasDraggedRef.current = false;
-          dragStartPointRef.current = pt;
-          dragOriginalAnnotationRef.current = JSON.parse(JSON.stringify(selected));
+          startCanvasAnnotationDrag(e, selected, 'move');
           return;
         }
 
         if (selected && selected.type === 'text' && isHitResizeHandle(pt, selected as TextAnnotation)) {
-          const textAnn = selected as TextAnnotation;
-          const ctx = canvasRef.current?.getContext('2d');
-          const measuredW = ctx ? measureTextBox(ctx, textAnn).textW : textAnn.width || MIN_TEXT_BOX_WIDTH;
-          setIsResizingText(true);
-          hasDraggedRef.current = false;
-          dragStartPointRef.current = pt;
-          dragOriginalAnnotationRef.current = {
-            ...JSON.parse(JSON.stringify(textAnn)),
-            width: textAnn.width ?? measuredW,
-          };
+          startCanvasAnnotationDrag(e, selected, 'resize-xy');
+          return;
+        }
+
+        if (
+          selected &&
+          selected.type === 'text' &&
+          isHitTextRightResizeHandle(pt, selected as TextAnnotation)
+        ) {
+          startCanvasAnnotationDrag(e, selected, 'resize-x');
           return;
         }
       }
@@ -1125,10 +1447,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
             setCustomHexInput(hit.color);
             setSelectedStrokeWidth(hit.strokeWidth);
           }
-          setIsDraggingSelected(true);
-          hasDraggedRef.current = false;
-          dragStartPointRef.current = pt;
-          dragOriginalAnnotationRef.current = JSON.parse(JSON.stringify(hit));
+          startCanvasAnnotationDrag(e, hit, 'move');
         } else {
           setSelectedAnnotationId(null);
         }
@@ -1141,10 +1460,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
       if (hit && hit.type === 'text') {
         setSelectedAnnotationId(hit.id);
         syncTextToolbarFromAnnotation(hit as TextAnnotation);
-        setIsDraggingSelected(true);
-        hasDraggedRef.current = false;
-        dragStartPointRef.current = pt;
-        dragOriginalAnnotationRef.current = JSON.parse(JSON.stringify(hit));
+        startCanvasAnnotationDrag(e, hit, 'move');
         return;
       }
 
@@ -1156,6 +1472,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
 
       // Otherwise create a new direct inline text box at clicked point (auto-fit width)
       setIsInlineColorOpen(false);
+      inlineTextValueRef.current = '';
       setActiveInlineText({
         type: 'text',
         canvasX: pt.x,
@@ -1205,94 +1522,48 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     }
   };
 
-  // Pointer Move (Drawing update / Move selected / Resize Text / Continuous Eraser)
+  // Pointer Move (Drawing update / Hover cursor feedback / Continuous Eraser; dragging is handled by imperative window listeners)
   const handlePointerMove = (e: React.MouseEvent | React.TouchEvent) => {
     if (activeTool === 'crop') return;
-    const pt = getCanvasCoords(e);
-    if (!pt) return;
+    if (canvasDragCleanupRef.current) return;
 
-    // ── RESIZE SELECTED TEXT (Zero-React-Render 120fps Canvas Resize) ──
-    if (
-      (activeTool === 'select' || activeTool === 'text') &&
-      isResizingText &&
-      dragStartPointRef.current &&
-      dragOriginalAnnotationRef.current
-    ) {
-      const orig = dragOriginalAnnotationRef.current as TextAnnotation;
-      const dx = pt.x - dragStartPointRef.current.x;
-      const dy = pt.y - dragStartPointRef.current.y;
-      if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
-        hasDraggedRef.current = true;
-      }
-      const newWidth = Math.max(MIN_TEXT_BOX_WIDTH, Math.round((orig.width || MIN_TEXT_BOX_WIDTH) + dx));
-      const newFontSize = Math.min(80, Math.max(12, Math.round(orig.fontSize + dy * 0.15)));
-
-      liveDragAnnotationRef.current = {
-        ...orig,
-        width: newWidth,
-        fontSize: newFontSize,
-      };
-      if (!canvasDragRafRef.current) {
-        canvasDragRafRef.current = requestAnimationFrame(() => {
-          canvasDragRafRef.current = 0;
-          if (liveDragAnnotationRef.current) {
-            renderCanvas(liveDragAnnotationRef.current, orig.id);
+    // Lightweight zero-rerender hover cursor feedback over selected text handles & existing annotations
+    if (!isDrawing && !('touches' in e) && (activeTool === 'select' || activeTool === 'text')) {
+      const canvas = canvasRef.current;
+      const pt = getCanvasCoords(e);
+      if (canvas && pt) {
+        let nextCursor = activeTool === 'text' ? 'text' : 'default';
+        if (selectedAnnotationId) {
+          const selected = annotations.find((a) => a.id === selectedAnnotationId);
+          if (selected && selected.type === 'text') {
+            const t = selected as TextAnnotation;
+            if (isHitTextCloseBtn(pt, t)) {
+              nextCursor = 'pointer';
+            } else if (isHitResizeHandle(pt, t)) {
+              nextCursor = 'nwse-resize';
+            } else if (isHitTextRightResizeHandle(pt, t)) {
+              nextCursor = 'ew-resize';
+            } else if (isHitTextMoveHandle(pt, t)) {
+              nextCursor = 'grab';
+            }
           }
-        });
-      }
-      return;
-    }
-
-    // ── MOVE SELECTED ANNOTATION (Zero-React-Render 120fps Canvas Drag) ──
-    if (
-      (activeTool === 'select' || activeTool === 'text') &&
-      isDraggingSelected &&
-      dragStartPointRef.current &&
-      dragOriginalAnnotationRef.current
-    ) {
-      const dx = pt.x - dragStartPointRef.current.x;
-      const dy = pt.y - dragStartPointRef.current.y;
-      if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
-        hasDraggedRef.current = true;
-      }
-      const orig = dragOriginalAnnotationRef.current;
-
-      if (orig.type === 'pen' || orig.type === 'highlighter') {
-        const pOrig = orig as PathAnnotation;
-        liveDragAnnotationRef.current = {
-          ...pOrig,
-          points: pOrig.points.map((p) => ({ x: p.x + dx, y: p.y + dy })),
-        };
-      } else if (orig.type === 'rect' || orig.type === 'arrow') {
-        const sOrig = orig as ShapeAnnotation;
-        liveDragAnnotationRef.current = {
-          ...sOrig,
-          startX: sOrig.startX + dx,
-          startY: sOrig.startY + dy,
-          endX: sOrig.endX + dx,
-          endY: sOrig.endY + dy,
-        };
-      } else if (orig.type === 'text') {
-        const tOrig = orig as TextAnnotation;
-        liveDragAnnotationRef.current = {
-          ...tOrig,
-          x: tOrig.x + dx,
-          y: tOrig.y + dy,
-        };
-      }
-
-      if (!canvasDragRafRef.current) {
-        canvasDragRafRef.current = requestAnimationFrame(() => {
-          canvasDragRafRef.current = 0;
-          if (liveDragAnnotationRef.current) {
-            renderCanvas(liveDragAnnotationRef.current, orig.id);
+        }
+        if (nextCursor === 'default' || nextCursor === 'text') {
+          const hit = findAnnotationAt(pt);
+          if (hit && (activeTool === 'select' || hit.type === 'text')) {
+            nextCursor = 'grab';
           }
-        });
+        }
+        if (canvas.style.cursor !== nextCursor) {
+          canvas.style.cursor = nextCursor;
+        }
       }
       return;
     }
 
     if (!isDrawing) return;
+    const pt = getCanvasCoords(e);
+    if (!pt) return;
 
     if (activeTool === 'eraser') {
       eraseAt(pt);
@@ -1315,50 +1586,10 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     }
   };
 
-  // Pointer Up (Commit drawn shape/path or finish dragging/resizing)
+  // Pointer Up (Commit drawn shape/path)
   const handlePointerUp = () => {
     if (activeTool === 'crop') return;
-    // ── FINISH RESIZING TEXT ──
-    if (isResizingText) {
-      if (canvasDragRafRef.current) {
-        cancelAnimationFrame(canvasDragRafRef.current);
-        canvasDragRafRef.current = 0;
-      }
-      const committed = liveDragAnnotationRef.current;
-      liveDragAnnotationRef.current = null;
-      setIsResizingText(false);
-      dragStartPointRef.current = null;
-      dragOriginalAnnotationRef.current = null;
-      if (hasDraggedRef.current && committed) {
-        hasDraggedRef.current = false;
-        const next = annotations.map((item) => (item.id === committed.id ? committed : item));
-        pushState(next);
-      } else {
-        hasDraggedRef.current = false;
-      }
-      return;
-    }
-
-    // ── FINISH DRAGGING IN SELECT / TEXT MODE ──
-    if (isDraggingSelected) {
-      if (canvasDragRafRef.current) {
-        cancelAnimationFrame(canvasDragRafRef.current);
-        canvasDragRafRef.current = 0;
-      }
-      const committed = liveDragAnnotationRef.current;
-      liveDragAnnotationRef.current = null;
-      setIsDraggingSelected(false);
-      dragStartPointRef.current = null;
-      dragOriginalAnnotationRef.current = null;
-      if (hasDraggedRef.current && committed) {
-        hasDraggedRef.current = false;
-        const next = annotations.map((item) => (item.id === committed.id ? committed : item));
-        pushState(next);
-      } else {
-        hasDraggedRef.current = false;
-      }
-      return;
-    }
+    if (canvasDragCleanupRef.current) return;
 
     if (!isDrawing) return;
     setIsDrawing(false);
@@ -1398,6 +1629,9 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
       syncTextToolbarFromAnnotation(t);
       setSelectedAnnotationId(null);
       setIsInlineColorOpen(false);
+      inlineTextValueRef.current = t.text;
+      isInlineComposingRef.current = false;
+      lastInlineFrameWidthRef.current = null;
       setActiveInlineText({
         id: t.id,
         type: 'text',
@@ -1454,6 +1688,9 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     setSelectedAnnotationId(null);
     setActiveInlineText(null);
     setIsInlineColorOpen(false);
+    inlineTextValueRef.current = '';
+    isInlineComposingRef.current = false;
+    lastInlineFrameWidthRef.current = null;
     return { created, nextAnnotations };
   };
 
@@ -1462,7 +1699,23 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     if (!shouldRender || isExiting) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      const isTyping = document.activeElement?.tagName === 'TEXTAREA' || document.activeElement?.tagName === 'INPUT';
+      // Never intercept keys during active IME / Vietnamese Telex / VNI composition
+      if (e.isComposing || e.keyCode === 229 || isInlineComposingRef.current) {
+        return;
+      }
+
+      const activeEl = document.activeElement as HTMLElement | null;
+      const targetEl = e.target as HTMLElement | null;
+      const isEditableEl = (el: HTMLElement | null) =>
+        Boolean(
+          el &&
+            (el.tagName === 'TEXTAREA' ||
+              el.tagName === 'INPUT' ||
+              el.tagName === 'SELECT' ||
+              el.isContentEditable)
+        );
+      const isTyping =
+        isEditableEl(activeEl) || isEditableEl(targetEl) || Boolean(activeInlineTextRef.current);
 
       if (e.key === 'Escape') {
         if (confirmDiscardOpen || confirmClearOpen) {
@@ -1470,7 +1723,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
         }
         e.preventDefault();
         e.stopPropagation();
-        if (activeInlineText) {
+        if (activeInlineTextRef.current) {
           if (isInlineColorOpen) {
             setIsInlineColorOpen(false);
           } else {
@@ -1753,14 +2006,21 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     };
   })();
 
-  // Compute screen position of active inline text directly on top of image
-  const inlineScreenPos = activeInlineText ? getScreenCoords({ x: activeInlineText.canvasX, y: activeInlineText.canvasY }) : null;
+  // Clear imperative hover cursor on canvas whenever switching away from select/text modes
+  useEffect(() => {
+    if (activeTool !== 'select' && activeTool !== 'text' && canvasRef.current) {
+      canvasRef.current.style.cursor = '';
+    }
+  }, [activeTool]);
+
+  // Compute exact 1:1 canvas scale factor (used by both render and zero-rerender DOM dimension sync)
   const canvasScale =
     displaySize && rotatedCanvasSize.w > 0
       ? displaySize.w / rotatedCanvasSize.w
       : canvasRef.current && naturalSize.w > 0
-      ? canvasRef.current.getBoundingClientRect().width / canvasRef.current.width
+      ? canvasRef.current.getBoundingClientRect().width / Math.max(1, getCanvasLogicalSize(canvasRef.current).w)
       : 1;
+  displayScaleRef.current = canvasScale;
 
   // Dynamic slider track fill percentages for Apple-style compact sliders
   const strokeSliderPct = Math.round(((selectedStrokeWidth - 1) / (40 - 1)) * 100);
@@ -1831,24 +2091,12 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
         className="flex-1 w-full relative z-20 isolate flex items-center justify-center overflow-hidden p-4 sm:p-7 touch-none"
         style={{
           cursor:
-            activeTool === 'select'
-              ? isResizingText
-                ? 'nwse-resize'
-                : isDraggingSelected
-                ? 'grabbing'
-                : 'default'
-              : activeTool === 'crop'
+            activeTool === 'select' || activeTool === 'crop' || activeTool === 'text'
               ? 'default'
               : activeTool === 'pen' || activeTool === 'highlighter'
               ? 'crosshair'
               : activeTool === 'eraser'
               ? 'cell'
-              : activeTool === 'text'
-              ? isResizingText
-                ? 'nwse-resize'
-                : isDraggingSelected
-                ? 'grabbing'
-                : 'default'
               : 'crosshair',
         }}
       >
@@ -1885,14 +2133,27 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
             />
           )}
 
-          {/* Direct In-Image Inline Textarea Editor — Apple Liquid Glass Floating Toolbar + Minimal #007AFF Selection Frame */}
-          {activeInlineText && inlineScreenPos && (() => {
-            // Flip toolbar below text box when near the top header so both toolbar + upward color popover have clear room
-            const flipToolbarBelow = inlineScreenPos.y < 175;
-            const alignToolbarRight =
-              typeof window !== 'undefined' && inlineScreenPos.x + 300 > window.innerWidth;
-            const alignInlineColorRight =
-              typeof window !== 'undefined' && inlineScreenPos.x + 260 > window.innerWidth;
+          {/* Direct In-Image Inline Textarea Editor — 1:1 Canvas-Aligned, 120fps GPU Drag & Zero-Rerender IME */}
+          {activeInlineText && displaySize && (() => {
+            const inlineLeft = activeInlineText.canvasX * canvasScale - 11.5;
+            const inlineTop = activeInlineText.canvasY * canvasScale - 7.5;
+            const liveText = inlineTextareaRef.current
+              ? inlineTextareaRef.current.value
+              : inlineTextValueRef.current;
+
+            // Compute available stage margins so toolbar & color popover never clip off-screen
+            const stageMarginTop =
+              stageSize.h > 0 ? Math.max(16, (stageSize.h - displaySize.h) / 2 + 20) : 64;
+            const stageMarginRight =
+              stageSize.w > 0 ? Math.max(16, (stageSize.w - displaySize.w) / 2 + 16) : 32;
+            const spaceAbove = stageMarginTop + inlineTop;
+            const spaceToRight = stageMarginRight + (displaySize.w - inlineLeft);
+
+            const flipToolbarBelow = spaceAbove < 104;
+            const openColorPopoverBelow = flipToolbarBelow || spaceAbove < 172;
+            const alignToolbarRight = spaceToRight < 316;
+            const alignInlineColorRight = spaceToRight < 268;
+
             const computedFontSizePx = Math.max(8, selectedFontSize * canvasScale);
             const maxAvailCanvasW = Math.max(
               MIN_TEXT_BOX_WIDTH,
@@ -1903,7 +2164,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                 ? Math.max(MIN_TEXT_BOX_WIDTH, activeInlineText.width)
                 : measureInlineTextAutoWidth(
                     canvasRef.current,
-                    activeInlineText.text,
+                    liveText,
                     {
                       fontSize: selectedFontSize,
                       fontFamily: selectedFontFamily,
@@ -1927,7 +2188,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                 })()
               : undefined;
 
-            const inlinePopoverAnimClass = flipToolbarBelow
+            const inlinePopoverAnimClass = openColorPopoverBelow
               ? alignInlineColorRight
                 ? inlineColorPresence.isExiting
                   ? 'apple-popover-close-tr'
@@ -1943,21 +2204,44 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
               ? 'apple-popover-close-bl'
               : 'apple-popover-bl';
 
+            const keepTextareaFocus = (e: React.MouseEvent) => {
+              e.preventDefault();
+            };
+
             const toolbarEl = (
               <div
+                ref={inlineToolbarRef}
                 className={cn(
-                  'absolute z-30 flex items-center gap-1 px-1.5 py-1 rounded-full bg-[#16161b]/95 backdrop-blur-2xl border border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] text-white w-max antialiased',
+                  'absolute z-30 flex items-center gap-1 h-9 px-1.5 rounded-full bg-[#18181e]/94 backdrop-blur-xl border border-white/15 shadow-[0_10px_28px_rgba(0,0,0,0.42),inset_0_1px_0_rgba(255,255,255,0.16)] text-white w-max antialiased transition-[opacity,transform] duration-150 ease-out origin-bottom',
                   alignToolbarRight ? 'right-0' : 'left-0',
-                  flipToolbarBelow ? 'top-full mt-2.5 apple-popover-tl' : 'bottom-full mb-2.5 apple-popover-bl'
+                  flipToolbarBelow
+                    ? 'top-full mt-3 origin-top apple-popover-tl'
+                    : 'bottom-full mb-3 origin-bottom apple-popover-bl'
                 )}
               >
-                {/* Color Swatch Trigger — popover always opens AWAY from the text box */}
+                {/* Integrated Toolbar Drag Grip — drag toolbar directly to move text box */}
                 <div
-                  ref={inlineColorRef}
-                  className="relative z-40 flex items-center pr-1.5 border-r border-white/12"
+                  onPointerDown={(e) => startInlineDrag(e, 'move')}
+                  title="Kéo để di chuyển hộp văn bản"
+                  className="h-7 px-1.5 rounded-full flex items-center justify-center cursor-grab active:cursor-grabbing text-white/45 hover:text-white/90 hover:bg-white/10 transition-colors touch-none"
                 >
+                  <div className="grid grid-cols-2 gap-[2.5px]">
+                    <span className="w-[2.2px] h-[2.2px] rounded-full bg-current" />
+                    <span className="w-[2.2px] h-[2.2px] rounded-full bg-current" />
+                    <span className="w-[2.2px] h-[2.2px] rounded-full bg-current" />
+                    <span className="w-[2.2px] h-[2.2px] rounded-full bg-current" />
+                    <span className="w-[2.2px] h-[2.2px] rounded-full bg-current" />
+                    <span className="w-[2.2px] h-[2.2px] rounded-full bg-current" />
+                  </div>
+                </div>
+
+                <span className="w-px h-4 bg-white/14 shrink-0" />
+
+                {/* Color Swatch Trigger — popover always opens in clear space away from text */}
+                <div ref={inlineColorRef} className="relative z-40 flex items-center">
                   <button
                     type="button"
+                    onMouseDown={keepTextareaFocus}
                     onClick={() => setIsInlineColorOpen((prev) => !prev)}
                     aria-label="Chọn màu chữ"
                     aria-expanded={isInlineColorOpen}
@@ -1965,11 +2249,11 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                     className={cn(
                       'w-7 h-7 rounded-full flex items-center justify-center hover:bg-white/12',
                       SPRING_ICON_BTN,
-                      isInlineColorOpen && 'bg-white/15 ring-1 ring-[#0A84FF]/60'
+                      isInlineColorOpen && 'bg-white/15 ring-1 ring-[#0A84FF]/70'
                     )}
                   >
                     <span
-                      className="w-4 h-4 rounded-full border border-white/35 shadow-[0_0_8px_rgba(0,0,0,0.35)] transition-transform duration-200 ease-spring"
+                      className="w-4 h-4 rounded-full border border-white/40 shadow-[0_1px_4px_rgba(0,0,0,0.4)] transition-transform duration-200 ease-spring"
                       style={{ backgroundColor: selectedColor }}
                     />
                   </button>
@@ -1977,8 +2261,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                   {inlineColorPresence.shouldRender && (
                     <div
                       className={cn(
-                        'absolute z-50 p-2 rounded-2xl bg-[#16161b]/96 backdrop-blur-3xl border border-white/15 shadow-[0_20px_50px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.16)] flex items-center gap-1.5 w-max',
-                        flipToolbarBelow ? 'top-full mt-2.5' : 'bottom-full mb-2.5',
+                        'absolute z-50 p-2 rounded-2xl bg-[#18181e]/96 backdrop-blur-2xl border border-white/15 shadow-[0_18px_46px_rgba(0,0,0,0.68),inset_0_1px_0_rgba(255,255,255,0.16)] flex items-center gap-1.5 w-max',
+                        openColorPopoverBelow ? 'top-full mt-2.5' : 'bottom-full mb-2.5',
                         alignInlineColorRight ? 'right-0' : 'left-0',
                         inlinePopoverAnimClass
                       )}
@@ -1989,6 +2273,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                           <button
                             key={col.hex}
                             type="button"
+                            onMouseDown={keepTextareaFocus}
                             onClick={() => {
                               handleColorChange(col.hex);
                               setIsInlineColorOpen(false);
@@ -2000,8 +2285,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                               'w-5 h-5 rounded-full border',
                               SPRING_SWATCH_BTN,
                               isActive
-                                ? 'scale-110 ring-2 ring-[#0A84FF] ring-offset-1 ring-offset-[#16161b] border-white/85 shadow-[0_0_10px_rgba(10,132,255,0.5)]'
-                                : 'border-white/25 hover:scale-110 hover:border-white/60'
+                                ? 'scale-110 ring-2 ring-[#0A84FF] ring-offset-1 ring-offset-[#18181e] border-white/90 shadow-[0_0_10px_rgba(10,132,255,0.5)]'
+                                : 'border-white/25 hover:scale-110 hover:border-white/65'
                             )}
                             style={{ backgroundColor: col.hex }}
                           />
@@ -2011,32 +2296,45 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                   )}
                 </div>
 
-                {/* Intuitive Font Size Stepper: [ − ] 24px [ + ] */}
-                <div className="flex items-center gap-0.5 pr-1.5 border-r border-white/12">
+                {/* Compact Font Size Stepper Pill: [ − 24px + ] (supports mouse wheel!) */}
+                <div
+                  onWheel={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    handleFontSizeChange(selectedFontSize + (e.deltaY < 0 ? 2 : -2));
+                  }}
+                  title="Cỡ chữ (nhấn −/+ hoặc cuộn chuột)"
+                  className="flex items-center h-7 px-0.5 rounded-full bg-white/[0.07] border border-white/[0.06]"
+                >
                   <button
                     type="button"
+                    onMouseDown={keepTextareaFocus}
                     onClick={() => handleFontSizeChange(selectedFontSize - 2)}
                     disabled={selectedFontSize <= 10}
                     aria-label="Giảm cỡ chữ"
                     title="Giảm cỡ chữ"
                     className={cn(
-                      'w-6 h-6 rounded-full flex items-center justify-center text-[14px] font-medium text-white/80 hover:text-white hover:bg-white/12 disabled:opacity-30 disabled:pointer-events-none',
+                      'w-6 h-6 rounded-full flex items-center justify-center text-[13.5px] font-medium text-white/80 hover:text-white hover:bg-white/12 disabled:opacity-30 disabled:pointer-events-none',
                       SPRING_ICON_BTN
                     )}
                   >
                     −
                   </button>
-                  <span className="min-w-[36px] text-center text-[11.5px] font-semibold tracking-[-0.01em] text-white/95 tabular-nums select-none">
+                  <span
+                    ref={inlineFontSizeBadgeRef}
+                    className="min-w-[34px] text-center text-[11px] font-semibold tracking-[-0.01em] text-white/95 tabular-nums select-none"
+                  >
                     {selectedFontSize}px
                   </span>
                   <button
                     type="button"
+                    onMouseDown={keepTextareaFocus}
                     onClick={() => handleFontSizeChange(selectedFontSize + 2)}
                     disabled={selectedFontSize >= 80}
                     aria-label="Tăng cỡ chữ"
                     title="Tăng cỡ chữ"
                     className={cn(
-                      'w-6 h-6 rounded-full flex items-center justify-center text-[14px] font-medium text-white/80 hover:text-white hover:bg-white/12 disabled:opacity-30 disabled:pointer-events-none',
+                      'w-6 h-6 rounded-full flex items-center justify-center text-[13.5px] font-medium text-white/80 hover:text-white hover:bg-white/12 disabled:opacity-30 disabled:pointer-events-none',
                       SPRING_ICON_BTN
                     )}
                   >
@@ -2044,87 +2342,91 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                   </button>
                 </div>
 
-                {/* Bold & Italic */}
-                <div className="flex items-center gap-1 pr-1.5 border-r border-white/12">
+                {/* Bold & Italic Segmented Pill */}
+                <div className="flex items-center h-7 p-0.5 rounded-full bg-white/[0.07] border border-white/[0.06] gap-0.5">
                   <button
                     type="button"
+                    onMouseDown={keepTextareaFocus}
                     onClick={handleToggleBold}
                     aria-label="In đậm"
                     aria-pressed={isBold}
                     title="In đậm (Bold)"
                     className={cn(
-                      'w-7 h-7 rounded-full flex items-center justify-center',
+                      'w-6 h-6 rounded-full flex items-center justify-center',
                       SPRING_ICON_BTN,
                       isBold
-                        ? 'bg-[#0A84FF]/25 text-[#60A5FA]'
+                        ? 'bg-[#0A84FF] text-white shadow-[0_1px_6px_rgba(10,132,255,0.45)]'
                         : 'text-white/65 hover:text-white hover:bg-white/10'
                     )}
                   >
-                    <SFBold size={12} />
+                    <SFBold size={11.5} />
                   </button>
                   <button
                     type="button"
+                    onMouseDown={keepTextareaFocus}
                     onClick={handleToggleItalic}
                     aria-label="In nghiêng"
                     aria-pressed={isItalic}
                     title="In nghiêng (Italic)"
                     className={cn(
-                      'w-7 h-7 rounded-full flex items-center justify-center',
+                      'w-6 h-6 rounded-full flex items-center justify-center',
                       SPRING_ICON_BTN,
                       isItalic
-                        ? 'bg-[#0A84FF]/25 text-[#60A5FA]'
+                        ? 'bg-[#0A84FF] text-white shadow-[0_1px_6px_rgba(10,132,255,0.45)]'
                         : 'text-white/65 hover:text-white hover:bg-white/10'
                     )}
                   >
-                    <SFItalic size={12} />
+                    <SFItalic size={11.5} />
                   </button>
                 </div>
 
                 {/* Alignment Toggle */}
-                <div className="flex items-center pr-1.5 border-r border-white/12">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleTextAlignChange(
-                        selectedTextAlign === 'left'
-                          ? 'center'
-                          : selectedTextAlign === 'center'
-                          ? 'right'
-                          : 'left'
-                      )
-                    }
-                    aria-label={
-                      selectedTextAlign === 'left'
-                        ? 'Căn lề trái'
-                        : selectedTextAlign === 'center'
-                        ? 'Căn giữa'
-                        : 'Căn lề phải'
-                    }
-                    title={
-                      selectedTextAlign === 'left'
-                        ? 'Căn lề trái (nhấn để chuyển)'
-                        : selectedTextAlign === 'center'
-                        ? 'Căn giữa (nhấn để chuyển)'
-                        : 'Căn lề phải (nhấn để chuyển)'
-                    }
-                    className={cn(
-                      'w-7 h-7 rounded-full flex items-center justify-center text-white/80 hover:text-white hover:bg-white/12',
-                      SPRING_ICON_BTN
-                    )}
-                  >
-                    {selectedTextAlign === 'center' ? (
-                      <SFTextAligncenter size={13} />
-                    ) : selectedTextAlign === 'right' ? (
-                      <SFTextAlignright size={13} />
-                    ) : (
-                      <SFTextAlignleft size={13} />
-                    )}
-                  </button>
-                </div>
-
-                {/* Delete / Cancel Button */}
                 <button
                   type="button"
+                  onMouseDown={keepTextareaFocus}
+                  onClick={() =>
+                    handleTextAlignChange(
+                      selectedTextAlign === 'left'
+                        ? 'center'
+                        : selectedTextAlign === 'center'
+                        ? 'right'
+                        : 'left'
+                    )
+                  }
+                  aria-label={
+                    selectedTextAlign === 'left'
+                      ? 'Căn lề trái'
+                      : selectedTextAlign === 'center'
+                      ? 'Căn giữa'
+                      : 'Căn lề phải'
+                  }
+                  title={
+                    selectedTextAlign === 'left'
+                      ? 'Căn lề trái (nhấn để chuyển)'
+                      : selectedTextAlign === 'center'
+                      ? 'Căn giữa (nhấn để chuyển)'
+                      : 'Căn lề phải (nhấn để chuyển)'
+                  }
+                  className={cn(
+                    'w-7 h-7 rounded-full flex items-center justify-center text-white/80 hover:text-white hover:bg-white/12',
+                    SPRING_ICON_BTN
+                  )}
+                >
+                  {selectedTextAlign === 'center' ? (
+                    <SFTextAligncenter size={12.5} />
+                  ) : selectedTextAlign === 'right' ? (
+                    <SFTextAlignright size={12.5} />
+                  ) : (
+                    <SFTextAlignleft size={12.5} />
+                  )}
+                </button>
+
+                <span className="w-px h-4 bg-white/14 shrink-0" />
+
+                {/* Single Clean Delete Button (no redundant colliding × corner button) */}
+                <button
+                  type="button"
+                  onMouseDown={keepTextareaFocus}
                   onClick={() => {
                     if (activeInlineText.id) {
                       const remaining = annotations.filter((a) => a.id !== activeInlineText.id);
@@ -2133,29 +2435,33 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                     setSelectedAnnotationId(null);
                     setActiveInlineText(null);
                     setIsInlineColorOpen(false);
+                    inlineTextValueRef.current = '';
+                    isInlineComposingRef.current = false;
+                    lastInlineFrameWidthRef.current = null;
                   }}
                   aria-label="Xóa hộp văn bản"
-                  title="Xóa hộp văn bản này"
+                  title="Xóa hộp văn bản"
                   className={cn(
                     'w-7 h-7 rounded-full flex items-center justify-center text-white/60 hover:text-[#FF453A] hover:bg-[#FF453A]/15',
                     SPRING_ICON_BTN
                   )}
                 >
-                  <SFTrash size={13} />
+                  <SFTrash size={12.5} />
                 </button>
 
-                {/* Crisp Apple Liquid Glass Circular Checkmark Icon Button */}
+                {/* Crisp Apple Liquid Glass Circular Checkmark Confirm Button */}
                 <button
                   type="button"
+                  onMouseDown={keepTextareaFocus}
                   onClick={commitActiveInlineText}
-                  aria-label="Xong"
-                  title="Xong"
+                  aria-label="Xong (Enter)"
+                  title="Hoàn tất (Enter)"
                   className={cn(
-                    'ml-0.5 w-7 h-7 rounded-full flex items-center justify-center bg-[#0A84FF] hover:bg-[#0071E3] text-white shadow-[0_3px_12px_rgba(10,132,255,0.45),inset_0_1px_0.5px_rgba(255,255,255,0.35)] hover:shadow-[0_4px_16px_rgba(10,132,255,0.58),inset_0_1px_0.5px_rgba(255,255,255,0.4)]',
+                    'w-7 h-7 rounded-full flex items-center justify-center bg-[#0A84FF] hover:bg-[#0071E3] text-white shadow-[0_2px_10px_rgba(10,132,255,0.48),inset_0_1px_0.5px_rgba(255,255,255,0.35)]',
                     SPRING_ICON_BTN
                   )}
                 >
-                  <SFCheckmark size={13} />
+                  <SFCheckmark size={12.5} />
                 </button>
               </div>
             );
@@ -2163,60 +2469,58 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
             return (
               <div
                 ref={inlineBoxContainerRef}
-                className="fixed z-50 select-none will-change-transform"
+                className="absolute z-50 select-none will-change-transform"
                 style={{
-                  left: inlineScreenPos.x - 10,
-                  top: inlineScreenPos.y - 6,
+                  left: inlineLeft,
+                  top: inlineTop,
                 }}
+                onMouseDown={(e) => e.stopPropagation()}
                 onClick={(e) => e.stopPropagation()}
               >
                 {toolbarEl}
 
-                {/* 100% Pure Transparent Interior + Crisp Apple Blue Border — 1:1 identical to Canvas Selected Mode */}
+                {/* 100% Pure Transparent Interior + Crisp High-Contrast Apple Blue Border */}
                 <div
                   ref={inlineFrameRef}
-                  style={{ width: boxScreenWidth + 20 }}
-                  className="relative z-10 rounded-[8px] border-[1.8px] border-[#007AFF] bg-transparent px-2.5 py-1.5"
+                  style={{ width: boxScreenWidth + 23 }}
+                  className="relative z-10 rounded-[8px] border-[1.5px] border-[#007AFF] bg-transparent px-2.5 py-1.5 shadow-[0_0_0_1px_rgba(255,255,255,0.68),0_2px_10px_rgba(0,122,255,0.16)]"
                 >
-                  {/* Dedicated LEFT-Side Apple Vertical Move Handle (14×26px with 6-dot grip) */}
+                  {/* Generous Invisible Perimeter Edge Drag Strips — grab ANY border edge to move smoothly */}
                   <div
-                    onMouseDown={(e) => startInlineDrag(e, 'move')}
-                    onTouchStart={(e) => startInlineDrag(e, 'move')}
+                    onPointerDown={(e) => startInlineDrag(e, 'move')}
+                    title="Kéo viền để di chuyển"
+                    className="absolute -top-[6px] left-1 right-2 h-[11px] cursor-grab active:cursor-grabbing z-10 touch-none"
+                  />
+                  <div
+                    onPointerDown={(e) => startInlineDrag(e, 'move')}
+                    title="Kéo viền để di chuyển"
+                    className="absolute -bottom-[6px] left-1 right-4 h-[11px] cursor-grab active:cursor-grabbing z-10 touch-none"
+                  />
+                  <div
+                    onPointerDown={(e) => startInlineDrag(e, 'move')}
+                    title="Kéo viền để di chuyển"
+                    className="absolute -left-[6px] top-1 bottom-1 w-[11px] cursor-grab active:cursor-grabbing z-10 touch-none"
+                  />
+
+                  {/* Ergonomic LEFT Move Handle (wide 28×40px hit zone wrapping sleek 13×26px glass pill) */}
+                  <div
+                    onPointerDown={(e) => startInlineDrag(e, 'move')}
                     title="Kéo để di chuyển hộp văn bản"
-                    className="absolute -left-[16px] top-1/2 -translate-y-1/2 w-[14px] h-[26px] rounded-[7px] bg-[#16161b]/92 hover:bg-[#007AFF] border border-white/28 flex items-center justify-center cursor-grab active:cursor-grabbing z-10 touch-none transition-[transform,background-color] duration-150 ease-spring hover:scale-105 active:scale-95"
+                    className="group absolute -left-[25px] top-1/2 -translate-y-1/2 w-[26px] h-[38px] flex items-center justify-center cursor-grab active:cursor-grabbing z-20 touch-none"
                   >
-                    <div className="grid grid-cols-2 gap-[2.5px]">
-                      <span className="w-[2.2px] h-[2.2px] rounded-full bg-white/90" />
-                      <span className="w-[2.2px] h-[2.2px] rounded-full bg-white/90" />
-                      <span className="w-[2.2px] h-[2.2px] rounded-full bg-white/90" />
-                      <span className="w-[2.2px] h-[2.2px] rounded-full bg-white/90" />
-                      <span className="w-[2.2px] h-[2.2px] rounded-full bg-white/90" />
-                      <span className="w-[2.2px] h-[2.2px] rounded-full bg-white/90" />
+                    <div className="w-[13px] h-[25px] rounded-full bg-[#18181e]/92 group-hover:bg-[#007AFF] border border-white/25 group-hover:border-white/50 shadow-[0_3px_10px_rgba(0,0,0,0.32)] flex items-center justify-center transition-[transform,background-color,border-color] duration-150 ease-spring group-hover:scale-105 group-active:scale-95">
+                      <div className="grid grid-cols-2 gap-[2.2px]">
+                        <span className="w-[2px] h-[2px] rounded-full bg-white/90" />
+                        <span className="w-[2px] h-[2px] rounded-full bg-white/90" />
+                        <span className="w-[2px] h-[2px] rounded-full bg-white/90" />
+                        <span className="w-[2px] h-[2px] rounded-full bg-white/90" />
+                        <span className="w-[2px] h-[2px] rounded-full bg-white/90" />
+                        <span className="w-[2px] h-[2px] rounded-full bg-white/90" />
+                      </div>
                     </div>
                   </div>
 
-                  {/* Top-Right Quick-Delete × Button (18px — 1:1 identical to Canvas) */}
-                  <button
-                    type="button"
-                    onMouseDown={(e) => e.stopPropagation()}
-                    onClick={() => {
-                      if (activeInlineText.id) {
-                        const remaining = annotations.filter((a) => a.id !== activeInlineText.id);
-                        pushState(remaining);
-                      }
-                      setSelectedAnnotationId(null);
-                      setActiveInlineText(null);
-                      setIsInlineColorOpen(false);
-                      toast.success('Đã xóa hộp chữ');
-                    }}
-                    aria-label="Xóa hộp chữ"
-                    title="Xóa hộp chữ"
-                    className="absolute -right-[9px] -top-[9px] w-[18px] h-[18px] rounded-full bg-[#16161b]/92 hover:bg-[#FF453A] border border-white/32 text-white flex items-center justify-center z-10 cursor-pointer transition-[transform,background-color] duration-150 ease-spring hover:scale-110 active:scale-90"
-                  >
-                    <SFXmark size={8.5} />
-                  </button>
-
-                  {/* Uncontrolled Auto-Growing WYSIWYG Textarea — 100% native Vietnamese Telex/VNI & dark-safe cursor */}
+                  {/* Uncontrolled Auto-Growing WYSIWYG Textarea — 0 React re-renders per keystroke, 100% native Vietnamese UniKey/EVKey/Telex/VNI safe */}
                   <textarea
                     key={activeInlineTextIdKey || 'new'}
                     ref={inlineTextareaRef}
@@ -2224,24 +2528,27 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                     onCompositionStart={() => {
                       isInlineComposingRef.current = true;
                     }}
+                    onCompositionUpdate={(e) => {
+                      const val = e.currentTarget.value;
+                      inlineTextValueRef.current = val;
+                      syncInlineBoxDimensions(val);
+                    }}
                     onCompositionEnd={(e) => {
                       isInlineComposingRef.current = false;
                       const val = e.currentTarget.value;
                       inlineTextValueRef.current = val;
-                      setActiveInlineText((prev) => (prev ? { ...prev, text: val } : null));
-                      syncInlineTextareaHeight();
+                      syncInlineBoxDimensions(val);
                     }}
                     onChange={(e) => {
                       const val = e.target.value;
                       inlineTextValueRef.current = val;
-                      syncInlineTextareaHeight();
-                      if (!isInlineComposingRef.current) {
-                        setActiveInlineText((prev) => (prev ? { ...prev, text: val } : null));
-                      }
+                      syncInlineBoxDimensions(val);
                     }}
                     placeholder="Nhập văn bản..."
                     rows={1}
                     spellCheck={false}
+                    autoCorrect="off"
+                    autoCapitalize="off"
                     style={{
                       color: selectedColor,
                       caretColor: '#007AFF',
@@ -2265,29 +2572,60 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                           ? `blur(${(textEffects.blurRadius || 0) * canvasScale}px)`
                           : undefined,
                     }}
-                    className="block w-full p-0 m-0 border-0 ring-0 focus:ring-0 focus:outline-none shadow-none bg-transparent resize-none placeholder:text-[#007AFF]/70 placeholder:font-medium overflow-hidden cursor-default"
+                    className="relative z-10 block w-full p-0 m-0 border-0 ring-0 focus:ring-0 focus:outline-none shadow-none bg-transparent resize-none placeholder:text-[#007AFF]/65 placeholder:font-medium overflow-hidden cursor-text select-text"
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !isInlineComposingRef.current) {
+                      // Always let IME composition keys pass untouched
+                      if (e.nativeEvent.isComposing || e.keyCode === 229 || isInlineComposingRef.current) {
+                        e.stopPropagation();
+                        return;
+                      }
+                      if (e.key === 'Enter' && !e.shiftKey) {
                         e.preventDefault();
+                        e.stopPropagation();
                         commitActiveInlineText();
-                      } else if (e.key === 'Escape') {
+                        return;
+                      }
+                      if (e.key === 'Escape') {
                         e.preventDefault();
+                        e.stopPropagation();
                         if (isInlineColorOpen) {
                           setIsInlineColorOpen(false);
                         } else {
                           commitActiveInlineText();
                         }
+                        return;
+                      }
+                      // Keep Ctrl/Cmd+S bubbling so user can save directly; isolate all other typing keys
+                      if (!((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's')) {
+                        e.stopPropagation();
                       }
                     }}
                   />
 
-                  {/* Bottom-Right Corner Resize Handle (12px — 1:1 identical to Canvas) */}
+                  {/* Right-Edge Width Resize Pill Handle (generous 18×28px hit zone; double-click resets to auto-fit) */}
                   <div
-                    onMouseDown={(e) => startInlineDrag(e, 'resize-xy')}
-                    onTouchStart={(e) => startInlineDrag(e, 'resize-xy')}
+                    onPointerDown={(e) => startInlineDrag(e, 'resize-x')}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      lastInlineFrameWidthRef.current = null;
+                      setActiveInlineText((prev) =>
+                        prev ? { ...prev, width: undefined, isFixedWidth: false } : null
+                      );
+                    }}
+                    title="Kéo để chỉnh chiều rộng khung (nhấp đúp để tự vừa chữ)"
+                    className="group absolute -right-[9px] top-1/2 -translate-y-1/2 w-[18px] h-[28px] flex items-center justify-center cursor-ew-resize z-20 touch-none"
+                  >
+                    <span className="w-[4.5px] h-[15px] rounded-full bg-white border-[1.5px] border-[#007AFF] shadow-[0_1px_4px_rgba(0,0,0,0.28)] transition-transform duration-150 ease-spring group-hover:scale-y-115 group-hover:scale-x-110 group-active:scale-95" />
+                  </div>
+
+                  {/* Bottom-Right Corner Scale Handle (generous 22×22px hit zone wrapping crisp 11px Apple knob) */}
+                  <div
+                    onPointerDown={(e) => startInlineDrag(e, 'resize-xy')}
                     title="Kéo góc để thay đổi chiều rộng và cỡ chữ"
-                    className="absolute -right-[6px] -bottom-[6px] w-3 h-3 rounded-full bg-white border-[2px] border-[#007AFF] cursor-nwse-resize z-10 touch-none transition-transform duration-150 ease-spring hover:scale-125 active:scale-95"
-                  />
+                    className="group absolute -right-[11px] -bottom-[11px] w-[22px] h-[22px] flex items-center justify-center cursor-nwse-resize z-30 touch-none"
+                  >
+                    <span className="w-[11px] h-[11px] rounded-full bg-white border-[2px] border-[#007AFF] shadow-[0_1px_5px_rgba(0,0,0,0.3)] transition-transform duration-150 ease-spring group-hover:scale-125 group-active:scale-95" />
+                  </div>
                 </div>
               </div>
             );
@@ -3023,7 +3361,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                     {textEffectsPresence.shouldRender && (
                       <div
                         className={cn(
-                          "absolute bottom-full mb-2.5 right-0 w-[264px] rounded-[20px] bg-[#16161b]/95 backdrop-blur-3xl border border-white/15 shadow-[0_24px_64px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.18)] p-2.5 z-50 text-white",
+                          "absolute bottom-full mb-2.5 right-0 w-[284px] rounded-[20px] bg-[#16161b]/95 backdrop-blur-3xl border border-white/15 shadow-[0_24px_64px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.18)] p-2.5 z-50 text-white",
                           textEffectsPresence.isExiting ? "apple-popover-close-br" : "apple-popover-br"
                         )}
                       >
@@ -3043,8 +3381,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                             </div>
                             {textEffects.shadowEnabled && (
                               <div className="flex flex-col gap-2 pt-2 border-t border-white/10">
-                                <div className="flex items-center justify-between">
-                                  <span className="text-white/60">Độ nhòe:</span>
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-white/60 whitespace-nowrap">Độ nhòe:</span>
                                   <input
                                     type="range"
                                     aria-label="Độ nhòe bóng chữ"
@@ -3058,8 +3396,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                                   />
                                   <span className="font-mono text-white/80 w-6 text-right tabular-nums">{textEffects.shadowBlur || 4}</span>
                                 </div>
-                                <div className="flex items-center justify-between">
-                                  <span className="text-white/60">Khoảng cách:</span>
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-white/60 whitespace-nowrap">Khoảng cách:</span>
                                   <input
                                     type="range"
                                     aria-label="Khoảng cách bóng chữ"
@@ -3073,8 +3411,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                                   />
                                   <span className="font-mono text-white/80 w-6 text-right tabular-nums">{textEffects.shadowOffset || 2}</span>
                                 </div>
-                                <div className="flex items-center justify-between">
-                                  <span className="text-white/60">Góc đổ (°):</span>
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-white/60 whitespace-nowrap">Góc đổ (°):</span>
                                   <input
                                     type="range"
                                     aria-label="Góc đổ bóng chữ"

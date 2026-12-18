@@ -173,8 +173,9 @@ export interface FMBackupFile {
 
 /** Options for export */
 export interface BackupExportOptions {
-  includeActivities?: boolean; // default: true
-  passphrase?: string;         // Optional: AES-GCM-256 encryption password
+  includeActivities?: boolean;       // default: true
+  includeAccountPasswords?: boolean; // default: true (requires passphrase when true)
+  passphrase?: string;               // Required when includeAccountPasswords is true; optional otherwise
 }
 
 /** Options for import */

@@ -13,11 +13,15 @@ import {
   SFSidebarLeft,
   SFSquareAndPencil,
 } from '@/components/ui/AppleIcon';
-import { CommandPalette } from '@/components/ui/command-palette';
 import { SFLock } from 'sf-symbols-lib';
-import { ExcelImportModal } from '@/components/excel/ExcelImportModal';
 import { QuickNoteFloatingButton } from '@/components/notes/QuickNoteFloatingButton';
 
+const CommandPalette = React.lazy(() =>
+  import('@/components/ui/command-palette').then((m) => ({ default: m.CommandPalette }))
+);
+const ExcelImportModal = React.lazy(() =>
+  import('@/components/excel/ExcelImportModal').then((m) => ({ default: m.ExcelImportModal }))
+);
 const QuickNoteWindow = React.lazy(() =>
   import('@/components/notes/QuickNoteWindow').then((m) => ({ default: m.QuickNoteWindow }))
 );
@@ -78,6 +82,7 @@ export const AppShell: React.FC = () => {
   );
 
   const isLockEnabled = useSecurityStore((state) => state.isLockEnabled);
+  const isLocked = useSecurityStore((state) => state.isLocked);
   const lockNow = useSecurityStore((state) => state.lockNow);
   const recordActivity = useSecurityStore((state) => state.recordActivity);
   const checkAutoLock = useSecurityStore((state) => state.checkAutoLock);
@@ -201,6 +206,20 @@ export const AppShell: React.FC = () => {
   );
 
   const pageTitle = PAGE_TITLES[location.pathname] ?? 'FM Workspace';
+
+  if (isLocked) {
+    return <LocalLockScreen />;
+  }
+
+  // Security: While locked, do NOT render workspace DOM, notes, or tables behind the lock screen
+  if (isLocked) {
+    return (
+      <div className="h-screen w-full bg-[#f8f9fc] dark:bg-[#070709] relative overflow-hidden select-none">
+        {!lowPowerMode && <div className="ambient-canvas-mesh" />}
+        <LocalLockScreen />
+      </div>
+    );
+  }
 
   return (
     <div className="h-screen w-full bg-[#f8f9fc] dark:bg-[#070709] flex flex-col md:flex-row text-[#1d1d1f] dark:text-[#f5f5f7] font-sans antialiased relative overflow-hidden select-none">
@@ -569,22 +588,30 @@ export const AppShell: React.FC = () => {
           document.body
         )}
 
-      {/* Global Command Palette */}
-      <CommandPalette
-        isOpen={commandPaletteOpen}
-        onClose={() => setCommandPaletteOpen(false)}
-        onOpenImportModal={() => setImportModalOpen(true)}
-      />
+      {/* Global Command Palette (Lazy-loaded on open) */}
+      {commandPaletteOpen && (
+        <React.Suspense fallback={null}>
+          <CommandPalette
+            isOpen={commandPaletteOpen}
+            onClose={() => setCommandPaletteOpen(false)}
+            onOpenImportModal={() => setImportModalOpen(true)}
+          />
+        </React.Suspense>
+      )}
 
-      {/* Excel Import Modal */}
-      <ExcelImportModal
-        isOpen={importModalOpen}
-        onClose={() => setImportModalOpen(false)}
-        onSuccess={() => {
-          setImportModalOpen(false);
-          window.dispatchEvent(new CustomEvent('fm:workspace-refresh'));
-        }}
-      />
+      {/* Excel Import Modal (Lazy-loaded on open) */}
+      {importModalOpen && (
+        <React.Suspense fallback={null}>
+          <ExcelImportModal
+            isOpen={importModalOpen}
+            onClose={() => setImportModalOpen(false)}
+            onSuccess={() => {
+              setImportModalOpen(false);
+              window.dispatchEvent(new CustomEvent('fm:workspace-refresh'));
+            }}
+          />
+        </React.Suspense>
+      )}
 
       {/* Quick Note Floating Capsule & Interactive Window (120fps Lazy-loaded) */}
       <ErrorBoundary compact fallbackTitle="Cửa sổ Ghi chú nhanh gặp sự cố">

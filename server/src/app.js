@@ -3,6 +3,7 @@ const {
   sanitizeObject,
   safeJsonParse,
   applyCorsAndSecurityHeaders,
+  requireAllowedOriginInHosted,
   sendError,
   sanitizeHeaderValue,
 } = require('./lib/http');
@@ -10,7 +11,7 @@ const { handleAiRoute } = require('./routes/ai');
 const { handleNotificationsRoute } = require('./routes/notifications');
 
 const DEFAULT_MAX_BODY_BYTES = 1 * 1024 * 1024; // 1MB default for JSON API calls
-const IMAGE_OCR_MAX_BODY_BYTES = 20 * 1024 * 1024; // 20MB for base64 image OCR payloads
+const IMAGE_OCR_MAX_BODY_BYTES = 4 * 1024 * 1024; // 4MB cap aligned with Vercel 4.5MB serverless limit
 const ALLOWED_HTTP_METHODS = new Set(['GET', 'POST', 'OPTIONS', 'HEAD']);
 
 function resolvePathname(req, forcedPath) {
@@ -54,6 +55,12 @@ async function handleApiRequest(req, res, forcedPath) {
 
   if (req.headers.origin && !isAllowedOrigin) {
     return sendError(res, 403, 'Forbidden', 'Origin không nằm trong danh sách cho phép');
+  }
+
+  // In hosted production, every POST request must present a valid allowlisted Origin
+  // (prevents open AI/SMTP relay abuse from headless scripts/curl while keeping GET /health open)
+  if (method === 'POST' && !requireAllowedOriginInHosted(req, res)) {
+    return;
   }
 
   const pathname = resolvePathname(req, forcedPath);

@@ -2,7 +2,7 @@ name: Node.js CI & Quality Gates
 
 on:
   push:
-    branches: ["main"]
+    branches: ["main", "fix/**"]
   pull_request:
     branches: ["main"]
 
@@ -16,6 +16,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js 20
         uses: actions/setup-node@v4
@@ -34,3 +36,17 @@ jobs:
 
       - name: Verify Production Builds (Render Backend + Vercel Frontend)
         run: npm run build:all
+
+      - name: Secret Scan (Gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Security Scan (URL Key Leaks & Full Dependency Audit)
+        run: |
+          if grep -rn "?key=" client/src server/src api --exclude="*.test.ts" --exclude="*.test.js"; then
+            echo "ERROR: API key leaked in URL query string!"
+            exit 1
+          fi
+          npm --prefix server audit --audit-level=high
+          npm --prefix client audit --audit-level=high

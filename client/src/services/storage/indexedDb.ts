@@ -25,6 +25,20 @@ export const getActiveUserId = (): string | null => activeUserId;
 export const getActiveDbName = (): string =>
   activeUserId ? `${DB_NAME}_${activeUserId}` : DB_NAME;
 
+/**
+ * Explicitly close any open IndexedDB handle before deleting databases (prevents `onblocked` hangs on Wipe).
+ */
+export const closeDatabaseConnection = (): void => {
+  dbGeneration += 1;
+  if (dbInstance) {
+    try {
+      dbInstance.close();
+    } catch (_) {}
+  }
+  dbInstance = null;
+  dbOpenPromise = null;
+};
+
 export const switchDatabaseUser = async (newUserId?: string | null): Promise<boolean> => {
   const normalizedId = typeof newUserId === 'string' && newUserId.trim() ? newUserId.trim() : null;
   const userChanged = normalizedId !== activeUserId;

@@ -38,7 +38,6 @@ export const StoreTableRow = React.memo<StoreTableRowProps>(({
   copiedKey,
   isSelected,
   onToggleSelect,
-  onDragStart,
   onDragOver,
   onDragLeave,
   onDrop,

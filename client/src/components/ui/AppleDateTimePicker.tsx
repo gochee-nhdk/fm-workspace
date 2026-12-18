@@ -81,7 +81,6 @@ export const AppleDateTimePicker: React.FC<AppleDateTimePickerProps> = ({
   value,
   onChange,
   className,
-  placeholder = 'Chọn ngày giờ nhắc hẹn...',
   embedded = false,
   defaultOpen = false,
 }) => {

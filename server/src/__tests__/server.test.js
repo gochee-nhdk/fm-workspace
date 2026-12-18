@@ -19,6 +19,7 @@ const {
   parseSafeImageDataUrl,
   isVertexExpressKey,
   getGeminiGenerateContentEndpoints,
+  getConversationCacheKey,
 } = require('../routes/ai');
 
 async function runTests() {
@@ -68,7 +69,7 @@ async function runTests() {
     const delRes = await fetch(`${baseUrl}/api/health`, { method: 'DELETE' });
     assert.strictEqual(delRes.status, 405, 'DELETE method must be rejected with 405');
 
-    // 4. CORS preflight for Vercel frontend origin
+    // 4. CORS preflight for Vercel frontend origin (strict methods & no credentials header)
     const corsRes = await fetch(`${baseUrl}/api/ai/verify-key`, {
       method: 'OPTIONS',
       headers: {
@@ -82,6 +83,42 @@ async function runTests() {
       'https://fm-workspace.vercel.app',
       'CORS header should allow Vercel origin'
     );
+    assert.strictEqual(
+      corsRes.headers.get('access-control-allow-credentials'),
+      null,
+      'Stateless CORS must NOT emit Access-Control-Allow-Credentials'
+    );
+    assert.strictEqual(
+      corsRes.headers.get('access-control-allow-methods'),
+      'GET,POST,OPTIONS',
+      'CORS methods must only expose GET,POST,OPTIONS'
+    );
+
+    // 4b. Reject lookalike Vercel preview origins (fm-workspace-evil.vercel.app)
+    const lookalikeRes = await fetch(`${baseUrl}/api/health`, {
+      headers: { Origin: 'https://fm-workspace-evil.vercel.app' },
+    });
+    assert.strictEqual(
+      lookalikeRes.status,
+      403,
+      'Arbitrary fm-workspace-*.vercel.app lookalike origin must be rejected with 403'
+    );
+
+    // 4c. Team-scoped Vercel preview origin works ONLY when VERCEL_TEAM_SLUG matches
+    process.env.VERCEL_TEAM_SLUG = 'farmers-team';
+    try {
+      const teamPreviewRes = await fetch(`${baseUrl}/api/health`, {
+        headers: { Origin: 'https://fm-workspace-abc123-farmers-team.vercel.app' },
+      });
+      assert.strictEqual(teamPreviewRes.status, 200, 'Matching VERCEL_TEAM_SLUG preview origin should be allowed');
+
+      const otherTeamRes = await fetch(`${baseUrl}/api/health`, {
+        headers: { Origin: 'https://fm-workspace-abc123-attacker.vercel.app' },
+      });
+      assert.strictEqual(otherTeamRes.status, 403, 'Non-matching team preview origin must be rejected with 403');
+    } finally {
+      delete process.env.VERCEL_TEAM_SLUG;
+    }
 
     // 5. Reject untrusted origin (GET and OPTIONS preflight)
     const badCorsRes = await fetch(`${baseUrl}/api/health`, {
@@ -130,12 +167,29 @@ async function runTests() {
     assert.strictEqual(protoQueryRes.status, 200);
     assert.strictEqual(({}).polluted, undefined, 'Query string must not pollute Object.prototype');
 
-    // 9. X-Forwarded-For IP spoofing protection (takes last hop added by Render proxy)
+    // 9. Proxy IP resolution: prefer x-vercel-forwarded-for > x-real-ip > rightmost X-Forwarded-For hop
     const ip = getClientIp({
       headers: { 'x-forwarded-for': '1.2.3.4, 203.0.113.99' },
       socket: { remoteAddress: '10.0.0.1' },
     });
     assert.strictEqual(ip, '203.0.113.99', 'getClientIp must use the rightmost X-Forwarded-For hop');
+    const vercelIp = getClientIp({
+      headers: {
+        'x-vercel-forwarded-for': '198.51.100.77',
+        'x-real-ip': '203.0.113.10',
+        'x-forwarded-for': '1.2.3.4, 203.0.113.99',
+      },
+      socket: { remoteAddress: '10.0.0.1' },
+    });
+    assert.strictEqual(vercelIp, '198.51.100.77', 'getClientIp must prefer x-vercel-forwarded-for on Vercel');
+    const realIp = getClientIp({
+      headers: {
+        'x-real-ip': '203.0.113.10',
+        'x-forwarded-for': '1.2.3.4, 203.0.113.99',
+      },
+      socket: { remoteAddress: '10.0.0.1' },
+    });
+    assert.strictEqual(realIp, '203.0.113.10', 'getClientIp must prefer x-real-ip over x-forwarded-for');
 
     // 10. Comprehensive SSRF Protection (IPv4, IPv6, IPv4-mapped IPv6, NAT64, 6to4, decimal/octal/hex, internal hostnames)
     const blockedIps = [
@@ -285,6 +339,23 @@ async function runTests() {
     });
     assert.strictEqual(svgOcrRes.status, 400, 'SVG data URL on /ai/extract-image-text must be rejected with 400');
 
+    // 13b. Chat conversation cache isolation by API key hash & 4MB OCR payload cap
+    const cacheKeyA = getConversationCacheKey('AIzaSyUserAKey1234567890', 'conv_shared');
+    const cacheKeyB = getConversationCacheKey('AIzaSyUserBKey0987654321', 'conv_shared');
+    assert.notStrictEqual(cacheKeyA, cacheKeyB, 'Chat conversation cache keys must be isolated per API key');
+    assert.strictEqual(cacheKeyA.includes('AIzaSy'), false, 'Chat cache key must hash API key, never embed plaintext');
+
+    const bigOcrPayload = JSON.stringify({
+      imageDataUrl: `data:image/png;base64,${'A'.repeat(4_300_000)}`,
+      apiKey: 'AIzaSyFakeKeyForValidationTest12345',
+    });
+    const bigOcrRes = await fetch(`${baseUrl}/api/ai/extract-image-text`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: bigOcrPayload,
+    });
+    assert.strictEqual(bigOcrRes.status, 413, 'OCR payload > 4MB must return 413 (aligned with Vercel limit)');
+
     // 14. Server-level SMTP env fallback removed (must require explicit smtpConfig in body)
     process.env.SMTP_USER = 'server-secret@gmail.com';
     process.env.SMTP_PASS = 'super-secret-app-password';
@@ -320,12 +391,16 @@ async function runTests() {
       const prodHealthRes = await fetch(`${baseUrl}/health`);
       assert.strictEqual(prodHealthRes.status, 200, 'GET /health without Origin must still succeed in hosted production for Render healthchecks');
 
-      for (const smtpEndpoint of [
+      for (const hostedPostEndpoint of [
         '/api/notifications/verify-smtp',
         '/api/notifications/send-reminder-email',
         '/api/notifications/test-email',
+        '/api/ai/chat',
+        '/api/ai/verify-key',
+        '/api/ai/writing-tool',
+        '/api/ai/extract-image-text',
       ]) {
-        const missingOriginRes = await fetch(`${baseUrl}${smtpEndpoint}`, {
+        const missingOriginRes = await fetch(`${baseUrl}${hostedPostEndpoint}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({}),
@@ -333,10 +408,10 @@ async function runTests() {
         assert.strictEqual(
           missingOriginRes.status,
           403,
-          `POST ${smtpEndpoint} without Origin must be rejected with 403 in hosted production`
+          `POST ${hostedPostEndpoint} without Origin must be rejected with 403 in hosted production`
         );
 
-        const validOriginRes = await fetch(`${baseUrl}${smtpEndpoint}`, {
+        const validOriginRes = await fetch(`${baseUrl}${hostedPostEndpoint}`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -347,7 +422,7 @@ async function runTests() {
         assert.strictEqual(
           validOriginRes.status,
           400,
-          `POST ${smtpEndpoint} with valid allowed Origin should pass CORS and reach schema validation (400)`
+          `POST ${hostedPostEndpoint} with valid allowed Origin should pass CORS and reach schema validation (400)`
         );
       }
     } finally {

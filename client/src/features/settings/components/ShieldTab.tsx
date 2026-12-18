@@ -37,6 +37,7 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
 
     const {
       isLockEnabled,
+      lockMode,
       setPin,
       disableLock,
       verifyPin,
@@ -45,6 +46,10 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
       autoLockMinutes,
       setAutoLockMinutes,
     } = useSecurityStore();
+    const isPassphraseLock = lockMode === 'passphrase';
+    const [setupMode, setSetupMode] = useState<'pin' | 'passphrase'>('pin');
+    const [verifiedOldSecret, setVerifiedOldSecret] = useState<string | null>(null);
+    const [isBusyLockOp, setIsBusyLockOp] = useState(false);
     const [pinInput, setPinInput] = useState('');
     const [pinConfirmInput, setPinConfirmInput] = useState('');
     const [pinMismatch, setPinMismatch] = useState(false);
@@ -65,6 +70,8 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
     }, []);
 
     const openPinSetupModal = () => {
+      setSetupMode('pin');
+      setVerifiedOldSecret(null);
       setPinInput('');
       setPinConfirmInput('');
       setPinMismatch(false);
@@ -182,13 +189,19 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
             <div className="flex items-center gap-3">
               <div className={`apple-badge-base ${isLockEnabled ? 'apple-badge-success' : 'apple-badge-neutral'}`}>
                 {isLockEnabled ? <SFCheckmarkCircleFill size={12} /> : <SFLock size={12} />}
-                <span>{isLockEnabled ? 'Đã bật mã PIN bảo vệ' : 'Chưa cài đặt mã PIN'}</span>
+                <span>
+                  {isLockEnabled
+                    ? isPassphraseLock
+                      ? 'Đã bật khóa Passphrase (AES-256)'
+                      : 'Đã bật mã PIN bảo vệ (AES-256)'
+                    : 'Chưa cài đặt khóa bảo vệ'}
+                </span>
               </div>
             </div>
           </div>
 
           <p className="text-[13px] text-[#86868b] dark:text-[#a1a1a6] leading-relaxed">
-            Thiết lập mã PIN 6 số để khóa màn hình workspace khi bạn rời khỏi máy tính. Khi bật, bạn có thể bấm icon <strong>Khóa Nhanh</strong> trên thanh tiêu đề hoặc để ứng dụng tự động khóa sau một khoảng thời gian không thao tác. Mã PIN được mã hóa <strong>SHA-256 an toàn</strong> trực tiếp trên trình duyệt.
+            Thiết lập <strong>mã PIN 6 số</strong> hoặc <strong>Passphrase (chữ &amp; số)</strong> để khóa màn hình và mã hóa mật mã kho bí mật cục bộ (API Key, SMTP, mật khẩu tài khoản). Khóa chính được bọc bằng <strong>AES-KW + PBKDF2-SHA256 (600.000 vòng)</strong> — không có mã mở khóa thì không thể giải mã dữ liệu ngay cả khi mở DevTools.
           </p>
 
           <div className="pt-2 flex items-center justify-between flex-wrap gap-3">
@@ -362,27 +375,30 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
           </div>
         </AppleLiquidDialog>
 
-        {/* PIN Setup Modal */}
+        {/* PIN / Passphrase Setup Modal */}
         <AppleLiquidDialog
           isOpen={showPinSetupModal}
           onClose={() => {
             setShowPinSetupModal(false);
+            setVerifiedOldSecret(null);
             setPinInput('');
             setPinConfirmInput('');
             setPinMismatch(false);
           }}
           zIndex={10020}
-          title="Cài đặt mã PIN bảo vệ"
+          title="Cài đặt khóa bảo vệ"
           overlayClassName="p-4"
-          contentClassName={`w-full max-w-[340px] bg-white/96 dark:bg-[#1c1c24]/96 rounded-[24px] border border-white/60 dark:border-white/12 shadow-[0_24px_60px_rgba(0,0,0,0.16),0_2px_8px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.8)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.7),0_2px_8px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,255,255,0.1)] p-6 text-center space-y-5 relative cursor-default ${
+          contentClassName={`w-full max-w-[360px] bg-white/96 dark:bg-[#1c1c24]/96 rounded-[24px] border border-white/60 dark:border-white/12 shadow-[0_24px_60px_rgba(0,0,0,0.16),0_2px_8px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.8)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.7),0_2px_8px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,255,255,0.1)] p-6 text-center space-y-5 relative cursor-default ${
             pinMismatch ? 'apple-shake' : ''
           }`}
         >
           <div
             onClick={(e) => {
               e.stopPropagation();
-              const input = document.getElementById('settings-apple-pin-input') as HTMLInputElement | null;
-              input?.focus();
+              if (setupMode === 'pin') {
+                const input = document.getElementById('settings-apple-pin-input') as HTMLInputElement | null;
+                input?.focus();
+              }
             }}
             className="space-y-4"
           >
@@ -391,10 +407,14 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
                 <SFKey size={22} />
               </div>
               <h3 className="font-semibold text-[16px] text-[#1d1d1f] dark:text-white leading-tight">
-                {isLockEnabled ? 'Đổi mã PIN bảo vệ' : 'Cài mã PIN bảo vệ'}
+                {isLockEnabled ? 'Đổi khóa bảo vệ' : 'Cài khóa bảo vệ kho dữ liệu'}
               </h3>
               <p className="text-[12px] text-[#86868b] dark:text-[#a1a1a6] min-h-[18px]">
-                {pinInput.length < 6
+                {setupMode === 'passphrase'
+                  ? pinMismatch
+                    ? 'Mật khẩu xác nhận không khớp!'
+                    : 'Đặt mật khẩu chữ & số (tối thiểu 8 ký tự — chống dò offline mạnh nhất)'
+                  : pinInput.length < 6
                   ? 'Nhập mã PIN 6 số mới'
                   : pinMismatch
                   ? 'Mã xác nhận không khớp! Vui lòng nhập lại'
@@ -402,92 +422,212 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
               </p>
             </div>
 
-            <div className="flex items-center justify-center gap-3.5 my-3 cursor-pointer relative py-2">
-              {Array.from({ length: 6 }).map((_, i) => {
-                const isConfirming = pinInput.length === 6;
-                const currentVal = isConfirming ? pinConfirmInput : pinInput;
-                const isFilled = i < currentVal.length;
-                return (
-                  <div
-                    key={i}
-                    className={`w-4 h-4 rounded-full transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ${
-                      pinMismatch
-                        ? 'bg-rose-500 shadow-xs scale-110'
-                        : isFilled
-                        ? 'bg-[#0071e3] shadow-xs scale-110'
-                        : 'border-2 border-black/20 dark:border-white/25 bg-transparent'
-                    }`}
-                  />
-                );
-              })}
+            {/* Mode Switcher: PIN 6 số vs Passphrase */}
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-black/[0.04] dark:bg-white/[0.06]"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setSetupMode('pin');
+                  setPinInput('');
+                  setPinConfirmInput('');
+                  setPinMismatch(false);
+                }}
+                className={`py-1.5 rounded-lg text-[12px] font-medium transition-colors cursor-pointer ${
+                  setupMode === 'pin'
+                    ? 'bg-white dark:bg-[#2c2c34] text-[#1d1d1f] dark:text-white shadow-xs'
+                    : 'text-[#86868b] dark:text-[#a1a1a6]'
+                }`}
+              >
+                Mã PIN 6 số
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSetupMode('passphrase');
+                  setPinInput('');
+                  setPinConfirmInput('');
+                  setPinMismatch(false);
+                }}
+                className={`py-1.5 rounded-lg text-[12px] font-medium transition-colors cursor-pointer ${
+                  setupMode === 'passphrase'
+                    ? 'bg-white dark:bg-[#2c2c34] text-[#1d1d1f] dark:text-white shadow-xs'
+                    : 'text-[#86868b] dark:text-[#a1a1a6]'
+                }`}
+              >
+                Passphrase mạnh
+              </button>
+            </div>
 
-              <input
-                id="settings-apple-pin-input"
-                type="password"
-                inputMode="numeric"
-                pattern="[0-9]*"
-                maxLength={6}
-                autoFocus
-                value={pinInput.length < 6 ? pinInput : pinConfirmInput}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') {
+            {setupMode === 'passphrase' ? (
+              <form
+                onClick={(e) => e.stopPropagation()}
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (isBusyLockOp) return;
+                  if (pinInput.length < 8) {
+                    toast.error('Passphrase phải có tối thiểu 8 ký tự.');
+                    return;
+                  }
+                  if (pinInput !== pinConfirmInput) {
+                    setPinMismatch(true);
+                    toast.error('Mật khẩu xác nhận không khớp!');
+                    return;
+                  }
+                  setIsBusyLockOp(true);
+                  try {
+                    await setPin(pinInput, 'passphrase', verifiedOldSecret || undefined);
                     setShowPinSetupModal(false);
+                    setVerifiedOldSecret(null);
                     setPinInput('');
                     setPinConfirmInput('');
                     setPinMismatch(false);
-                    return;
-                  }
-                  if (e.key === 'Backspace' && pinInput.length === 6 && pinConfirmInput.length === 0) {
-                    e.preventDefault();
-                    setPinInput((prev) => prev.slice(0, -1));
-                    setPinMismatch(false);
+                    toast.success('🛡️ Đã mã hóa kho dữ liệu bằng Passphrase thành công!');
+                  } catch (err: any) {
+                    toast.error(err?.message || 'Không thể thiết lập Passphrase.');
+                  } finally {
+                    setIsBusyLockOp(false);
                   }
                 }}
-                onChange={async (e) => {
-                  const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
-                  setPinMismatch(false);
-                  if (pinInput.length < 6) {
-                    setPinInput(digits);
-                  } else {
-                    setPinConfirmInput(digits);
-                    if (digits.length === 6) {
-                      if (digits === pinInput) {
-                        await setPin(pinInput);
+                className="space-y-2.5 text-left"
+              >
+                <input
+                  type="password"
+                  autoFocus
+                  value={pinInput}
+                  onChange={(e) => {
+                    setPinInput(e.target.value);
+                    setPinMismatch(false);
+                  }}
+                  placeholder="Nhập Passphrase mới (≥ 8 ký tự)"
+                  className="w-full px-3.5 py-2 rounded-xl text-[13px] bg-black/[0.04] dark:bg-white/[0.08] border border-black/10 dark:border-white/15 text-[#1d1d1f] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0071e3]/40"
+                />
+                <input
+                  type="password"
+                  value={pinConfirmInput}
+                  onChange={(e) => {
+                    setPinConfirmInput(e.target.value);
+                    setPinMismatch(false);
+                  }}
+                  placeholder="Nhập lại Passphrase để xác nhận"
+                  className="w-full px-3.5 py-2 rounded-xl text-[13px] bg-black/[0.04] dark:bg-white/[0.08] border border-black/10 dark:border-white/15 text-[#1d1d1f] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0071e3]/40"
+                />
+                <button
+                  type="submit"
+                  disabled={isBusyLockOp || pinInput.length < 8 || !pinConfirmInput}
+                  className="w-full py-2 rounded-xl text-[12.5px] font-semibold text-white bg-[#0071e3] hover:bg-[#0077ed] disabled:opacity-40 transition-colors cursor-pointer"
+                >
+                  {isBusyLockOp ? 'Đang mã hóa kho...' : 'Lưu Passphrase & Mã hóa'}
+                </button>
+              </form>
+            ) : (
+              <>
+                <div className="flex items-center justify-center gap-3.5 my-3 cursor-pointer relative py-2">
+                  {Array.from({ length: 6 }).map((_, i) => {
+                    const isConfirming = pinInput.length === 6;
+                    const currentVal = isConfirming ? pinConfirmInput : pinInput;
+                    const isFilled = i < currentVal.length;
+                    return (
+                      <div
+                        key={i}
+                        className={`w-4 h-4 rounded-full transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ${
+                          pinMismatch
+                            ? 'bg-rose-500 shadow-xs scale-110'
+                            : isFilled
+                            ? 'bg-[#0071e3] shadow-xs scale-110'
+                            : 'border-2 border-black/20 dark:border-white/25 bg-transparent'
+                        }`}
+                      />
+                    );
+                  })}
+
+                  <input
+                    id="settings-apple-pin-input"
+                    type="password"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    maxLength={6}
+                    autoFocus
+                    disabled={isBusyLockOp}
+                    value={pinInput.length < 6 ? pinInput : pinConfirmInput}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
                         setShowPinSetupModal(false);
+                        setVerifiedOldSecret(null);
                         setPinInput('');
                         setPinConfirmInput('');
                         setPinMismatch(false);
-                        toast.success('🛡️ Đã cài đặt mã PIN bảo vệ thành công! Bạn có thể bấm icon Khóa trên thanh tiêu đề.');
-                      } else {
-                        setPinMismatch(true);
-                        toast.error('Mã xác nhận không khớp! Đang làm mới...', { id: 'pin-mismatch' });
-                        if (pinTimerRef.current) clearTimeout(pinTimerRef.current);
-                        pinTimerRef.current = setTimeout(() => {
-                          pinTimerRef.current = null;
-                          setPinConfirmInput('');
-                          setPinMismatch(false);
-                          const input = document.getElementById('settings-apple-pin-input') as HTMLInputElement | null;
-                          input?.focus();
-                        }, 500);
+                        return;
                       }
-                    }
-                  }
-                }}
-                className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
-              />
-            </div>
+                      if (e.key === 'Backspace' && pinInput.length === 6 && pinConfirmInput.length === 0) {
+                        e.preventDefault();
+                        setPinInput((prev) => prev.slice(0, -1));
+                        setPinMismatch(false);
+                      }
+                    }}
+                    onChange={async (e) => {
+                      const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
+                      setPinMismatch(false);
+                      if (pinInput.length < 6) {
+                        setPinInput(digits);
+                      } else {
+                        setPinConfirmInput(digits);
+                        if (digits.length === 6) {
+                          if (digits === pinInput) {
+                            setIsBusyLockOp(true);
+                            try {
+                              await setPin(pinInput, 'pin', verifiedOldSecret || undefined);
+                              setShowPinSetupModal(false);
+                              setVerifiedOldSecret(null);
+                              setPinInput('');
+                              setPinConfirmInput('');
+                              setPinMismatch(false);
+                              toast.success('🛡️ Đã cài đặt mã PIN & mã hóa kho dữ liệu thành công!');
+                            } catch (err: any) {
+                              toast.error(err?.message || 'Không thể thiết lập mã PIN.');
+                            } finally {
+                              setIsBusyLockOp(false);
+                            }
+                          } else {
+                            setPinMismatch(true);
+                            toast.error('Mã xác nhận không khớp! Đang làm mới...', { id: 'pin-mismatch' });
+                            if (pinTimerRef.current) clearTimeout(pinTimerRef.current);
+                            pinTimerRef.current = setTimeout(() => {
+                              pinTimerRef.current = null;
+                              setPinConfirmInput('');
+                              setPinMismatch(false);
+                              const input = document.getElementById('settings-apple-pin-input') as HTMLInputElement | null;
+                              input?.focus();
+                            }, 500);
+                          }
+                        }
+                      }
+                    }}
+                    className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
+                  />
+                </div>
 
-            <div className="flex items-center justify-center">
-              <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-black/[0.04] dark:bg-white/[0.06] text-[#86868b] dark:text-[#a1a1a6]">
-                {pinInput.length < 6 ? 'Bước 1/2: Đặt PIN mới' : 'Bước 2/2: Xác nhận lại PIN'}
-              </span>
-            </div>
+                <div className="flex items-center justify-center">
+                  <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-black/[0.04] dark:bg-white/[0.06] text-[#86868b] dark:text-[#a1a1a6]">
+                    {isBusyLockOp
+                      ? 'Đang mã hóa kho bí mật...'
+                      : pinInput.length < 6
+                      ? 'Bước 1/2: Đặt PIN mới'
+                      : 'Bước 2/2: Xác nhận lại PIN'}
+                  </span>
+                </div>
+              </>
+            )}
 
             <div className="flex items-center justify-end w-full pt-2 border-t border-black/[0.06] dark:border-white/10">
               <button
                 type="button"
+                disabled={isBusyLockOp}
                 onClick={() => {
                   setShowPinSetupModal(false);
+                  setVerifiedOldSecret(null);
                   setPinInput('');
                   setPinConfirmInput('');
                   setPinMismatch(false);
@@ -500,7 +640,7 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
           </div>
         </AppleLiquidDialog>
 
-        {/* Remove PIN Modal */}
+        {/* Remove PIN / Passphrase Modal */}
         <AppleLiquidDialog
           isOpen={showPinRemoveModal}
           onClose={() => {
@@ -509,7 +649,7 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
             setPinRemoveMismatch(false);
           }}
           zIndex={10025}
-          title="Gỡ bỏ mã PIN bảo vệ"
+          title="Gỡ bỏ khóa bảo vệ"
           overlayClassName="p-4"
           contentClassName={`w-full max-w-[340px] bg-white/96 dark:bg-[#1c1c24]/96 rounded-[24px] border border-white/60 dark:border-white/12 shadow-[0_24px_60px_rgba(0,0,0,0.16),0_2px_8px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.8)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.7),0_2px_8px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,255,255,0.1)] p-6 text-center space-y-5 relative cursor-default ${
             pinRemoveMismatch ? 'apple-shake' : ''
@@ -518,8 +658,10 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
           <div
             onClick={(e) => {
               e.stopPropagation();
-              const input = document.getElementById('settings-apple-pin-remove-input') as HTMLInputElement | null;
-              input?.focus();
+              if (!isPassphraseLock) {
+                const input = document.getElementById('settings-apple-pin-remove-input') as HTMLInputElement | null;
+                input?.focus();
+              }
             }}
             className="space-y-4"
           >
@@ -528,77 +670,134 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
                 <SFLockOpen size={22} />
               </div>
               <h3 className="font-semibold text-[16px] text-[#1d1d1f] dark:text-white leading-tight">
-                Xác nhận gỡ mã PIN
+                {isPassphraseLock ? 'Xác nhận gỡ Passphrase' : 'Xác nhận gỡ mã PIN'}
               </h3>
               <p className="text-[12px] text-[#86868b] dark:text-[#a1a1a6] min-h-[18px]">
-                {pinRemoveMismatch ? 'Mã PIN không đúng! Vui lòng thử lại' : 'Nhập mã PIN 6 số hiện tại để tắt bảo vệ'}
+                {pinRemoveMismatch
+                  ? `${isPassphraseLock ? 'Passphrase' : 'Mã PIN'} không đúng! Vui lòng thử lại`
+                  : isPassphraseLock
+                  ? 'Nhập Passphrase hiện tại để tắt bảo vệ'
+                  : 'Nhập mã PIN 6 số hiện tại để tắt bảo vệ'}
               </p>
             </div>
 
-            <div className="flex items-center justify-center gap-3.5 my-3 cursor-pointer relative py-2">
-              {Array.from({ length: 6 }).map((_, i) => {
-                const isFilled = i < pinRemoveInput.length;
-                return (
-                  <div
-                    key={i}
-                    className={`w-4 h-4 rounded-full transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ${
-                      pinRemoveMismatch
-                        ? 'bg-rose-500 shadow-xs scale-110'
-                        : isFilled
-                        ? 'bg-[#0071e3] shadow-xs scale-110'
-                        : 'border-2 border-black/20 dark:border-white/25 bg-transparent'
-                    }`}
-                  />
-                );
-              })}
-
-              <input
-                id="settings-apple-pin-remove-input"
-                type="password"
-                inputMode="numeric"
-                pattern="[0-9]*"
-                maxLength={6}
-                autoFocus
-                value={pinRemoveInput}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') {
-                    setShowPinRemoveModal(false);
-                    setPinRemoveInput('');
-                    setPinRemoveMismatch(false);
-                  }
-                }}
-                onChange={async (e) => {
-                  const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
-                  setPinRemoveInput(digits);
-                  setPinRemoveMismatch(false);
-                  if (digits.length === 6) {
-                    const ok = await disableLock(digits);
+            {isPassphraseLock ? (
+              <form
+                onClick={(e) => e.stopPropagation()}
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!pinRemoveInput || isBusyLockOp) return;
+                  setIsBusyLockOp(true);
+                  try {
+                    const ok = await disableLock(pinRemoveInput);
                     if (ok) {
-                      toast.success('🛡️ Đã gỡ bỏ khóa bảo vệ mã PIN thành công!');
+                      toast.success('🛡️ Đã gỡ bỏ khóa bảo vệ thành công!');
                       setShowPinRemoveModal(false);
                       setPinRemoveInput('');
                       setPinRemoveMismatch(false);
                     } else {
                       setPinRemoveMismatch(true);
-                      toast.error('Mã PIN không chính xác! Đang làm mới...', { id: 'pin-remove-fail' });
-                      if (pinTimerRef.current) clearTimeout(pinTimerRef.current);
-                      pinTimerRef.current = setTimeout(() => {
-                        pinTimerRef.current = null;
-                        setPinRemoveInput('');
-                        setPinRemoveMismatch(false);
-                        const input = document.getElementById('settings-apple-pin-remove-input') as HTMLInputElement | null;
-                        input?.focus();
-                      }, 600);
+                      toast.error('Passphrase không chính xác!', { id: 'pin-remove-fail' });
                     }
+                  } finally {
+                    setIsBusyLockOp(false);
                   }
                 }}
-                className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
-              />
-            </div>
+                className="space-y-2.5"
+              >
+                <input
+                  id="settings-apple-pin-remove-input"
+                  type="password"
+                  autoFocus
+                  value={pinRemoveInput}
+                  onChange={(e) => {
+                    setPinRemoveInput(e.target.value);
+                    setPinRemoveMismatch(false);
+                  }}
+                  placeholder="Nhập Passphrase hiện tại..."
+                  className="w-full px-3.5 py-2 rounded-xl text-[13px] bg-black/[0.04] dark:bg-white/[0.08] border border-black/10 dark:border-white/15 text-[#1d1d1f] dark:text-white focus:outline-none focus:ring-2 focus:ring-rose-500/40"
+                />
+                <button
+                  type="submit"
+                  disabled={isBusyLockOp || !pinRemoveInput}
+                  className="w-full py-2 rounded-xl text-[12.5px] font-semibold text-white bg-rose-600 hover:bg-rose-700 disabled:opacity-40 transition-colors cursor-pointer"
+                >
+                  {isBusyLockOp ? 'Đang xử lý...' : 'Xác nhận gỡ khóa'}
+                </button>
+              </form>
+            ) : (
+              <div className="flex items-center justify-center gap-3.5 my-3 cursor-pointer relative py-2">
+                {Array.from({ length: 6 }).map((_, i) => {
+                  const isFilled = i < pinRemoveInput.length;
+                  return (
+                    <div
+                      key={i}
+                      className={`w-4 h-4 rounded-full transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ${
+                        pinRemoveMismatch
+                          ? 'bg-rose-500 shadow-xs scale-110'
+                          : isFilled
+                          ? 'bg-[#0071e3] shadow-xs scale-110'
+                          : 'border-2 border-black/20 dark:border-white/25 bg-transparent'
+                      }`}
+                    />
+                  );
+                })}
+
+                <input
+                  id="settings-apple-pin-remove-input"
+                  type="password"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  maxLength={6}
+                  autoFocus
+                  disabled={isBusyLockOp}
+                  value={pinRemoveInput}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      setShowPinRemoveModal(false);
+                      setPinRemoveInput('');
+                      setPinRemoveMismatch(false);
+                    }
+                  }}
+                  onChange={async (e) => {
+                    const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
+                    setPinRemoveInput(digits);
+                    setPinRemoveMismatch(false);
+                    if (digits.length === 6) {
+                      setIsBusyLockOp(true);
+                      try {
+                        const ok = await disableLock(digits);
+                        if (ok) {
+                          toast.success('🛡️ Đã gỡ bỏ khóa bảo vệ mã PIN thành công!');
+                          setShowPinRemoveModal(false);
+                          setPinRemoveInput('');
+                          setPinRemoveMismatch(false);
+                        } else {
+                          setPinRemoveMismatch(true);
+                          toast.error('Mã PIN không chính xác! Đang làm mới...', { id: 'pin-remove-fail' });
+                          if (pinTimerRef.current) clearTimeout(pinTimerRef.current);
+                          pinTimerRef.current = setTimeout(() => {
+                            pinTimerRef.current = null;
+                            setPinRemoveInput('');
+                            setPinRemoveMismatch(false);
+                            const input = document.getElementById('settings-apple-pin-remove-input') as HTMLInputElement | null;
+                            input?.focus();
+                          }, 600);
+                        }
+                      } finally {
+                        setIsBusyLockOp(false);
+                      }
+                    }
+                  }}
+                  className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
+                />
+              </div>
+            )}
 
             <div className="flex items-center justify-end pt-2 border-t border-black/[0.06] dark:border-white/10">
               <button
                 type="button"
+                disabled={isBusyLockOp}
                 onClick={() => {
                   setShowPinRemoveModal(false);
                   setPinRemoveInput('');
@@ -612,7 +811,7 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
           </div>
         </AppleLiquidDialog>
 
-        {/* Verify Current PIN Modal (required before Change PIN or Generate Recovery Key) */}
+        {/* Verify Current PIN / Passphrase Modal (required before Change Lock or Generate Recovery Key) */}
         <AppleLiquidDialog
           isOpen={verifyOldPinIntent !== null}
           onClose={() => {
@@ -621,7 +820,7 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
             setOldPinMismatch(false);
           }}
           zIndex={10025}
-          title="Xác thực mã PIN hiện tại"
+          title="Xác thực mã bảo vệ hiện tại"
           overlayClassName="p-4"
           contentClassName={`w-full max-w-[340px] bg-white/96 dark:bg-[#1c1c24]/96 rounded-[24px] border border-white/60 dark:border-white/12 shadow-[0_24px_60px_rgba(0,0,0,0.16),0_2px_8px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.8)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.7),0_2px_8px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,255,255,0.1)] p-6 text-center space-y-5 relative cursor-default ${
             oldPinMismatch ? 'apple-shake' : ''
@@ -630,8 +829,10 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
           <div
             onClick={(e) => {
               e.stopPropagation();
-              const input = document.getElementById('settings-apple-pin-verify-old-input') as HTMLInputElement | null;
-              input?.focus();
+              if (!isPassphraseLock) {
+                const input = document.getElementById('settings-apple-pin-verify-old-input') as HTMLInputElement | null;
+                input?.focus();
+              }
             }}
             className="space-y-4"
           >
@@ -640,91 +841,163 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
                 <SFKey size={22} />
               </div>
               <h3 className="font-semibold text-[16px] text-[#1d1d1f] dark:text-white leading-tight">
-                Xác thực mã PIN hiện tại
+                {isPassphraseLock ? 'Xác thực Passphrase hiện tại' : 'Xác thực mã PIN hiện tại'}
               </h3>
               <p className="text-[12px] text-[#86868b] dark:text-[#a1a1a6] min-h-[18px]">
                 {oldPinMismatch
-                  ? 'Mã PIN hiện tại không đúng! Vui lòng thử lại'
+                  ? `${isPassphraseLock ? 'Passphrase' : 'Mã PIN'} hiện tại không đúng! Vui lòng thử lại`
                   : verifyOldPinIntent === 'generate-recovery'
-                  ? 'Nhập mã PIN 6 số hiện tại để tạo Mã Khôi Phục'
-                  : 'Nhập mã PIN 6 số hiện tại trước khi đổi mã PIN mới'}
+                  ? `Nhập ${isPassphraseLock ? 'Passphrase' : 'mã PIN 6 số'} hiện tại để tạo Mã Khôi Phục`
+                  : `Nhập ${isPassphraseLock ? 'Passphrase' : 'mã PIN 6 số'} hiện tại trước khi đổi khóa mới`}
               </p>
             </div>
 
-            <div className="flex items-center justify-center gap-3.5 my-3 cursor-pointer relative py-2">
-              {Array.from({ length: 6 }).map((_, i) => {
-                const isFilled = i < oldPinInput.length;
-                return (
-                  <div
-                    key={i}
-                    className={`w-4 h-4 rounded-full transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ${
-                      oldPinMismatch
-                        ? 'bg-rose-500 shadow-xs scale-110'
-                        : isFilled
-                        ? 'bg-[#0071e3] shadow-xs scale-110'
-                        : 'border-2 border-black/20 dark:border-white/25 bg-transparent'
-                    }`}
-                  />
-                );
-              })}
-
-              <input
-                id="settings-apple-pin-verify-old-input"
-                type="password"
-                inputMode="numeric"
-                pattern="[0-9]*"
-                maxLength={6}
-                autoFocus
-                value={oldPinInput}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') {
-                    setVerifyOldPinIntent(null);
-                    setOldPinInput('');
-                    setOldPinMismatch(false);
-                  }
-                }}
-                onChange={async (e) => {
-                  const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
-                  setOldPinInput(digits);
-                  setOldPinMismatch(false);
-                  if (digits.length === 6) {
-                    const ok = await verifyPin(digits);
+            {isPassphraseLock ? (
+              <form
+                onClick={(e) => e.stopPropagation()}
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!oldPinInput || isBusyLockOp) return;
+                  setIsBusyLockOp(true);
+                  try {
+                    const ok = await verifyPin(oldPinInput);
                     if (ok) {
                       const intent = verifyOldPinIntent;
+                      const currentSecret = oldPinInput;
                       setVerifyOldPinIntent(null);
                       setOldPinInput('');
                       setOldPinMismatch(false);
                       if (intent === 'change-pin') {
+                        setVerifiedOldSecret(currentSecret);
+                        setSetupMode(lockMode);
                         setPinInput('');
                         setPinConfirmInput('');
                         setPinMismatch(false);
                         setShowPinSetupModal(true);
                       } else if (intent === 'generate-recovery') {
-                        const newKey = await generateRecoveryKey();
+                        const newKey = await generateRecoveryKey(currentSecret);
                         setGeneratedRecoveryKey(newKey);
-                        toast.success('🛡️ Đã tạo Mã Khôi Phục mới. Hãy lưu lại ở nơi an toàn!');
+                        toast.success('🛡️ Đã tạo Mã Khôi Phục mới & bọc khóa kho. Hãy lưu lại ở nơi an toàn!');
                       }
                     } else {
                       setOldPinMismatch(true);
-                      toast.error('Mã PIN hiện tại không chính xác!', { id: 'pin-verify-old-fail' });
-                      if (pinTimerRef.current) clearTimeout(pinTimerRef.current);
-                      pinTimerRef.current = setTimeout(() => {
-                        pinTimerRef.current = null;
-                        setOldPinInput('');
-                        setOldPinMismatch(false);
-                        const input = document.getElementById('settings-apple-pin-verify-old-input') as HTMLInputElement | null;
-                        input?.focus();
-                      }, 600);
+                      toast.error('Passphrase hiện tại không chính xác!', { id: 'pin-verify-old-fail' });
                     }
+                  } catch (err: any) {
+                    toast.error(err?.message || 'Lỗi xác thực.');
+                  } finally {
+                    setIsBusyLockOp(false);
                   }
                 }}
-                className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
-              />
-            </div>
+                className="space-y-2.5"
+              >
+                <input
+                  id="settings-apple-pin-verify-old-input"
+                  type="password"
+                  autoFocus
+                  value={oldPinInput}
+                  onChange={(e) => {
+                    setOldPinInput(e.target.value);
+                    setOldPinMismatch(false);
+                  }}
+                  placeholder="Nhập Passphrase hiện tại..."
+                  className="w-full px-3.5 py-2 rounded-xl text-[13px] bg-black/[0.04] dark:bg-white/[0.08] border border-black/10 dark:border-white/15 text-[#1d1d1f] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0071e3]/40"
+                />
+                <button
+                  type="submit"
+                  disabled={isBusyLockOp || !oldPinInput}
+                  className="w-full py-2 rounded-xl text-[12.5px] font-semibold text-white bg-[#0071e3] hover:bg-[#0077ed] disabled:opacity-40 transition-colors cursor-pointer"
+                >
+                  {isBusyLockOp ? 'Đang xác thực...' : 'Tiếp tục'}
+                </button>
+              </form>
+            ) : (
+              <div className="flex items-center justify-center gap-3.5 my-3 cursor-pointer relative py-2">
+                {Array.from({ length: 6 }).map((_, i) => {
+                  const isFilled = i < oldPinInput.length;
+                  return (
+                    <div
+                      key={i}
+                      className={`w-4 h-4 rounded-full transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ${
+                        oldPinMismatch
+                          ? 'bg-rose-500 shadow-xs scale-110'
+                          : isFilled
+                          ? 'bg-[#0071e3] shadow-xs scale-110'
+                          : 'border-2 border-black/20 dark:border-white/25 bg-transparent'
+                      }`}
+                    />
+                  );
+                })}
+
+                <input
+                  id="settings-apple-pin-verify-old-input"
+                  type="password"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  maxLength={6}
+                  autoFocus
+                  disabled={isBusyLockOp}
+                  value={oldPinInput}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      setVerifyOldPinIntent(null);
+                      setOldPinInput('');
+                      setOldPinMismatch(false);
+                    }
+                  }}
+                  onChange={async (e) => {
+                    const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
+                    setOldPinInput(digits);
+                    setOldPinMismatch(false);
+                    if (digits.length === 6) {
+                      setIsBusyLockOp(true);
+                      try {
+                        const ok = await verifyPin(digits);
+                        if (ok) {
+                          const intent = verifyOldPinIntent;
+                          setVerifyOldPinIntent(null);
+                          setOldPinInput('');
+                          setOldPinMismatch(false);
+                          if (intent === 'change-pin') {
+                            setVerifiedOldSecret(digits);
+                            setSetupMode(lockMode);
+                            setPinInput('');
+                            setPinConfirmInput('');
+                            setPinMismatch(false);
+                            setShowPinSetupModal(true);
+                          } else if (intent === 'generate-recovery') {
+                            const newKey = await generateRecoveryKey(digits);
+                            setGeneratedRecoveryKey(newKey);
+                            toast.success('🛡️ Đã tạo Mã Khôi Phục mới & bọc khóa kho. Hãy lưu lại ở nơi an toàn!');
+                          }
+                        } else {
+                          setOldPinMismatch(true);
+                          toast.error('Mã PIN hiện tại không chính xác!', { id: 'pin-verify-old-fail' });
+                          if (pinTimerRef.current) clearTimeout(pinTimerRef.current);
+                          pinTimerRef.current = setTimeout(() => {
+                            pinTimerRef.current = null;
+                            setOldPinInput('');
+                            setOldPinMismatch(false);
+                            const input = document.getElementById('settings-apple-pin-verify-old-input') as HTMLInputElement | null;
+                            input?.focus();
+                          }, 600);
+                        }
+                      } catch (err: any) {
+                        toast.error(err?.message || 'Lỗi xác thực mã PIN.');
+                      } finally {
+                        setIsBusyLockOp(false);
+                      }
+                    }
+                  }}
+                  className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
+                />
+              </div>
+            )}
 
             <div className="flex items-center justify-end pt-2 border-t border-black/[0.06] dark:border-white/10">
               <button
                 type="button"
+                disabled={isBusyLockOp}
                 onClick={() => {
                   setVerifyOldPinIntent(null);
                   setOldPinInput('');

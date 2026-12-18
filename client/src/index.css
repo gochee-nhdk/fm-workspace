@@ -1492,13 +1492,12 @@ tbody td {
   position: relative;
   pointer-events: auto;
   border-radius: 9999px;
-  padding: 9px 20px 9px 12px;
-  width: max-content;
-  min-width: 280px;
-  max-width: min(92vw, 440px);
+  padding: 8px 18px 8px 11px;
+  width: fit-content;
+  max-width: min(92vw, 460px);
   flex-shrink: 0;
   margin: 0 auto;
-  background: rgba(255, 255, 255, 0.90);
+  background: rgba(255, 255, 255, 0.92);
   backdrop-filter: blur(20px) saturate(180%);
   -webkit-backdrop-filter: blur(20px) saturate(180%);
   border: 1px solid rgba(255, 255, 255, 0.9);
@@ -1519,12 +1518,21 @@ tbody td {
   letter-spacing: -0.015em;
   display: inline-flex;
   align-items: center;
-  gap: 12px;
+  justify-content: center;
+  gap: 10px;
   user-select: none;
   overflow: hidden;
   cursor: pointer;
-  white-space: nowrap;
+  white-space: normal;
   transition: transform 0.24s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.24s ease, opacity 0.24s ease;
+}
+
+.liquid-glass-macos27-toast.toast-rich {
+  border-radius: 20px;
+  padding: 10px 14px;
+  min-width: min(92vw, 320px);
+  max-width: min(92vw, 430px);
+  justify-content: flex-start;
 }
 
 .liquid-glass-macos27-toast:hover {
@@ -1560,7 +1568,7 @@ tbody td {
   left: 0;
   right: 0;
   bottom: 0;
-  border-radius: 9999px;
+  border-radius: inherit;
   pointer-events: none;
   background: linear-gradient(
     105deg,
@@ -1827,9 +1835,9 @@ tbody td {
   position: sticky;
   top: -1rem;
   z-index: 30;
-  background-color: rgba(248, 249, 252, 0.94);
-  backdrop-filter: blur(18px) saturate(180%);
-  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  background-color: rgba(248, 249, 252, 0.985);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
   border-bottom: 1px solid rgba(0, 0, 0, 0.08);
   box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.06);
 }
@@ -1847,9 +1855,9 @@ tbody td {
 }
 
 .dark .sticky-liquid-header {
-  background-color: rgba(18, 18, 22, 0.94);
-  backdrop-filter: blur(18px) saturate(185%);
-  -webkit-backdrop-filter: blur(18px) saturate(185%);
+  background-color: rgba(18, 18, 22, 0.985);
+  backdrop-filter: blur(24px) saturate(185%);
+  -webkit-backdrop-filter: blur(24px) saturate(185%);
   border-bottom: 1px solid rgba(255, 255, 255, 0.10);
   box-shadow: 0 14px 40px -10px rgba(0, 0, 0, 0.85);
 }
@@ -2223,41 +2231,45 @@ tbody td {
    Apple Dynamic Island Toast Spring Keyframes — 120fps Liquid Physics
    ========================================================================== */
 
-/* Entry: drops down from top-center like Apple Dynamic Island — pure GPU composited 120fps */
+/* Entry: fluid Dynamic Island spring drop — pure GPU composited 120fps */
 @keyframes appleToastSpringEnter {
   0% {
     opacity: 0;
-    transform: translate3d(0, -18px, 0) scale(0.94);
+    transform: translate3d(0, -24px, 0) scale3d(0.88, 0.88, 1);
   }
-  60% {
+  55% {
     opacity: 1;
-    transform: translate3d(0, 2px, 0) scale(1.012);
+    transform: translate3d(0, 3px, 0) scale3d(1.018, 1.018, 1);
+  }
+  80% {
+    transform: translate3d(0, -1px, 0) scale3d(0.997, 0.997, 1);
   }
   100% {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
   }
 }
 
-/* Exit: glides smoothly back upward — pure GPU composited */
+/* Exit: silky upward dissolve & gentle shrink — pure GPU composited */
 @keyframes appleToastSpringExit {
   0% {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
   }
   100% {
     opacity: 0;
-    transform: translate3d(0, -14px, 0) scale(0.95);
+    transform: translate3d(0, -18px, 0) scale3d(0.92, 0.92, 1);
   }
 }
 
 .apple-toast-enter {
-  animation: appleToastSpringEnter var(--motion-duration-popover) var(--motion-ease-spring) both !important;
+  animation: appleToastSpringEnter 380ms cubic-bezier(0.22, 1, 0.36, 1) both !important;
   will-change: transform, opacity;
 }
 
 .apple-toast-exit {
-  animation: appleToastSpringExit var(--motion-duration-micro) var(--motion-ease-exit) forwards !important;
+  animation: appleToastSpringExit 220ms cubic-bezier(0.4, 0, 1, 1) forwards !important;
+  will-change: transform, opacity;
 }
 
 /* ==========================================================================

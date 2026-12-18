@@ -1,6 +1,6 @@
 const crypto = require('crypto');
 const { z } = require('zod');
-const { sendError, parseZodError, checkRateLimit } = require('../lib/http');
+const { sendError, parseZodError, checkRateLimit, sanitizeHeaderValue } = require('../lib/http');
 const {
   SYSTEM_INSTRUCTION,
   buildWritingPrompt,
@@ -73,10 +73,14 @@ const OVERALL_TIME_BUDGET_MS = 20000;
 const MAX_AI_ATTEMPTS = 3;
 const SAFE_MODEL_NAME_RE = /^[a-zA-Z0-9._-]{1,120}$/;
 
+const conversationInteractionsCache = new Map();
+const MAX_INTERACTIONS_CACHE_SIZE = 200;
+const INTERACTIONS_TTL_MS = 6 * 60 * 60 * 1000;
+
 const FALLBACK_STABLE_FLASH_MODELS = [
+  'gemini-4-hydrogen',
+  'gemini-3.5-flash-lite',
   'gemini-2.5-flash',
-  'gemini-2.0-flash',
-  'gemini-2.0-flash-lite',
 ];
 
 const EXCLUDED_GEMINI_MODEL_TOKENS = [
@@ -115,7 +119,7 @@ const refineOcrLinesSchema = z.object({
 });
 
 const extractImageTextSchema = z.object({
-  imageDataUrl: z.string().min(20, 'Dữ liệu ảnh không hợp lệ').max(15 * 1024 * 1024),
+  imageDataUrl: z.string().min(20, 'Dữ liệu ảnh không hợp lệ').max(4 * 1024 * 1024),
   apiKeys: z.array(z.string().max(500)).max(20).optional(),
   apiKey: z.string().max(500).optional(),
 });
@@ -123,6 +127,7 @@ const extractImageTextSchema = z.object({
 const chatSchema = z.object({
   message: z.string().min(1, 'Tin nhắn không được để trống').max(50000),
   conversationId: z.string().max(120).optional(),
+  previousInteractionId: z.string().max(200).optional(),
   apiKeys: z.array(z.string().max(500)).max(20).optional(),
   apiKey: z.string().max(500).optional(),
 });
@@ -156,7 +161,8 @@ function isStableFlashGeminiModel(name) {
   if (!SAFE_MODEL_NAME_RE.test(clean)) return false;
   const lower = clean.toLowerCase();
   if (!lower.startsWith('gemini-')) return false;
-  if (!lower.includes('flash')) return false;
+  const isGen4Fast = /^gemini-4(?:\.\d+)?-(?:hydrogen|neon|carbon)(?:-|$)/.test(lower);
+  if (!isGen4Fast && !lower.includes('flash')) return false;
   for (const token of EXCLUDED_GEMINI_MODEL_TOKENS) {
     if (lower.includes(token)) return false;
   }
@@ -174,13 +180,25 @@ function sortGeminiModelsNewestFirst(models) {
     const vB = parseVer(b);
     if (vB !== vA) return vB - vA;
 
+    const getGen4Rank = (name) => {
+      const l = (name || '').toLowerCase();
+      if (l.includes('hydrogen')) return 0;
+      if (l.includes('neon')) return 1;
+      if (l.includes('carbon')) return 2;
+      return 3;
+    };
+    if (vA >= 4 && vB >= 4) {
+      const rA = getGen4Rank(a);
+      const rB = getGen4Rank(b);
+      if (rA !== rB) return rA - rB;
+    }
+
     const aIsLite = (a || '').toLowerCase().includes('lite') ? 1 : 0;
     const bIsLite = (b || '').toLowerCase().includes('lite') ? 1 : 0;
     if (aIsLite !== bIsLite) return aIsLite - bIsLite;
 
-    // Prefer canonical alias (e.g. gemini-2.5-flash) over dated/numbered revision (e.g. gemini-2.5-flash-001)
-    const aIsCanonical = /^gemini-\d+(?:\.\d+)?-flash(?:-lite)?$/i.test(a) ? 0 : 1;
-    const bIsCanonical = /^gemini-\d+(?:\.\d+)?-flash(?:-lite)?$/i.test(b) ? 0 : 1;
+    const aIsCanonical = /^gemini-\d+(?:\.\d+)?-(?:hydrogen|neon|carbon|flash(?:-lite)?)$/i.test(a) ? 0 : 1;
+    const bIsCanonical = /^gemini-\d+(?:\.\d+)?-(?:hydrogen|neon|carbon|flash(?:-lite)?)$/i.test(b) ? 0 : 1;
     if (aIsCanonical !== bIsCanonical) return aIsCanonical - bIsCanonical;
 
     return (a || '').localeCompare(b || '');
@@ -188,8 +206,20 @@ function sortGeminiModelsNewestFirst(models) {
 }
 
 function buildGeminiGenerationConfig(model, options = {}) {
-  const { temperature = 0.2, maxOutputTokens = 2048, responseMimeType } = options;
+  const { temperature = 0.2, maxOutputTokens = 2048, responseMimeType, thinkingLevel = 'low' } = options;
+  const isGen4Or35 = /^gemini-(?:4|3\.5)/i.test(model || '');
   const is25 = /^gemini-2\.5/i.test(model || '');
+  if (isGen4Or35) {
+    const effectiveTokens =
+      maxOutputTokens && maxOutputTokens <= 16
+        ? maxOutputTokens
+        : Math.max(maxOutputTokens || 2048, 4096);
+    return {
+      maxOutputTokens: effectiveTokens,
+      ...(responseMimeType ? { responseMimeType } : {}),
+      thinkingConfig: { thinkingLevel },
+    };
+  }
   return {
     temperature,
     ...(maxOutputTokens ? { maxOutputTokens } : {}),
@@ -400,8 +430,13 @@ async function handleAiRoute(req, res, pathname) {
       }
     }
 
-    // OpenAI (check sk-proj- before generic sk-)
-    if (cleanProvider === 'openai' || (!cleanProvider && cleanKey.startsWith('sk-proj-'))) {
+    // OpenAI (check sk-proj-, sk-svcacct-, sk-admin- before generic sk-)
+    const isOpenAiKeyPrefix =
+      cleanKey.startsWith('sk-proj-') ||
+      cleanKey.startsWith('sk-svcacct-') ||
+      cleanKey.startsWith('sk-admin-') ||
+      /^sk-[A-Za-z0-9]{20}T3BlbkFJ[A-Za-z0-9]{20}$/.test(cleanKey);
+    if (cleanProvider === 'openai' || (!cleanProvider && isOpenAiKeyPrefix)) {
       try {
         const oaiModel = model || 'gpt-4o-mini';
         const fetchRes = await fetch('https://api.openai.com/v1/chat/completions', {
@@ -804,66 +839,70 @@ async function handleAiRoute(req, res, pathname) {
     for (let kIdx = 0; kIdx < geminiKeys.length && attempts < MAX_AI_ATTEMPTS; kIdx++) {
       const k = geminiKeys[kIdx];
       const models = await discoverBestGeminiModels(k);
-      for (const model of models) {
-        if (attempts >= MAX_AI_ATTEMPTS) break;
-        const remaining = deadline - Date.now();
-        if (remaining <= 500) {
-          lastErrorCode = 'TIMEOUT';
-          lastErr = 'Quá thời gian chờ hiệu đính OCR';
-          break;
-        }
-        attempts++;
-        try {
-          const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-          const fetchRes = await fetch(url, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-goog-api-key': k,
-            },
-            body: JSON.stringify({
-              systemInstruction: {
-                parts: [{ text: OCR_REFINE_SYSTEM_INSTRUCTION }],
+      const endpointsToTry = getGeminiGenerateContentEndpoints(k);
+      for (const buildUrl of endpointsToTry) {
+        if (attempts >= MAX_AI_ATTEMPTS || Date.now() >= deadline) break;
+        for (const model of models) {
+          if (attempts >= MAX_AI_ATTEMPTS) break;
+          const remaining = deadline - Date.now();
+          if (remaining <= 500) {
+            lastErrorCode = 'TIMEOUT';
+            lastErr = 'Quá thời gian chờ hiệu đính OCR';
+            break;
+          }
+          attempts++;
+          try {
+            const url = buildUrl(model);
+            const fetchRes = await fetch(url, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'x-goog-api-key': k,
               },
-              contents: [{ parts: [{ text: prompt }] }],
-              generationConfig: buildGeminiGenerationConfig(model, {
-                temperature: 0.1,
-                maxOutputTokens: 4096,
-                responseMimeType: 'application/json',
+              body: JSON.stringify({
+                systemInstruction: {
+                  parts: [{ text: OCR_REFINE_SYSTEM_INSTRUCTION }],
+                },
+                contents: [{ parts: [{ text: prompt }] }],
+                generationConfig: buildGeminiGenerationConfig(model, {
+                  temperature: 0.1,
+                  maxOutputTokens: 4096,
+                  responseMimeType: 'application/json',
+                }),
               }),
-            }),
-            signal: AbortSignal.timeout(Math.min(PER_ATTEMPT_TIMEOUT_MS, remaining)),
-          });
+              signal: AbortSignal.timeout(Math.min(PER_ATTEMPT_TIMEOUT_MS, remaining)),
+            });
 
-          if (!fetchRes.ok) {
-            const err = await fetchRes.json().catch(() => ({}));
-            const msg = err.error?.message || `HTTP ${fetchRes.status}`;
-            lastErr = msg;
-            lastErrorCode = classifyAiError(fetchRes.status, msg);
-            if (lastErrorCode === 'INVALID_KEY') break;
-            continue;
+            if (!fetchRes.ok) {
+              const err = await fetchRes.json().catch(() => ({}));
+              const msg = err.error?.message || `HTTP ${fetchRes.status}`;
+              lastErr = msg;
+              lastErrorCode = classifyAiError(fetchRes.status, msg);
+              if (lastErrorCode === 'INVALID_KEY') break;
+              continue;
+            }
+
+            const data = await fetchRes.json();
+            const rawText = extractGeminiText(data);
+            const refinedLines = parseRefinedOcrJson(rawText, lines.length);
+            if (!refinedLines) {
+              lastErr = 'Số lượng dòng OCR sau hiệu đính không khớp với đầu vào';
+              lastErrorCode = 'LENGTH_MISMATCH';
+              continue;
+            }
+
+            setCachedWorkingModel(k, model);
+            return res.status(200).json({
+              success: true,
+              lines: refinedLines,
+              model,
+              usedKeyIndex: kIdx,
+              fallbackKeyUsed: kIdx > 0,
+            });
+          } catch (err) {
+            lastErr = err.message;
+            lastErrorCode = classifyAiError(0, err.message, err);
           }
-
-          const data = await fetchRes.json();
-          const rawText = extractGeminiText(data);
-          const refinedLines = parseRefinedOcrJson(rawText, lines.length);
-          if (!refinedLines) {
-            lastErr = 'Số lượng dòng OCR sau hiệu đính không khớp với đầu vào';
-            lastErrorCode = 'LENGTH_MISMATCH';
-            continue;
-          }
-
-          setCachedWorkingModel(k, model);
-          return res.status(200).json({
-            success: true,
-            lines: refinedLines,
-            model,
-            usedKeyIndex: kIdx,
-            fallbackKeyUsed: kIdx > 0,
-          });
-        } catch (err) {
-          lastErr = err.message;
-          lastErrorCode = classifyAiError(0, err.message, err);
         }
       }
       if (Date.now() >= deadline) break;
@@ -957,7 +996,12 @@ async function handleAiRoute(req, res, pathname) {
         continue;
       }
 
-      if (k.startsWith('sk-proj-')) {
+      if (
+        k.startsWith('sk-proj-') ||
+        k.startsWith('sk-svcacct-') ||
+        k.startsWith('sk-admin-') ||
+        /^sk-[A-Za-z0-9]{20}T3BlbkFJ[A-Za-z0-9]{20}$/.test(k)
+      ) {
         attempts++;
         try {
           const oaiRes = await fetch('https://api.openai.com/v1/chat/completions', {
@@ -1048,19 +1092,20 @@ async function handleAiRoute(req, res, pathname) {
       }
 
       const gModels = await discoverBestGeminiModels(k);
-      for (const gm of gModels) {
-        if (attempts >= MAX_AI_ATTEMPTS) break;
-        const attemptRemaining = deadline - Date.now();
-        if (attemptRemaining <= 500) {
-          lastErrorCode = 'TIMEOUT';
-          lastErr = 'Quá thời gian chờ xử lý văn bản';
-          break;
-        }
-        attempts++;
-        try {
-          const gRes = await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(gm)}:generateContent`,
-            {
+      const endpointsToTry = getGeminiGenerateContentEndpoints(k);
+      for (const buildUrl of endpointsToTry) {
+        if (attempts >= MAX_AI_ATTEMPTS || Date.now() >= deadline) break;
+        for (const gm of gModels) {
+          if (attempts >= MAX_AI_ATTEMPTS) break;
+          const attemptRemaining = deadline - Date.now();
+          if (attemptRemaining <= 500) {
+            lastErrorCode = 'TIMEOUT';
+            lastErr = 'Quá thời gian chờ xử lý văn bản';
+            break;
+          }
+          attempts++;
+          try {
+            const gRes = await fetch(buildUrl(gm), {
               method: 'POST',
               headers: {
                 'Content-Type': 'application/json',
@@ -1077,33 +1122,33 @@ async function handleAiRoute(req, res, pathname) {
                 }),
               }),
               signal: AbortSignal.timeout(Math.min(PER_ATTEMPT_TIMEOUT_MS, attemptRemaining)),
+            });
+            if (gRes.ok) {
+              const data = await gRes.json();
+              const result = extractGeminiText(data);
+              if (result) {
+                setCachedWorkingModel(k, gm);
+                return res.status(200).json({
+                  success: true,
+                  result,
+                  model: gm,
+                  usedKeyIndex: kIdx,
+                  fallbackKeyUsed: kIdx > 0,
+                });
+              }
+              lastErr = 'Không nhận được nội dung từ Gemini';
+              lastErrorCode = 'UPSTREAM_ERROR';
+            } else {
+              const errJson = await gRes.json().catch(() => ({}));
+              const msg = errJson.error?.message || `HTTP ${gRes.status}`;
+              lastErr = msg;
+              lastErrorCode = classifyAiError(gRes.status, msg);
+              if (lastErrorCode === 'INVALID_KEY') break;
             }
-          );
-          if (gRes.ok) {
-            const data = await gRes.json();
-            const result = extractGeminiText(data);
-            if (result) {
-              setCachedWorkingModel(k, gm);
-              return res.status(200).json({
-                success: true,
-                result,
-                model: gm,
-                usedKeyIndex: kIdx,
-                fallbackKeyUsed: kIdx > 0,
-              });
-            }
-            lastErr = 'Không nhận được nội dung từ Gemini';
-            lastErrorCode = 'UPSTREAM_ERROR';
-          } else {
-            const errJson = await gRes.json().catch(() => ({}));
-            const msg = errJson.error?.message || `HTTP ${gRes.status}`;
-            lastErr = msg;
-            lastErrorCode = classifyAiError(gRes.status, msg);
-            if (lastErrorCode === 'INVALID_KEY') break;
+          } catch (err) {
+            lastErr = err.message;
+            lastErrorCode = classifyAiError(0, err.message, err);
           }
-        } catch (err) {
-          lastErr = err.message;
-          lastErrorCode = classifyAiError(0, err.message, err);
         }
       }
       if (Date.now() >= deadline) break;
@@ -1119,7 +1164,8 @@ async function handleAiRoute(req, res, pathname) {
       return sendError(res, 400, 'ValidationError', parseZodError(parsed.error));
     }
 
-    const { message, conversationId, apiKeys, apiKey } = parsed.data;
+    const { message, conversationId, previousInteractionId, apiKeys, apiKey } = parsed.data;
+    const convId = conversationId || `conv_${crypto.randomUUID()}`;
     const uniqueKeys = await resolveCandidateKeys(req, { apiKeys, apiKey });
     const geminiKeys = uniqueKeys.filter(
       (k) => k.startsWith('AIzaSy') || k.startsWith('AQ.') || (!k.startsWith('sk-') && k.length >= 20)
@@ -1140,6 +1186,11 @@ async function handleAiRoute(req, res, pathname) {
 
     for (let kIdx = 0; kIdx < geminiKeys.length && attempts < MAX_AI_ATTEMPTS; kIdx++) {
       const validKey = geminiKeys[kIdx];
+      const convCacheKey = `${hashToken(validKey)}:${convId}`;
+      const cachedConv = conversationInteractionsCache.get(convCacheKey);
+      const activePrevInteractionId =
+        previousInteractionId ||
+        (cachedConv && Date.now() - cachedConv.timestamp < INTERACTIONS_TTL_MS ? cachedConv.interactionId : undefined);
       const chatModels = await discoverBestGeminiModels(validKey);
       for (const chatModel of chatModels) {
         if (attempts >= MAX_AI_ATTEMPTS) break;
@@ -1151,46 +1202,101 @@ async function handleAiRoute(req, res, pathname) {
         }
         attempts++;
         try {
-          const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(chatModel)}:generateContent`;
-          const chatRes = await fetch(url, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-goog-api-key': validKey,
-            },
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: message }] }],
-              systemInstruction: {
-                parts: [
-                  {
-                    text: 'Bạn là Trợ lý AI Cấp cao chuyên trách Thu mua & Merchandising cho Farmers Market (Việt Nam). Hãy trả lời súc tích, chuyên nghiệp bằng tiếng Việt.',
+          const systemPrompt =
+            'Bạn là Trợ lý AI Cấp cao chuyên trách Thu mua & Merchandising cho Farmers Market (Việt Nam). Hãy trả lời súc tích, chuyên nghiệp bằng tiếng Việt.';
+
+          if (!isVertexExpressKey(validKey) && /^gemini-(?:4|3\.5|2\.5)/i.test(chatModel)) {
+            try {
+              const interRes = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'x-goog-api-key': validKey,
+                },
+                body: JSON.stringify({
+                  model: chatModel,
+                  input: message,
+                  system_instruction: systemPrompt,
+                  ...(activePrevInteractionId ? { previous_interaction_id: activePrevInteractionId } : {}),
+                  generation_config: {
+                    thinking_level: 'low',
+                    max_output_tokens: 4096,
                   },
-                ],
-              },
-              generationConfig: buildGeminiGenerationConfig(chatModel, {
-                temperature: 0.3,
-                maxOutputTokens: 2048,
-              }),
-            }),
-            signal: AbortSignal.timeout(Math.min(PER_ATTEMPT_TIMEOUT_MS, remaining)),
-          });
-          if (chatRes.ok) {
-            const chatData = await chatRes.json();
-            const replyText = extractGeminiText(chatData) || 'Không có phản hồi.';
-            setCachedWorkingModel(validKey, chatModel);
-            return res.status(200).json({
-              success: true,
-              response: replyText,
-              model: chatModel,
-              conversationId: conversationId || `conv_${Date.now()}`,
-            });
-          } else {
-            const errJson = await chatRes.json().catch(() => ({}));
-            const msg = errJson.error?.message || `HTTP ${chatRes.status}`;
-            lastErr = msg;
-            lastErrorCode = classifyAiError(chatRes.status, msg);
-            if (lastErrorCode === 'INVALID_KEY') break;
+                }),
+                signal: AbortSignal.timeout(Math.min(PER_ATTEMPT_TIMEOUT_MS, remaining)),
+              });
+              if (interRes.ok) {
+                const interData = await interRes.json();
+                const outputs = Array.isArray(interData?.outputs) ? interData.outputs : [];
+                const replyText = outputs
+                  .filter((o) => o && (o.type === 'text' || typeof o.text === 'string'))
+                  .map((o) => o.text || '')
+                  .join('')
+                  .trim();
+                if (replyText) {
+                  if (interData.id) {
+                    if (conversationInteractionsCache.size >= MAX_INTERACTIONS_CACHE_SIZE && !conversationInteractionsCache.has(convCacheKey)) {
+                      const oldest = conversationInteractionsCache.keys().next().value;
+                      if (oldest) conversationInteractionsCache.delete(oldest);
+                    }
+                    conversationInteractionsCache.set(convCacheKey, {
+                      interactionId: interData.id,
+                      timestamp: Date.now(),
+                    });
+                  }
+                  setCachedWorkingModel(validKey, chatModel);
+                  return res.status(200).json({
+                    success: true,
+                    response: replyText,
+                    model: chatModel,
+                    conversationId: convId,
+                    interactionId: interData.id || null,
+                    apiMode: 'interactions',
+                  });
+                }
+              }
+            } catch (_) {}
           }
+
+          const chatEndpoints = getGeminiGenerateContentEndpoints(validKey);
+          for (const buildChatUrl of chatEndpoints) {
+            const chatRes = await fetch(buildChatUrl(chatModel), {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'x-goog-api-key': validKey,
+              },
+              body: JSON.stringify({
+                contents: [{ parts: [{ text: message }] }],
+                systemInstruction: {
+                  parts: [{ text: systemPrompt }],
+                },
+                generationConfig: buildGeminiGenerationConfig(chatModel, {
+                  temperature: 0.3,
+                  maxOutputTokens: 2048,
+                }),
+              }),
+              signal: AbortSignal.timeout(Math.min(PER_ATTEMPT_TIMEOUT_MS, remaining)),
+            });
+            if (chatRes.ok) {
+              const chatData = await chatRes.json();
+              const replyText = extractGeminiText(chatData) || 'Không có phản hồi.';
+              setCachedWorkingModel(validKey, chatModel);
+              return res.status(200).json({
+                success: true,
+                response: replyText,
+                model: chatModel,
+                conversationId: convId,
+              });
+            } else {
+              const errJson = await chatRes.json().catch(() => ({}));
+              const msg = errJson.error?.message || `HTTP ${chatRes.status}`;
+              lastErr = msg;
+              lastErrorCode = classifyAiError(chatRes.status, msg);
+              if (lastErrorCode !== 'INVALID_KEY') break;
+            }
+          }
+          if (lastErrorCode === 'INVALID_KEY') break;
         } catch (err) {
           lastErr = err.message;
           lastErrorCode = classifyAiError(0, err.message, err);
@@ -1206,7 +1312,12 @@ async function handleAiRoute(req, res, pathname) {
     );
   }
 
-  return sendError(res, 404, 'NotFound', `Endpoint ${pathname} không tồn tại`);
+  const safePath = sanitizeHeaderValue(pathname).slice(0, 120);
+  return sendError(res, 404, 'NotFound', `Endpoint ${safePath} không tồn tại`);
+}
+
+function getConversationCacheKey(apiKey, conversationId) {
+  return `${hashToken(apiKey)}:${String(conversationId || '')}`;
 }
 
 module.exports = {
@@ -1220,4 +1331,5 @@ module.exports = {
   parseSafeImageDataUrl,
   isVertexExpressKey,
   getGeminiGenerateContentEndpoints,
+  getConversationCacheKey,
 };

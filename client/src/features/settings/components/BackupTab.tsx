@@ -57,6 +57,7 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
     const backupFileInputRef = useRef<HTMLInputElement>(null);
 
     const [exportPassword, setExportPassword] = useState('');
+    const [includeAccountPasswords, setIncludeAccountPasswords] = useState(true);
     const [showExportPassword, setShowExportPassword] = useState(false);
     const [importPassword, setImportPassword] = useState('');
     const [showImportPassword, setShowImportPassword] = useState(false);
@@ -68,7 +69,7 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
       try {
         await dataService.resetInitialized();
         await onRefreshStats();
-        toast.success('IndexedDB đã được kiểm tra & kết nối lại thành công!');
+        toast.success('IndexedDB đã được kiểm tra & kết nối lại thành công!', { id: 'idb-repair' });
       } catch {
         toast.error('Không thể tự sửa IndexedDB. Thử F5 hoặc mở tab mới.');
       } finally {
@@ -111,25 +112,36 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
     };
 
     const handleExportFMBackup = async () => {
+      const trimmedPass = exportPassword.trim();
+      if (includeAccountPasswords && !trimmedPass) {
+        toast.error(
+          'Bắt buộc nhập mật khẩu mã hoá (Passphrase) khi xuất kèm mật khẩu tài khoản, hoặc bỏ chọn "Kèm mật khẩu tài khoản".',
+          { duration: 6000 }
+        );
+        return;
+      }
+
       setIsExportingBackup(true);
       try {
         await backupService.exportFullBackup({
           includeActivities: true,
-          passphrase: exportPassword.trim() || undefined,
+          includeAccountPasswords,
+          passphrase: trimmedPass || undefined,
         });
-        if (exportPassword.trim()) {
+        if (trimmedPass) {
           toast.success(
             '🔒 Đã xuất file .fmbackup MÃ HOÁ (AES-GCM-256) thành công! Hãy nhớ mật khẩu để giải mã.',
             { duration: 6000 }
           );
         } else {
-          toast.success('✅ Đã xuất file .fmbackup thành công! File chứa toàn bộ dữ liệu của bạn.', {
-            duration: 5000,
-          });
+          toast.success(
+            '✅ Đã xuất file .fmbackup không mã hoá (đã tự động loại bỏ mật khẩu tài khoản để đảm bảo an toàn).',
+            { duration: 5500 }
+          );
         }
-      } catch (err) {
+      } catch (err: any) {
         console.error(err);
-        toast.error('Lỗi khi xuất file backup. Vui lòng thử lại.');
+        toast.error(err?.message || 'Lỗi khi xuất file backup. Vui lòng thử lại.');
       } finally {
         setIsExportingBackup(false);
       }
@@ -316,15 +328,19 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
                 className="text-[12px] font-semibold text-[#1d1d1f] dark:text-white flex items-center gap-1.5"
               >
                 <SFLock size={13} className="text-[#0071e3]" />
-                Mật khẩu bảo vệ file sao lưu (Khuyến nghị mã hoá AES-GCM-256):
+                Mật khẩu bảo vệ file sao lưu {includeAccountPasswords ? '(Bắt buộc khi kèm mật khẩu tài khoản):' : '(Tùy chọn — AES-GCM-256):'}
               </label>
               {exportPassword.trim() ? (
                 <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
                   🔒 Đã bật mã hoá AES-GCM-256
                 </span>
+              ) : includeAccountPasswords ? (
+                <span className="text-[11px] text-rose-600 dark:text-rose-400 font-medium">
+                  ⚠️ Bắt buộc nhập mật khẩu mã hoá
+                </span>
               ) : (
-                <span className="text-[11px] text-amber-600 dark:text-amber-400 font-medium">
-                  ⚠️ Chưa đặt mật khẩu mã hoá
+                <span className="text-[11px] text-[#86868b] dark:text-[#a1a1a6] font-medium">
+                  Xuất không mã hoá (đã loại mật khẩu TK)
                 </span>
               )}
             </div>
@@ -332,7 +348,11 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
               <input
                 id="fm-backup-export-password"
                 type={showExportPassword ? 'text' : 'password'}
-                placeholder="Khuyến nghị nhập mật khẩu để mã hoá AES-GCM-256 (để trống nếu xuất không mã hoá)..."
+                placeholder={
+                  includeAccountPasswords
+                    ? 'Nhập mật khẩu mã hoá AES-GCM-256 để bảo vệ mật khẩu tài khoản...'
+                    : 'Nhập mật khẩu nếu muốn mã hoá toàn bộ file (có thể để trống)...'
+                }
                 value={exportPassword}
                 onChange={(e) => setExportPassword(e.target.value)}
                 className="w-full px-3.5 py-2 pr-10 rounded-xl text-[12.5px] bg-white/90 dark:bg-white/10 border border-black/10 dark:border-white/12 outline-none focus:border-[#0088FF] dark:focus:border-[#0091FF] focus:ring-2 focus:ring-[#0088FF]/25 text-[#1d1d1f] dark:text-white font-mono transition-[border-color,box-shadow] duration-180 ease-spring"
@@ -347,17 +367,24 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
                 {showExportPassword ? <SFEyeSlash size={15} /> : <SFEye size={15} />}
               </button>
             </div>
-            {!exportPassword.trim() && counts.accounts > 0 && (
+            <div className="pt-1">
+              <AppleCheckbox
+                checked={includeAccountPasswords}
+                onChange={setIncludeAccountPasswords}
+                label="Kèm mật khẩu tài khoản trong file sao lưu (bắt buộc nhập mật khẩu mã hoá AES-GCM-256; API Key & SMTP luôn được loại trừ)"
+              />
+            </div>
+            {!exportPassword.trim() && includeAccountPasswords && (
               <div
                 role="alert"
                 className="flex items-start gap-2 px-3 py-2 rounded-lg bg-amber-500/10 dark:bg-amber-500/15 border border-amber-500/25 text-[11.5px] text-amber-800 dark:text-amber-300 leading-relaxed"
               >
                 <SFShieldFill size={13} className="shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
                 <span>
-                  <strong>Khuyến nghị bảo mật:</strong> Workspace hiện có{' '}
-                  <strong>{counts.accounts} tài khoản</strong> chứa mật khẩu. Nếu xuất file không đặt mật khẩu,
-                  dữ liệu trong <code className="font-mono">.fmbackup</code> sẽ lưu ở dạng văn bản thuần — nên đặt
-                  mật khẩu mã hoá <strong>AES-GCM-256</strong> trước khi tải xuống hoặc chia sẻ.
+                  <strong>Chính sách bảo mật:</strong> Để tránh lộ mật khẩu khi gửi file{' '}
+                  <code className="font-mono">.fmbackup</code> qua email/Zalo, bạn phải nhập mật khẩu mã hoá{' '}
+                  <strong>AES-GCM-256</strong> ở trên. Nếu chỉ muốn xuất không mã hoá, hãy bỏ chọn{' '}
+                  <strong>&ldquo;Kèm mật khẩu tài khoản&rdquo;</strong>.
                 </span>
               </div>
             )}
@@ -368,11 +395,15 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
               variant="glassProminent"
               size="sm"
               onClick={handleExportFMBackup}
-              disabled={isExportingBackup}
+              disabled={isExportingBackup || (includeAccountPasswords && !exportPassword.trim())}
               icon={isExportingBackup ? <SFArrowClockwise size={15} className="animate-spin" /> : <SFArrowUpDocument size={15} />}
-              title="Xuất toàn bộ dữ liệu ra file .fmbackup"
+              title={
+                includeAccountPasswords && !exportPassword.trim()
+                  ? 'Nhập mật khẩu mã hoá hoặc bỏ chọn kèm mật khẩu tài khoản để xuất'
+                  : 'Xuất toàn bộ dữ liệu ra file .fmbackup'
+              }
             >
-              {isExportingBackup ? 'Đang xuất…' : exportPassword.trim() ? 'Xuất mã hoá' : 'Xuất .fmbackup'}
+              {isExportingBackup ? 'Đang xuất…' : exportPassword.trim() ? 'Xuất mã hoá' : 'Xuất không mật khẩu'}
             </Button>
 
             <Button

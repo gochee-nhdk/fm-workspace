@@ -5,7 +5,14 @@ const MAX_JSON_DEPTH = 12;
 const MAX_JSON_NODES = 10000;
 const SAFE_HOST_HEADER_RE = /^[a-zA-Z0-9.-]+(:\d{1,5})?$/;
 const HEADER_INJECTION_RE = /[\r\n\0\u0085\u2028\u2029]/;
-const VERCEL_APP_ORIGIN_RE = /^https:\/\/fm-workspace(?:-[a-z0-9-]+)?\.vercel\.app$/i;
+const SAFE_TEAM_SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
+
+function buildVercelTeamPreviewRegex() {
+  const slug = String(process.env.VERCEL_TEAM_SLUG || '').trim();
+  if (!slug || !SAFE_TEAM_SLUG_RE.test(slug)) return null;
+  const escaped = slug.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`^https:\\/\\/fm-workspace-[a-z0-9-]+-${escaped}\\.vercel\\.app$`, 'i');
+}
 
 function isHostedEnvironment() {
   return (
@@ -99,11 +106,12 @@ function evaluateOrigin(req) {
           (!hosted && safeNormalizedOrigin === `http://${host}`));
       const matchesLocalDev =
         !hosted && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?$/.test(safeNormalizedOrigin);
-      const matchesVercelApp = VERCEL_APP_ORIGIN_RE.test(safeNormalizedOrigin);
+      const teamPreviewRegex = buildVercelTeamPreviewRegex();
+      const matchesTeamPreview = Boolean(teamPreviewRegex && teamPreviewRegex.test(safeNormalizedOrigin));
 
       if (
         envOrigins.has(safeNormalizedOrigin) ||
-        matchesVercelApp ||
+        matchesTeamPreview ||
         matchesSameHost ||
         matchesLocalDev
       ) {
@@ -129,10 +137,9 @@ function applyCorsAndSecurityHeaders(req, res) {
 
   if (isAllowedOrigin && safeNormalizedOrigin) {
     res.setHeader('Access-Control-Allow-Origin', safeNormalizedOrigin);
-    res.setHeader('Access-Control-Allow-Credentials', 'true');
   }
   res.setHeader('Vary', 'Origin');
-  res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,POST,PUT,DELETE');
+  res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
   res.setHeader(
     'Access-Control-Allow-Headers',
     'Content-Type, Accept, X-Requested-With, X-Suppress-Error-Toast, Authorization'
@@ -182,11 +189,24 @@ function escapeHtml(str) {
 }
 
 /**
- * Resolve real client IP behind reverse proxies (Render / Cloudflare).
- * Takes the LAST hop appended by the trusted proxy in X-Forwarded-For so clients
- * cannot spoof the leftmost IP to bypass rate limits.
+ * Resolve real client IP behind reverse proxies (Vercel / Render / Cloudflare).
+ * Prefers platform-verified headers (`x-vercel-forwarded-for`, `x-real-ip`),
+ * falling back to the LAST hop appended by the trusted proxy in `x-forwarded-for`
+ * so clients cannot spoof the leftmost IP to bypass rate limits.
  */
 function getClientIp(req) {
+  const vercelFwd = req.headers['x-vercel-forwarded-for'];
+  if (typeof vercelFwd === 'string' && vercelFwd.trim().length > 0) {
+    const first = vercelFwd
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)[0];
+    if (first) return first;
+  }
+  const realIp = req.headers['x-real-ip'];
+  if (typeof realIp === 'string' && realIp.trim().length > 0) {
+    return realIp.trim();
+  }
   const fwd = req.headers['x-forwarded-for'];
   if (typeof fwd === 'string' && fwd.length > 0) {
     const hops = fwd
