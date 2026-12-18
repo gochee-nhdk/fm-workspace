@@ -127,10 +127,11 @@ export const AccountDrawerForm: React.FC<AccountDrawerFormProps> = ({
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
-          <label className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
+          <label htmlFor="account-software" className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
             Phần mềm / Hệ thống <span className="text-[#FF383C] font-bold ml-0.5">*</span>
           </label>
           <Input
+            id="account-software"
             placeholder="vd: SAP, POS, DMS, Bravo, Gmail, Nội bộ..."
             value={software}
             onChange={(e) => {
@@ -143,10 +144,11 @@ export const AccountDrawerForm: React.FC<AccountDrawerFormProps> = ({
         </div>
 
         <div>
-          <label className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
+          <label htmlFor="account-username" className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
             Tên đăng nhập / Email / ID <span className="text-[#FF383C] font-bold ml-0.5">*</span>
           </label>
           <Input
+            id="account-username"
             placeholder="user@farmersmarket.vn hoặc username"
             value={username}
             onChange={(e) => {
@@ -158,11 +160,12 @@ export const AccountDrawerForm: React.FC<AccountDrawerFormProps> = ({
         </div>
 
         <div>
-          <label className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
+          <label htmlFor="account-password" className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
             Mật khẩu
           </label>
           <div className="group relative flex items-center rounded-xl shadow-2xs">
             <input
+              id="account-password"
               type={showPassword ? 'text' : 'password'}
               placeholder="Nhập mật khẩu..."
               className="w-full text-[13px] rounded-xl border border-black/10 dark:border-white/12 bg-white/85 dark:bg-[#1c1c22]/85 pl-9 pr-10 py-2.5 text-[#1d1d1f] dark:text-white placeholder:text-[#86868b] dark:placeholder:text-[#a1a1a6] hover:border-black/20 dark:hover:border-white/25 focus:outline-none focus:ring-2 focus:ring-[#0088FF]/35 dark:focus:ring-[#0091FF]/45 focus:border-[#0088FF] dark:focus:border-[#0091FF] focus:shadow-[0_0_14px_rgba(0,136,255,0.25)] dark:focus:shadow-[0_0_18px_rgba(0,145,255,0.32)] font-mono transition-colors duration-200 ease-spring"
@@ -183,10 +186,11 @@ export const AccountDrawerForm: React.FC<AccountDrawerFormProps> = ({
         </div>
 
         <div>
-          <label className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
+          <label htmlFor="account-login-url" className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
             Đường dẫn đăng nhập (URL)
           </label>
           <Input
+            id="account-login-url"
             placeholder="https://... hoặc tên miền (vd: app.example.com)"
             value={link}
             onChange={(e) => setLink(e.target.value)}
@@ -198,10 +202,11 @@ export const AccountDrawerForm: React.FC<AccountDrawerFormProps> = ({
         </div>
 
         <div>
-          <label className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
+          <label htmlFor="account-order" className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
             Thứ tự (STT)
           </label>
           <Input
+            id="account-order"
             type="number"
             placeholder="Tự động"
             value={stt}
@@ -210,10 +215,11 @@ export const AccountDrawerForm: React.FC<AccountDrawerFormProps> = ({
         </div>
 
         <div>
-          <label className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
+          <label htmlFor="account-note" className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
             Ghi chú
           </label>
           <textarea
+            id="account-note"
             rows={2}
             className="w-full text-[13px] rounded-xl border border-black/10 dark:border-white/12 bg-white/85 dark:bg-[#1c1c22]/85 p-3 text-[#1d1d1f] dark:text-white hover:border-black/20 dark:hover:border-white/25 focus:outline-none focus:ring-2 focus:ring-[#0088FF]/35 dark:focus:ring-[#0091FF]/45 focus:border-[#0088FF] dark:focus:border-[#0091FF] focus:shadow-[0_0_14px_rgba(0,136,255,0.25)] dark:focus:shadow-[0_0_18px_rgba(0,145,255,0.32)] resize-none transition-colors duration-200 ease-spring placeholder:text-[#86868b] dark:placeholder:text-[#a1a1a6] shadow-2xs"
             placeholder="Ghi chú phân quyền, tài khoản chung hay cá nhân..."

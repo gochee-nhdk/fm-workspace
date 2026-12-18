@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useCallback, useLayoutEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useLayoutEffect, useId } from 'react';
 import { createPortal } from 'react-dom';
 import { cn } from '@/lib/utils';
 import { SFChevronDown, SFPlus } from 'sf-symbols-lib';
@@ -49,6 +49,7 @@ export const AppleListbox: React.FC<AppleListboxProps> = ({
   error,
   usePortal = true,
 }) => {
+  const triggerId = useId();
   const [isOpen, setIsOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -267,13 +268,14 @@ export const AppleListbox: React.FC<AppleListboxProps> = ({
   return (
     <div className={cn('relative w-full select-none font-sans', compact && 'w-auto inline-block', className)}>
       {label && (
-        <label className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
+        <label htmlFor={triggerId} className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
           {label}
         </label>
       )}
 
       {/* Trigger Capsule Button */}
       <button
+        id={triggerId}
         ref={triggerRef}
         type="button"
         disabled={disabled}

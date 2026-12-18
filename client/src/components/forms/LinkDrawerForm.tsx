@@ -162,10 +162,11 @@ export const LinkDrawerForm: React.FC<LinkDrawerFormProps> = ({
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
-          <label className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
+          <label htmlFor="link-name" className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
             Tên hạng mục / Công cụ <span className="text-[#FF383C] font-bold ml-0.5">*</span>
           </label>
           <Input
+            id="link-name"
             placeholder="vd: SAP, POS Bán Hàng, Báo Date Thiên Lương..."
             value={hangMuc}
             onChange={(e) => {
@@ -178,11 +179,12 @@ export const LinkDrawerForm: React.FC<LinkDrawerFormProps> = ({
         </div>
 
         <div>
-          <label className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
+          <label htmlFor="link-url" className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
             Đường dẫn (URL)
           </label>
           <div className="relative">
             <Input
+              id="link-url"
               placeholder="https://... hoặc tên miền (vd: google.com)"
               value={link}
               onChange={(e) => {
@@ -225,25 +227,32 @@ export const LinkDrawerForm: React.FC<LinkDrawerFormProps> = ({
             />
 
             {isCustomCategory && (
-              <input
-                type="text"
-                autoFocus
-                placeholder="Nhập tên phân nhóm mới..."
-                className="mt-2 w-full text-[13px] rounded-xl border border-[#0088FF] dark:border-[#0091FF] bg-white/85 dark:bg-[#1c1c22]/85 px-3.5 py-2 text-[#1d1d1f] dark:text-white placeholder:text-[#86868b] dark:placeholder:text-[#a1a1a6] focus:outline-none focus:ring-2 focus:ring-[#0088FF]/35 dark:focus:ring-[#0091FF]/45 focus:shadow-[0_0_12px_rgba(0,136,255,0.25)] transition-colors duration-200 ease-spring font-medium shadow-2xs"
-                value={customCategory}
-                onChange={(e) => {
-                  setCustomCategory(e.target.value);
-                  setCategory(e.target.value);
-                }}
-              />
+              <div className="mt-2">
+                <label htmlFor="link-custom-category" className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
+                  Tên nhóm mới
+                </label>
+                <input
+                  id="link-custom-category"
+                  type="text"
+                  autoFocus
+                  placeholder="Nhập tên phân nhóm mới..."
+                  className="w-full text-[13px] rounded-xl border border-[#0088FF] dark:border-[#0091FF] bg-white/85 dark:bg-[#1c1c22]/85 px-3.5 py-2 text-[#1d1d1f] dark:text-white placeholder:text-[#86868b] dark:placeholder:text-[#a1a1a6] focus:outline-none focus:ring-2 focus:ring-[#0088FF]/35 dark:focus:ring-[#0091FF]/45 focus:shadow-[0_0_12px_rgba(0,136,255,0.25)] transition-colors duration-200 ease-spring font-medium shadow-2xs"
+                  value={customCategory}
+                  onChange={(e) => {
+                    setCustomCategory(e.target.value);
+                    setCategory(e.target.value);
+                  }}
+                />
+              </div>
             )}
           </div>
 
           <div>
-            <label className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
+            <label htmlFor="link-order" className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
               Thứ tự (STT)
             </label>
             <Input
+              id="link-order"
               type="number"
               placeholder="Tự động"
               value={stt}
@@ -253,10 +262,11 @@ export const LinkDrawerForm: React.FC<LinkDrawerFormProps> = ({
         </div>
 
         <div>
-          <label className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
+          <label htmlFor="link-note" className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
             Ghi chú / Hướng dẫn
           </label>
           <textarea
+            id="link-note"
             rows={3}
             className="w-full text-[13px] rounded-xl border border-black/10 dark:border-white/12 bg-white/85 dark:bg-[#1c1c22]/85 p-3 text-[#1d1d1f] dark:text-white hover:border-black/20 dark:hover:border-white/25 focus:outline-none focus:ring-2 focus:ring-[#0088FF]/35 dark:focus:ring-[#0091FF]/45 focus:border-[#0088FF] dark:focus:border-[#0091FF] focus:shadow-[0_0_14px_rgba(0,136,255,0.25)] dark:focus:shadow-[0_0_18px_rgba(0,145,255,0.32)] resize-none transition-colors duration-200 ease-spring placeholder:text-[#86868b] dark:placeholder:text-[#a1a1a6] shadow-2xs"
             placeholder="Ghi chú về cách dùng, chu kỳ báo cáo, hoặc người phụ trách..."

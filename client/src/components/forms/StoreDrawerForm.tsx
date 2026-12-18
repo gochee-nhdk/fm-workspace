@@ -144,10 +144,11 @@ export const StoreDrawerForm: React.FC<StoreDrawerFormProps> = ({
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
-          <label className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
+          <label htmlFor="store-code" className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
             Mã cửa hàng <span className="text-[#FF383C] font-bold ml-0.5">*</span>
           </label>
           <Input
+            id="store-code"
             placeholder="vd: FM01, FM09, FM-DISTRICT7..."
             className="uppercase placeholder:normal-case"
             value={storeCode}
@@ -161,10 +162,11 @@ export const StoreDrawerForm: React.FC<StoreDrawerFormProps> = ({
         </div>
 
         <div>
-          <label className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
+          <label htmlFor="store-address" className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
             Địa chỉ chi tiết <span className="text-[#FF383C] font-bold ml-0.5">*</span>
           </label>
           <textarea
+            id="store-address"
             rows={3}
             className={cn(
               'w-full text-[13px] rounded-xl border border-black/10 dark:border-white/12 bg-white/85 dark:bg-[#1c1c22]/85 p-3 text-[#1d1d1f] dark:text-white hover:border-black/20 dark:hover:border-white/25 focus:outline-none focus:ring-2 focus:ring-[#0088FF]/35 dark:focus:ring-[#0091FF]/45 focus:border-[#0088FF] dark:focus:border-[#0091FF] focus:shadow-[0_0_14px_rgba(0,136,255,0.25)] dark:focus:shadow-[0_0_18px_rgba(0,145,255,0.32)] resize-none transition-colors duration-200 ease-spring placeholder:text-[#86868b] dark:placeholder:text-[#a1a1a6] shadow-2xs',
@@ -181,10 +183,11 @@ export const StoreDrawerForm: React.FC<StoreDrawerFormProps> = ({
         </div>
 
         <div>
-          <label className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
+          <label htmlFor="store-maps-url" className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
             Link Google Maps
           </label>
           <Input
+            id="store-maps-url"
             placeholder="https://maps.app.goo.gl/... hoặc https://google.com/maps/..."
             value={googleMaps}
             onChange={(e) => setGoogleMaps(e.target.value)}
