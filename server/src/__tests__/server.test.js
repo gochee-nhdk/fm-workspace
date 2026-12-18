@@ -1,7 +1,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
-const { createServer } = require('../index');
+const { createServer, resolveListenConfig } = require('../index');
 const {
   getClientIp,
   sanitizeObject,
@@ -47,9 +47,29 @@ async function runTests() {
     assert.strictEqual(healthJson.status, 'ok', 'GET /health status should be ok');
     assert.strictEqual(healthJson.mode, 'local-first-stateless', 'Server should run in local-first-stateless mode');
 
-    // 2. API healthcheck path (/api/health)
+    // 2. API healthcheck path (/api/health) & HEAD /health probe
     const apiHealthRes = await fetch(`${baseUrl}/api/health`);
     assert.strictEqual(apiHealthRes.status, 200, 'GET /api/health should return 200');
+    const headHealthRes = await fetch(`${baseUrl}/health`, { method: 'HEAD' });
+    assert.strictEqual(headHealthRes.status, 200, 'HEAD /health should return 200');
+
+    // 2b. Render listen config always enforces 0.0.0.0 even when stray HOST env is set
+    assert.deepStrictEqual(
+      resolveListenConfig({ RENDER: 'true', PORT: '10000', HOST: '127.0.0.1' }),
+      { host: '0.0.0.0', port: 10000, isRender: true, isProdOrHosted: true }
+    );
+    assert.deepStrictEqual(
+      resolveListenConfig({ RENDER_SERVICE_ID: 'srv-123', HOST: 'localhost', PORT: 'bad' }),
+      { host: '0.0.0.0', port: 3000, isRender: true, isProdOrHosted: true }
+    );
+    assert.deepStrictEqual(
+      resolveListenConfig({ NODE_ENV: 'production', PORT: '8080', HOST: '127.0.0.1' }),
+      { host: '0.0.0.0', port: 8080, isRender: false, isProdOrHosted: true }
+    );
+    assert.deepStrictEqual(
+      resolveListenConfig({ LOCAL_DEV: 'true', PORT: '3001' }),
+      { host: '127.0.0.1', port: 3001, isRender: false, isProdOrHosted: false }
+    );
 
     // 3. Account & Cloud Sync routes completely removed (404)
     for (const removedRoute of [

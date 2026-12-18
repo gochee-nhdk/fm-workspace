@@ -129,18 +129,45 @@ function createServer() {
     await handleApiRequest(req, res);
   });
 
-  // Mitigate Slowloris / hanging connections
-  server.headersTimeout = 15000;
-  server.requestTimeout = 30000;
-  server.keepAliveTimeout = 10000;
+  // Render Node.js recommended timeouts (keepAliveTimeout < headersTimeout <= requestTimeout)
+  server.keepAliveTimeout = 120000;
+  server.headersTimeout = 125000;
+  server.requestTimeout = 130000;
   return server;
+}
+
+function resolveListenConfig(env = process.env) {
+  const parsedPort = Number(env.PORT);
+  const port = Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort <= 65535 ? parsedPort : 3000;
+  const isRender = Boolean(
+    env.RENDER ||
+    env.RENDER_SERVICE_ID ||
+    env.RENDER_EXTERNAL_URL ||
+    env.RENDER_INSTANCE_ID
+  );
+  const isProdOrHosted =
+    isRender ||
+    env.HOSTED === 'true' ||
+    (env.NODE_ENV === 'production' && !env.LOCAL_DEV && !env.ELECTRON_RUN);
+
+  // Cloud hosts (Render) require 0.0.0.0; never allow a stray HOST=127.0.0.1/localhost to hide the port
+  const rawHost = typeof env.HOST === 'string' ? env.HOST.trim() : '';
+  const host = isProdOrHosted ? '0.0.0.0' : (rawHost || '127.0.0.1');
+  return { host, port, isRender, isProdOrHosted };
 }
 
 if (require.main === module) {
   const server = createServer();
-  const port = Number(process.env.PORT) || 3000;
-  const isProdOrRender = Boolean(process.env.RENDER) || process.env.NODE_ENV === 'production';
-  const host = process.env.HOST || (isProdOrRender ? '0.0.0.0' : '127.0.0.1');
+  const { host, port, isRender } = resolveListenConfig(process.env);
+
+  console.log(
+    `[FM Workspace Backend] Booting stateless proxy on http://${host}:${port} (node ${process.version}, render=${isRender}, env=${process.env.NODE_ENV || 'unset'})`
+  );
+
+  server.on('error', (err) => {
+    console.error('[FM Workspace Backend] Fatal server error:', err?.code || err?.message || err);
+    process.exit(1);
+  });
 
   server.listen(port, host, () => {
     console.log(`[FM Workspace Backend] Stateless proxy listening on http://${host}:${port}`);
@@ -156,6 +183,14 @@ if (require.main === module) {
 
   process.on('SIGINT', () => shutdown('SIGINT'));
   process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('uncaughtException', (err) => {
+    console.error('[FM Workspace Backend] Uncaught exception:', err?.stack || err);
+    process.exit(1);
+  });
+  process.on('unhandledRejection', (reason) => {
+    console.error('[FM Workspace Backend] Unhandled rejection:', reason);
+    process.exit(1);
+  });
 }
 
-module.exports = { createServer };
+module.exports = { createServer, resolveListenConfig };

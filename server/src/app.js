@@ -64,6 +64,20 @@ async function handleApiRequest(req, res, forcedPath) {
   }
 
   const pathname = resolvePathname(req, forcedPath);
+
+  // Fast-path health check for Render GET/HEAD probes before body/query parsing
+  if ((method === 'GET' || method === 'HEAD') && (pathname === '/health' || pathname === '' || pathname === '/')) {
+    if (method === 'HEAD') {
+      return res.status(200).end();
+    }
+    return res.status(200).json({
+      status: 'ok',
+      mode: 'local-first-stateless',
+      service: 'FM Workspace Backend Proxy (Render)',
+      timestamp: new Date().toISOString(),
+    });
+  }
+
   const maxBodyBytes = getMaxBodyBytesForPath(pathname);
 
   // Parse string body if received as raw text (with per-route size, depth & prototype-pollution guard)
@@ -99,17 +113,7 @@ async function handleApiRequest(req, res, forcedPath) {
   }
 
   try {
-    // 1. Health Check (Render healthCheckPath: /health & /api/health)
-    if (pathname === '/health' || pathname === '' || pathname === '/') {
-      return res.status(200).json({
-        status: 'ok',
-        mode: 'local-first-stateless',
-        service: 'FM Workspace Backend Proxy (Render)',
-        timestamp: new Date().toISOString(),
-      });
-    }
-
-    // 2. AI Proxy Routes (Stateless — no user account required)
+    // 1. AI Proxy Routes (Stateless — no user account required)
     if (pathname.startsWith('/ai/')) {
       return await handleAiRoute(req, res, pathname);
     }
