@@ -3977,20 +3977,26 @@ export const QuickNoteWindow: React.FC = () => {
             {/* Soft GPU Scrim Backdrop — fades smoothly on both open & close */}
             <div
               onClick={() => setShowSidebar(false)}
+              style={{
+                transitionDuration: showSidebar ? '260ms' : '200ms',
+                transitionTimingFunction: showSidebar ? 'ease-out' : 'ease-in',
+              }}
               className={cn(
                 "absolute inset-0 z-20 bg-black/[0.10] dark:bg-black/35 transition-opacity will-change-[opacity]",
-                showSidebar
-                  ? "opacity-100 duration-[260ms] ease-out pointer-events-auto"
-                  : "opacity-0 duration-[200ms] ease-in pointer-events-none"
+                showSidebar ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"
               )}
             />
             <div
               aria-hidden={!showSidebar}
+              style={{
+                transitionDuration: showSidebar ? '280ms' : '210ms',
+                transitionTimingFunction: showSidebar
+                  ? 'cubic-bezier(0.22, 1, 0.36, 1)'
+                  : 'cubic-bezier(0.32, 0.72, 0, 1)',
+              }}
               className={cn(
                 "absolute top-0 left-0 bottom-0 w-full max-w-[280px] z-30 flex flex-col bg-[#fbfbfd]/95 dark:bg-[#17171f]/95 backdrop-blur-2xl shrink-0 border-r border-black/[0.08] dark:border-white/[0.10] shadow-[12px_0_36px_rgba(0,0,0,0.10)] dark:shadow-[12px_0_40px_rgba(0,0,0,0.48)] transition-[transform,opacity] will-change-[transform,opacity]",
-                showSidebar
-                  ? "translate-x-0 opacity-100 duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] pointer-events-auto"
-                  : "-translate-x-full opacity-0 duration-[210ms] ease-[cubic-bezier(0.32,0.72,0,1)] pointer-events-none"
+                showSidebar ? "translate-x-0 opacity-100 pointer-events-auto" : "-translate-x-full opacity-0 pointer-events-none"
               )}
             >
               {/* Sidebar Search Bar & Actions — Apple Notes Frosted Header */}

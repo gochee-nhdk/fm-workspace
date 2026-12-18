@@ -117,7 +117,6 @@ export const LinkTableRow = React.memo<LinkTableRowProps>(({
           >
             <SFLine3Horizontal size={13} />
           </span>
-          <span className="w-2 h-2 rounded-full bg-[#0066cc] dark:bg-[#2997ff] shrink-0" />
           <span className="truncate" title={item.hangMuc}>{item.hangMuc}</span>
         </div>
       </td>

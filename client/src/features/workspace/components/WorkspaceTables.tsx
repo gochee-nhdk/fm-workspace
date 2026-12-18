@@ -483,7 +483,6 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
                         <div key={item.id} className="p-3.5 space-y-2.5">
                           <div className="flex items-start justify-between gap-2">
                             <div className="flex items-center gap-2 min-w-0 flex-1">
-                              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" />
                               <p className="text-[14.5px] font-semibold text-[#1d1d1f] dark:text-white truncate">
                                 {item.software}
                               </p>
