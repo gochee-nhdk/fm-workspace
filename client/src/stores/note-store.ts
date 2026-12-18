@@ -189,12 +189,17 @@ export const useNoteStore = create<NoteStoreState>((set, get) => ({
           ? currentActiveChecklistId
           : (checklistNotes[0]?.id || null);
 
+        const currentActiveNoteId = get().activeNoteId;
+        const validActiveNoteId = (currentActiveNoteId && notes.some((n) => n.id === currentActiveNoteId))
+          ? currentActiveNoteId
+          : (nextActiveTextId || nextActiveChecklistId);
+
         set({
           notes,
           loading: false,
           activeTextNoteId: nextActiveTextId,
           activeChecklistId: nextActiveChecklistId,
-          activeNoteId: get().activeNoteId || nextActiveTextId || nextActiveChecklistId,
+          activeNoteId: validActiveNoteId,
         });
       } catch (err) {
         console.error('Failed to load notes:', err);
@@ -356,6 +361,12 @@ export const useNoteStore = create<NoteStoreState>((set, get) => ({
         };
       });
     } catch (err) {
+      // Roll back optimistic state if no newer edit superseded this revision
+      if (noteUpdateRevisions.get(id) === revision) {
+        set((state) => ({
+          notes: state.notes.map((n) => (n.id === id ? current : n)),
+        }));
+      }
       console.error('Failed to persist note update:', err);
       toast.error('Không thể lưu ghi chú vào bộ nhớ trình duyệt. Vui lòng kiểm tra dung lượng trống.', {
         id: 'note-save-error',

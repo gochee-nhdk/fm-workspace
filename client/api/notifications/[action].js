@@ -2,156 +2,18 @@ import dns from 'node:dns/promises';
 import net from 'node:net';
 import nodemailer from 'nodemailer';
 import { z } from 'zod';
+import {
+  escapeHtml,
+  containsHeaderInjection,
+  sanitizeHeaderValue,
+  checkRateLimit,
+  prepareVercelRequest,
+  sendError,
+  parseZodError,
+} from '../_lib/http.js';
 
 const ALLOWED_SMTP_PORTS = new Set([25, 465, 587, 2525]);
-const HEADER_INJECTION_RE = /[\r\n\0\u0085\u2028\u2029]/;
-const VERCEL_APP_ORIGIN_RE = /^https:\/\/fm-workspace(?:-[a-z0-9-]+)?\.vercel\.app$/i;
-const SAFE_HOST_HEADER_RE = /^[a-zA-Z0-9.-]+(:\d{1,5})?$/;
-const RATE_LIMIT_BUCKETS = new Map();
-const MAX_RATE_LIMIT_KEYS = 1000;
-
-function isHostedEnvironment() {
-  return (
-    Boolean(process.env.VERCEL) ||
-    Boolean(process.env.VERCEL_ENV) ||
-    Boolean(process.env.RENDER) ||
-    process.env.NODE_ENV === 'production'
-  );
-}
-
-function containsHeaderInjection(val) {
-  return typeof val === 'string' && HEADER_INJECTION_RE.test(val);
-}
-
-function sanitizeHeaderValue(val) {
-  return String(val || '')
-    .replace(/[\r\n\0\x00-\x1f\x7f\u0085\u2028\u2029]+/g, ' ')
-    .trim();
-}
-
-function escapeHtml(str) {
-  if (!str || typeof str !== 'string') return '';
-  return str
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;')
-    .replace(/`/g, '&#96;');
-}
-
-function normalizeOrigin(url) {
-  if (!url || typeof url !== 'string' || HEADER_INJECTION_RE.test(url)) return '';
-  return url.trim().replace(/\/+$/, '');
-}
-
-function evaluateOrigin(req) {
-  const origin = req.headers?.origin;
-  const host =
-    typeof req.headers?.host === 'string' && SAFE_HOST_HEADER_RE.test(req.headers.host)
-      ? req.headers.host
-      : '';
-  const hosted = isHostedEnvironment();
-
-  const envOrigins = new Set(
-    (process.env.ALLOWED_ORIGINS || '')
-      .split(',')
-      .map(normalizeOrigin)
-      .filter(Boolean)
-  );
-  for (const candidate of [
-    process.env.CLIENT_URL,
-    process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '',
-    process.env.VERCEL_PROJECT_PRODUCTION_URL
-      ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
-      : '',
-    process.env.VERCEL_BRANCH_URL ? `https://${process.env.VERCEL_BRANCH_URL}` : '',
-    'https://fm-workspace.vercel.app',
-  ]) {
-    const norm = normalizeOrigin(candidate);
-    if (norm) envOrigins.add(norm);
-  }
-
-  let isAllowedOrigin = false;
-  let safeNormalizedOrigin = '';
-  if (!origin) {
-    isAllowedOrigin = !hosted;
-  } else {
-    safeNormalizedOrigin = normalizeOrigin(origin);
-    if (safeNormalizedOrigin) {
-      const matchesSameHost =
-        Boolean(host) &&
-        (safeNormalizedOrigin === `https://${host}` ||
-          (!hosted && safeNormalizedOrigin === `http://${host}`));
-      const matchesLocalDev =
-        !hosted && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?$/.test(safeNormalizedOrigin);
-      const matchesVercelApp = VERCEL_APP_ORIGIN_RE.test(safeNormalizedOrigin);
-      if (
-        envOrigins.has(safeNormalizedOrigin) ||
-        matchesVercelApp ||
-        matchesSameHost ||
-        matchesLocalDev
-      ) {
-        isAllowedOrigin = true;
-      }
-    }
-  }
-
-  return { isAllowedOrigin, safeNormalizedOrigin, hasOrigin: Boolean(origin), hosted };
-}
-
-function applyHeaders(req, res) {
-  const result = evaluateOrigin(req);
-  if (result.isAllowedOrigin && result.safeNormalizedOrigin) {
-    res.setHeader('Access-Control-Allow-Origin', result.safeNormalizedOrigin);
-  }
-  res.setHeader('Vary', 'Origin');
-  res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,POST');
-  res.setHeader(
-    'Access-Control-Allow-Headers',
-    'Content-Type, Accept, X-Requested-With, X-Suppress-Error-Toast'
-  );
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('X-Frame-Options', 'DENY');
-  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  res.setHeader('Cache-Control', 'no-store');
-  return result;
-}
-
-function checkRateLimit(req, res, bucket, { max = 20, windowMs = 10 * 60 * 1000 } = {}) {
-  const fwd = req.headers?.['x-forwarded-for'];
-  const ip =
-    typeof fwd === 'string' && fwd.length > 0
-      ? fwd
-          .split(',')
-          .map((s) => s.trim())
-          .filter(Boolean)
-          .pop() || 'unknown'
-      : req.socket?.remoteAddress || 'unknown';
-
-  const key = `${bucket}:${ip}`;
-  const now = Date.now();
-  if (RATE_LIMIT_BUCKETS.size >= MAX_RATE_LIMIT_KEYS) {
-    for (const [k, v] of RATE_LIMIT_BUCKETS.entries()) {
-      if (v.resetAt <= now) RATE_LIMIT_BUCKETS.delete(k);
-    }
-  }
-  let entry = RATE_LIMIT_BUCKETS.get(key);
-  if (!entry || entry.resetAt <= now) {
-    entry = { count: 0, resetAt: now + windowMs };
-    RATE_LIMIT_BUCKETS.set(key, entry);
-  }
-  entry.count += 1;
-  if (entry.count > max) {
-    res.status(429).json({
-      success: false,
-      error: 'TooManyRequests',
-      message: 'Bạn đang gửi quá nhiều yêu cầu. Vui lòng thử lại sau ít phút.',
-    });
-    return false;
-  }
-  return true;
-}
+const MAX_SMTP_BUDGET_MS = 24000;
 
 const noHeaderInjectionString = (maxLen, label) =>
   z
@@ -392,7 +254,7 @@ function buildTransporter(host, port, secure, user, pass, timeoutMs, resolvedAdd
     tls: { servername: host, rejectUnauthorized: true, minVersion: 'TLSv1.2' },
     connectionTimeout: timeoutMs,
     greetingTimeout: Math.min(timeoutMs, 10000),
-    socketTimeout: timeoutMs + 5000,
+    socketTimeout: timeoutMs + 2000,
   });
 }
 
@@ -960,7 +822,7 @@ function getPortCandidates(primaryPort) {
   if (primaryPort === 465) return [465, 587];
   if (primaryPort === 587) return [587, 465];
   if (primaryPort === 25) return [465, 587];
-  return [primaryPort, 465, 587];
+  return [primaryPort, 465];
 }
 
 export default async function handler(req, res) {
@@ -976,32 +838,12 @@ export default async function handler(req, res) {
 }
 
 async function handleRequest(req, res) {
-  const { isAllowedOrigin, hasOrigin, hosted } = applyHeaders(req, res);
-  const method = String(req.method || 'GET').toUpperCase();
-
-  if (method === 'OPTIONS') {
-    if (!isAllowedOrigin && hasOrigin) {
-      return res.status(403).json({ success: false, message: 'Origin không nằm trong danh sách cho phép' });
-    }
-    return res.status(200).end();
-  }
-
-  if (hosted && (!hasOrigin || !isAllowedOrigin)) {
-    return res.status(403).json({ success: false, message: 'Origin không hợp lệ hoặc bị thiếu trên môi trường production' });
-  }
+  const prep = prepareVercelRequest(req, res);
+  if (prep.handled) return;
+  const { method, body } = prep;
 
   const rawAction = Array.isArray(req.query?.action) ? req.query.action[0] : req.query?.action;
   const action = String(rawAction || '').trim().toLowerCase();
-
-  let body = req.body;
-  if (typeof body === 'string') {
-    try {
-      body = JSON.parse(body);
-    } catch {
-      return res.status(400).json({ success: false, message: 'Payload JSON không hợp lệ.' });
-    }
-  }
-  body = body && typeof body === 'object' ? body : {};
 
   if (action === 'smtp-status' && method === 'GET') {
     return res.status(200).json({
@@ -1041,7 +883,7 @@ async function handleRequest(req, res) {
         p === 465,
         cleanUser,
         cleanPass,
-        i === 0 ? 12000 : 10000,
+        i === 0 ? 10000 : 9000,
         hostCheck.resolvedAddress
       );
       try {
@@ -1127,7 +969,7 @@ async function handleRequest(req, res) {
         p === 465,
         cleanUser,
         cleanPass,
-        i === 0 ? 12000 : 10000,
+        i === 0 ? 10000 : 9000,
         hostCheck.resolvedAddress
       );
       try {

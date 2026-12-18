@@ -197,7 +197,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
         <div className="py-4 overflow-y-auto flex-1 space-y-4">
           {step === 'upload' && (
             <div
-              className={`border-2 border-dashed rounded-[20px] p-8 text-center transition-colors ${
+              className={`apple-draft-card-enter border-2 border-dashed rounded-[20px] p-8 text-center transition-[transform,border-color,background-color] duration-200 ease-spring ${
                 dragActive
                   ? 'border-[#0071e3] bg-[#0071e3]/10 scale-[0.99]'
                   : 'border-black/10 dark:border-white/15 hover:border-[#0071e3] dark:hover:border-[#2997ff] bg-black/[0.02] dark:bg-white/[0.04]'
@@ -248,7 +248,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
           )}
 
           {step === 'preview' && previewData && (
-            <div className="space-y-4">
+            <div className="space-y-4 apple-draft-card-enter">
               {/* File Info Bar */}
               <div className="glass-material p-3.5 rounded-[16px] flex items-center justify-between">
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -284,6 +284,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                         </span>
                         <SFArrowRight size={14} className="text-[#86868b]" />
                         <select
+                          aria-label={`Chọn loại dữ liệu đích cho sheet ${sheet.sheetName}`}
                           className="text-xs font-medium rounded-full border border-[#e0e0e0] dark:border-white/15 bg-[#f5f5f7] dark:bg-white/10 pl-3 pr-8 py-1 text-[#1d1d1f] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0071e3]/20 focus:border-[#0071e3] cursor-pointer"
                           value={sheet.targetDataset}
                           onChange={(e) =>
@@ -390,7 +391,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
           )}
 
           {step === 'importing' && (
-            <div className="py-12 text-center space-y-3">
+            <div className="py-12 text-center space-y-3 apple-draft-card-enter">
               <SFArrowClockwise size={32} className="text-[#0066cc] animate-spin mx-auto" />
               <h4 className="text-[15px] font-semibold text-[#1d1d1f] dark:text-white">
                 Đang nạp dữ liệu vào IndexedDB...

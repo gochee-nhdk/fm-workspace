@@ -109,16 +109,10 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
 }) => {
   const { shouldRender, isExiting } = useAnimatedPresence(isOpen, motionTokens.duration.exit + 10);
 
-  // Lock body scroll while editor modal is active
+  // Lock body scroll while editor modal is active (reference-counted)
   useEffect(() => {
-    if (shouldRender) {
-      document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = '';
-    }
-    return () => {
-      document.body.style.overflow = '';
-    };
+    if (!shouldRender) return;
+    return acquireBodyScrollLock();
   }, [shouldRender]);
 
   // Current active tool (toggling off active tool switches directly to 'select' mode)

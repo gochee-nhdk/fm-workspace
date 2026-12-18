@@ -128,6 +128,7 @@ export const WorkspaceSearchBar: React.FC<WorkspaceSearchBarProps> = React.memo(
           <div className="flex items-center gap-2.5 w-full md:w-auto justify-between md:justify-end flex-wrap">
             <button
               type="button"
+              aria-pressed={onlyFavorites}
               onClick={onToggleFavorites}
               className={`h-9 flex items-center gap-2 px-3.5 rounded-full text-[12.5px] transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-180 ease-spring cursor-pointer select-none active:scale-95 touch-manipulation border ${
                 onlyFavorites
@@ -159,6 +160,8 @@ export const WorkspaceSearchBar: React.FC<WorkspaceSearchBarProps> = React.memo(
               <div className="relative" ref={categoryDropdownRef}>
                 <button
                   type="button"
+                  aria-expanded={categoryDropdownOpen}
+                  aria-haspopup="listbox"
                   onClick={() => setCategoryDropdownOpen((prev) => !prev)}
                   className={`h-9 flex items-center gap-2 px-3.5 rounded-full text-[12.5px] font-medium transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-180 ease-spring cursor-pointer select-none border active:scale-95 touch-manipulation ${
                     selectedCategory !== 'ALL'

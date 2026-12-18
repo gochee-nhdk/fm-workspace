@@ -102,7 +102,7 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
     };
 
     return (
-      <div className="space-y-6">
+      <div className="page-glide-enter space-y-6">
         <div className="glass-material rounded-[22px] p-6 shadow-xs space-y-4 border border-emerald-500/20 bg-emerald-500/[0.02]">
           <div className="flex items-center justify-between pb-3 border-b border-[#e0e0e0] dark:border-white/10 flex-wrap gap-2">
             <div className="flex items-center gap-2">

@@ -44,7 +44,7 @@ jobs:
 
       - name: Security Scan (URL Key Leaks & Full Dependency Audit)
         run: |
-          if grep -rn "?key=" client/src server/src api --exclude="*.test.ts" --exclude="*.test.js"; then
+          if grep -rn "?key=" client/src client/api server/src api --exclude="*.test.ts" --exclude="*.test.js"; then
             echo "ERROR: API key leaked in URL query string!"
             exit 1
           fi

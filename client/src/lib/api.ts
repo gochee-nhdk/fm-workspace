@@ -154,6 +154,11 @@ api.interceptors.response.use(
 let warmupDispatched = false;
 export const warmupBackend = (): void => {
   if (warmupDispatched || typeof window === 'undefined') return;
+  // Same-origin '/api' runs on Vercel Serverless (no /api/health endpoint, no Render cold-start)
+  if (getApiBaseUrl() === '/api') {
+    warmupDispatched = true;
+    return;
+  }
   warmupDispatched = true;
   api
     .get('/health', { suppressErrorToast: true, timeout: COLD_START_TIMEOUT_MS })

@@ -2131,18 +2131,6 @@ tbody td {
   }
 }
 
-.macos-morph-window {
-  transform-origin: bottom right;
-  animation: macosMorphOpen var(--motion-duration-spatial) var(--motion-ease-spring) forwards;
-  will-change: transform, opacity;
-}
-
-.macos-morph-close {
-  transform-origin: bottom right;
-  animation: macosMorphClose var(--motion-duration-exit) var(--motion-ease-exit) forwards;
-  will-change: transform, opacity;
-}
-
 /* Apple Shake — organic multi-axis spring shake for passcode/verification failure */
 @keyframes appleShake {
   0%   { transform: translate3d(0, 0, 0) rotate(0deg); }
@@ -2176,8 +2164,7 @@ tbody td {
   }
 }
 
-.apple-math-result-text,
-.apple-math-result-badge {
+.apple-math-result-text {
   display: inline-block;
   font-weight: 700;
   color: #0071e3;
@@ -2190,8 +2177,7 @@ tbody td {
   animation: appleMathResultBounce 0.36s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
 }
 
-.dark .apple-math-result-text,
-.dark .apple-math-result-badge {
+.dark .apple-math-result-text {
   color: #2997ff;
   background: transparent !important;
   border: none !important;
@@ -2703,21 +2689,6 @@ tbody td {
 /* ==========================================================================
    120fps ProMotion & High-Refresh Hardware Acceleration Utilities
    ========================================================================== */
-.gpu-accelerated {
-  transform: translateZ(0);
-  -webkit-transform: translateZ(0);
-  backface-visibility: hidden;
-  -webkit-backface-visibility: hidden;
-  perspective: 1000px;
-}
-
-.smooth-scroll-120 {
-  -webkit-overflow-scrolling: touch;
-  overscroll-behavior-x: contain;
-  overscroll-behavior-y: auto;
-  touch-action: pan-x pan-y;
-}
-
 .content-auto {
   content-visibility: auto;
   contain-intrinsic-size: 0 49px;

@@ -238,7 +238,7 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
     );
 
     return (
-      <div className="space-y-6">
+      <div className="page-glide-enter space-y-6">
 
         <div className="glass-material rounded-[22px] p-6 shadow-xs space-y-5">
           <div className="flex items-center justify-between pb-3.5 border-b border-[#e0e0e0] dark:border-white/10 flex-wrap gap-2">

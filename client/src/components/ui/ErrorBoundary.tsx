@@ -131,7 +131,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
         <div className="ambient-glow-azure opacity-50 pointer-events-none" />
         <div className="ambient-glow-sunset opacity-35 pointer-events-none" />
 
-        <div className="relative w-full max-w-lg p-6 sm:p-8 rounded-[28px] backdrop-blur-xl bg-white/92 dark:bg-[#18181e]/92 border border-white/80 dark:border-white/15 shadow-[0_24px_80px_rgba(0,0,0,0.12),inset_0_1.5px_1px_rgba(255,255,255,1),inset_0_-1px_1.5px_rgba(0,0,0,0.06)] dark:shadow-[0_28px_90px_rgba(0,0,0,0.85),inset_0_1px_1px_rgba(255,255,255,0.18)] flex flex-col items-center text-center z-10">
+        <div className="apple-modal-panel-enter relative w-full max-w-lg p-6 sm:p-8 rounded-[28px] backdrop-blur-xl bg-white/92 dark:bg-[#18181e]/92 border border-white/80 dark:border-white/15 shadow-[0_24px_80px_rgba(0,0,0,0.12),inset_0_1.5px_1px_rgba(255,255,255,1),inset_0_-1px_1.5px_rgba(0,0,0,0.06)] dark:shadow-[0_28px_90px_rgba(0,0,0,0.85),inset_0_1px_1px_rgba(255,255,255,0.18)] flex flex-col items-center text-center z-10">
           <div className="relative w-16 h-16 rounded-2xl bg-gradient-to-b from-amber-400/25 to-rose-500/15 dark:from-amber-400/20 dark:to-rose-500/20 border border-amber-500/30 flex items-center justify-center text-amber-500 dark:text-amber-400 shadow-lg shadow-amber-500/15 mb-4">
             <SFExclamationmarkTriangleFill size={30} className="drop-shadow-xs" />
           </div>
@@ -156,6 +156,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
 
             <button
               type="button"
+              aria-expanded={this.state.showDetails}
               onClick={() => this.setState((prev) => ({ showDetails: !prev.showDetails }))}
               className="mt-2 text-[11.5px] font-medium text-[#0071e3] dark:text-[#2997ff] hover:underline inline-flex items-center gap-1 cursor-pointer transition-colors"
             >

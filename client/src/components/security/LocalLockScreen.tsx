@@ -215,8 +215,8 @@ export const LocalLockScreen: React.FC = () => {
       aria-label="Màn hình khóa ứng dụng"
       className="fixed inset-0 z-[999999] flex items-center justify-center p-4 bg-black/40 dark:bg-black/60 backdrop-blur-2xl select-none animate-fade-in"
     >
-      {/* Specular Ambient Glow */}
-      <div className="absolute top-1/4 w-96 h-96 bg-[#0071e3]/15 dark:bg-[#0071e3]/20 rounded-full blur-[140px] pointer-events-none" />
+      {/* Specular Ambient Glow (respects low-power mode via ambient-canvas-mesh class) */}
+      <div className="ambient-canvas-mesh absolute top-1/4 w-96 h-96 bg-[#0071e3]/15 dark:bg-[#0071e3]/20 rounded-full blur-[140px] pointer-events-none" />
 
       {/* Apple Liquid Glass Dialog Card - 100% Identical to PIN Setup Modal */}
       <div
@@ -226,7 +226,7 @@ export const LocalLockScreen: React.FC = () => {
             inputRef.current?.focus();
           }
         }}
-        className={`w-full max-w-[356px] bg-white/95 dark:bg-[#1c1c24]/95 backdrop-blur-2xl rounded-[26px] border border-white/60 dark:border-white/12 shadow-[0_24px_60px_rgba(0,0,0,0.16),0_2px_8px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.8)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.7),0_2px_8px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,255,255,0.1)] p-6 text-center space-y-4 relative cursor-default transition-colors duration-200 ${
+        className={`apple-modal-panel-enter w-full max-w-[356px] bg-white/95 dark:bg-[#1c1c24]/95 backdrop-blur-2xl rounded-[26px] border border-white/60 dark:border-white/12 shadow-[0_24px_60px_rgba(0,0,0,0.16),0_2px_8px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.8)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.7),0_2px_8px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,255,255,0.1)] p-6 text-center space-y-4 relative cursor-default transition-colors duration-200 ${
           isShaking ? 'apple-shake border-rose-500/50 shadow-[0_24px_60px_rgba(244,63,94,0.25)] ring-2 ring-rose-500/30' : ''
         }`}
       >
@@ -410,6 +410,8 @@ export const LocalLockScreen: React.FC = () => {
             <button
               type="button"
               disabled={isLockedOut}
+              aria-label="Xóa một ký tự"
+              title="Xóa một ký tự"
               onClick={handleBackspace}
               className="h-11 rounded-2xl text-[14px] text-[#86868b] dark:text-[#a1a1a6] bg-black/[0.02] dark:bg-white/[0.04] hover:bg-black/[0.06] dark:hover:bg-white/[0.1] active:bg-black/10 dark:active:bg-white/15 border border-black/5 dark:border-white/10 hover:scale-[1.04] active:scale-[0.88] transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ease-spring cursor-pointer flex items-center justify-center select-none"
             >

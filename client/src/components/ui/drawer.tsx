@@ -41,8 +41,7 @@ export const Drawer: React.FC<DrawerProps> = ({
   useEffect(() => {
     if (!shouldRender) return;
     previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const releaseScrollLock = acquireBodyScrollLock();
 
     const panel = drawerPanelRef.current;
     if (panel && !panel.contains(document.activeElement)) {
@@ -50,7 +49,7 @@ export const Drawer: React.FC<DrawerProps> = ({
     }
 
     return () => {
-      document.body.style.overflow = prevOverflow;
+      releaseScrollLock();
       const prevEl = previousFocusRef.current;
       if (prevEl && prevEl.isConnected) {
         prevEl.focus({ preventScroll: true });

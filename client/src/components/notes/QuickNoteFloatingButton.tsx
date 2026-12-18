@@ -1,12 +1,16 @@
 import React from 'react';
 import { useNoteStore } from '@/stores/note-store';
 import { SFSquareAndPencil } from 'sf-symbols-lib';
+import { useAnimatedPresence, motionTokens } from '@/lib/motion';
 
 export const QuickNoteFloatingButton: React.FC = () => {
   const { isOpen, isMinimized, toggleNote, notes } = useNoteStore();
 
-  // When note window is open (and not minimized), hide this launcher button
-  if (isOpen && !isMinimized) {
+  const isVisible = !(isOpen && !isMinimized);
+  const { shouldRender, isExiting } = useAnimatedPresence(isVisible, motionTokens.duration.exit);
+
+  // When note window is open (and not minimized), unmount after exit spring completes
+  if (!shouldRender) {
     return null;
   }
 
@@ -15,7 +19,11 @@ export const QuickNoteFloatingButton: React.FC = () => {
   const noteCount = notes.filter((note) => note.noteType !== 'checklist').length;
 
   return (
-    <div className="hidden sm:block fixed bottom-[calc(env(safe-area-inset-bottom,0px)+1.25rem)] right-[calc(env(safe-area-inset-right,0px)+1.25rem)] z-40 print:hidden animate-in fade-in zoom-in-75 duration-200">
+    <div
+      className={`hidden sm:block fixed bottom-[calc(env(safe-area-inset-bottom,0px)+1.25rem)] right-[calc(env(safe-area-inset-right,0px)+1.25rem)] z-40 print:hidden ${
+        isExiting ? 'apple-modal-panel-exit pointer-events-none' : 'apple-modal-panel-enter'
+      }`}
+    >
       <button
         onClick={toggleNote}
         title="Ghi chú nhanh (Alt + N hoặc Ctrl + J)"

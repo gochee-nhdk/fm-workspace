@@ -58,8 +58,7 @@ export const AppleLiquidDialog: React.FC<AppleLiquidDialogProps> = ({
   useEffect(() => {
     if (!shouldRender) return;
     previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const releaseScrollLock = acquireBodyScrollLock();
 
     // Move focus inside dialog if nothing inside already has focus
     const panel = dialogPanelRef.current;
@@ -68,7 +67,7 @@ export const AppleLiquidDialog: React.FC<AppleLiquidDialogProps> = ({
     }
 
     return () => {
-      document.body.style.overflow = prevOverflow;
+      releaseScrollLock();
       const prevEl = previousFocusRef.current;
       if (prevEl && prevEl.isConnected) {
         prevEl.focus({ preventScroll: true });

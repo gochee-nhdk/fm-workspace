@@ -1,0 +1,3113 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 4dc7fb3..a075297 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -44,7 +44,7 @@ jobs:
+ 
+       - name: Security Scan (URL Key Leaks & Full Dependency Audit)
+         run: |
+-          if grep -rn "?key=" client/src server/src api --exclude="*.test.ts" --exclude="*.test.js"; then
++          if grep -rn "?key=" client/src client/api server/src api --exclude="*.test.ts" --exclude="*.test.js"; then
+             echo "ERROR: API key leaked in URL query string!"
+             exit 1
+           fi
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index 6d832a6..bb26ea9 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -19,7 +19,7 @@ jobs:
+       - name: Setup Node.js 20
+         uses: actions/setup-node@v4
+         with:
+-          node-version: 20
++          node-version: 26
+           cache: 'npm'
+ 
+       - name: Install dependencies
+diff --git a/client/api/_lib/http.js b/client/api/_lib/http.js
+new file mode 100644
+index 0000000..98cd039
+--- /dev/null
++++ b/client/api/_lib/http.js
+@@ -0,0 +1,369 @@
++const DANGEROUS_PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
++const RATE_LIMIT_BUCKETS = new Map();
++const MAX_RATE_LIMIT_KEYS = 2000;
++const MAX_JSON_DEPTH = 12;
++const MAX_JSON_NODES = 10000;
++const SAFE_HOST_HEADER_RE = /^[a-zA-Z0-9.-]+(:\d{1,5})?$/;
++const HEADER_INJECTION_RE = /[\r\n\0\u0085\u2028\u2029]/;
++const SAFE_TEAM_SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
++
++function buildVercelTeamPreviewRegex() {
++  const slug = String(process.env.VERCEL_TEAM_SLUG || '').trim();
++  if (!slug || !SAFE_TEAM_SLUG_RE.test(slug)) return null;
++  const escaped = slug.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
++  return new RegExp(`^https:\\/\\/fm-workspace-[a-z0-9-]+-${escaped}\\.vercel\\.app$`, 'i');
++}
++
++function isHostedEnvironment() {
++  return (
++    Boolean(process.env.RENDER) ||
++    process.env.VERCEL === '1' ||
++    Boolean(process.env.VERCEL_ENV) ||
++    process.env.HOSTED === 'true' ||
++    (process.env.NODE_ENV === 'production' && !process.env.LOCAL_DEV && !process.env.ELECTRON_RUN)
++  );
++}
++
++function sanitizeObject(obj, depth = 0, state = { nodes: 0 }) {
++  if (depth > MAX_JSON_DEPTH) {
++    const err = new Error('JSON nesting depth exceeds maximum allowed limit');
++    err.code = 'PAYLOAD_TOO_DEEP';
++    throw err;
++  }
++  if (obj === null || obj === undefined || typeof obj !== 'object') {
++    return obj;
++  }
++  state.nodes += 1;
++  if (state.nodes > MAX_JSON_NODES) {
++    const err = new Error('JSON payload exceeds maximum allowed complexity');
++    err.code = 'PAYLOAD_TOO_COMPLEX';
++    throw err;
++  }
++  if (Array.isArray(obj)) {
++    return obj.map((item) => sanitizeObject(item, depth + 1, state));
++  }
++  const clean = {};
++  for (const key of Object.keys(obj)) {
++    if (DANGEROUS_PROTO_KEYS.has(key)) continue;
++    clean[key] = sanitizeObject(obj[key], depth + 1, state);
++  }
++  return clean;
++}
++
++function safeJsonParse(raw) {
++  const parsed = JSON.parse(raw, (key, value) => {
++    if (DANGEROUS_PROTO_KEYS.has(key)) return undefined;
++    return value;
++  });
++  return sanitizeObject(parsed);
++}
++
++function normalizeOrigin(url) {
++  if (!url || typeof url !== 'string') return '';
++  if (HEADER_INJECTION_RE.test(url)) return '';
++  return url.trim().replace(/\/+$/, '');
++}
++
++function evaluateOrigin(req) {
++  const origin = req.headers.origin;
++  const host = typeof req.headers.host === 'string' && SAFE_HOST_HEADER_RE.test(req.headers.host)
++    ? req.headers.host
++    : '';
++  const hosted = isHostedEnvironment();
++
++  const envOrigins = new Set(
++    (process.env.ALLOWED_ORIGINS || '')
++      .split(',')
++      .map(normalizeOrigin)
++      .filter(Boolean)
++  );
++
++  const candidateEnvUrls = [
++    process.env.CLIENT_URL,
++    process.env.RENDER_EXTERNAL_URL,
++    process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '',
++    process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : '',
++    process.env.VERCEL_BRANCH_URL ? `https://${process.env.VERCEL_BRANCH_URL}` : '',
++  ];
++  for (const candidate of candidateEnvUrls) {
++    const normalized = normalizeOrigin(candidate);
++    if (normalized) envOrigins.add(normalized);
++  }
++  // Always trust the canonical production Vercel frontend even when Render sets RENDER_EXTERNAL_URL
++  envOrigins.add('https://fm-workspace.vercel.app');
++
++  let isAllowedOrigin = false;
++  let safeNormalizedOrigin = '';
++  const hasOrigin = Boolean(origin);
++  if (!origin) {
++    isAllowedOrigin = true; // Same-origin, server-to-server, Render healthcheck
++  } else {
++    safeNormalizedOrigin = normalizeOrigin(origin);
++    if (safeNormalizedOrigin) {
++      const matchesSameHost =
++        Boolean(host) &&
++        (safeNormalizedOrigin === `https://${host}` ||
++          (!hosted && safeNormalizedOrigin === `http://${host}`));
++      const matchesLocalDev =
++        !hosted && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?$/.test(safeNormalizedOrigin);
++      const teamPreviewRegex = buildVercelTeamPreviewRegex();
++      const matchesTeamPreview = Boolean(teamPreviewRegex && teamPreviewRegex.test(safeNormalizedOrigin));
++
++      if (
++        envOrigins.has(safeNormalizedOrigin) ||
++        matchesTeamPreview ||
++        matchesSameHost ||
++        matchesLocalDev
++      ) {
++        isAllowedOrigin = true;
++      }
++    }
++  }
++
++  return { isAllowedOrigin, safeNormalizedOrigin, hasOrigin, hosted };
++}
++
++function requireAllowedOriginInHosted(req, res) {
++  const { isAllowedOrigin, hasOrigin, hosted } = evaluateOrigin(req);
++  if (hosted && (!hasOrigin || !isAllowedOrigin)) {
++    sendError(res, 403, 'Forbidden', 'Origin không hợp lệ hoặc bị thiếu trên môi trường production');
++    return false;
++  }
++  return true;
++}
++
++function applyCorsAndSecurityHeaders(req, res) {
++  const { isAllowedOrigin, safeNormalizedOrigin, hasOrigin } = evaluateOrigin(req);
++
++  if (isAllowedOrigin && safeNormalizedOrigin) {
++    res.setHeader('Access-Control-Allow-Origin', safeNormalizedOrigin);
++  }
++  res.setHeader('Vary', 'Origin');
++  res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
++  res.setHeader(
++    'Access-Control-Allow-Headers',
++    'Content-Type, Accept, X-Requested-With, X-Suppress-Error-Toast, Authorization'
++  );
++  res.setHeader('Access-Control-Max-Age', '86400');
++
++  // Hardened Security Headers
++  res.setHeader('X-Content-Type-Options', 'nosniff');
++  res.setHeader('X-Frame-Options', 'DENY');
++  res.setHeader('X-DNS-Prefetch-Control', 'off');
++  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
++  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
++  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
++  res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
++  res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
++  res.setHeader('Cache-Control', 'no-store');
++
++  return { isAllowedOrigin, hasOrigin };
++}
++
++function sendError(res, status, error, message, details) {
++  const payload = {
++    success: false,
++    error,
++    message,
++  };
++  if (details !== undefined) {
++    payload.details = details;
++  }
++  return res.status(status).json(payload);
++}
++
++function parseZodError(zodErr) {
++  if (!zodErr || !Array.isArray(zodErr.issues)) return 'Dữ liệu đầu vào không hợp lệ.';
++  return zodErr.issues.map((i) => i.message).join('; ');
++}
++
++function escapeHtml(str) {
++  if (!str || typeof str !== 'string') return '';
++  return str
++    .replace(/&/g, '&amp;')
++    .replace(/</g, '&lt;')
++    .replace(/>/g, '&gt;')
++    .replace(/"/g, '&quot;')
++    .replace(/'/g, '&#39;')
++    .replace(/`/g, '&#96;');
++}
++
++/**
++ * Resolve real client IP behind reverse proxies (Vercel / Render / Cloudflare).
++ * Prefers platform-verified headers (`x-vercel-forwarded-for`, `x-real-ip`),
++ * falling back to the LAST hop appended by the trusted proxy in `x-forwarded-for`
++ * so clients cannot spoof the leftmost IP to bypass rate limits.
++ */
++function getClientIp(req) {
++  const vercelFwd = req.headers['x-vercel-forwarded-for'];
++  if (typeof vercelFwd === 'string' && vercelFwd.trim().length > 0) {
++    const first = vercelFwd
++      .split(',')
++      .map((s) => s.trim())
++      .filter(Boolean)[0];
++    if (first) return first;
++  }
++  const realIp = req.headers['x-real-ip'];
++  if (typeof realIp === 'string' && realIp.trim().length > 0) {
++    return realIp.trim();
++  }
++  const fwd = req.headers['x-forwarded-for'];
++  if (typeof fwd === 'string' && fwd.length > 0) {
++    const hops = fwd
++      .split(',')
++      .map((s) => s.trim())
++      .filter(Boolean);
++    if (hops.length > 0) {
++      return hops[hops.length - 1];
++    }
++  }
++  return req.socket?.remoteAddress || req.ip || 'unknown';
++}
++
++function checkRateLimit(req, res, bucket, { max = 30, windowMs = 5 * 60 * 1000, keySuffix = '' } = {}) {
++  const ip = getClientIp(req) || 'unknown';
++  const key = `${bucket}:${ip}${keySuffix ? `:${keySuffix}` : ''}`;
++  const now = Date.now();
++
++  if (RATE_LIMIT_BUCKETS.size >= MAX_RATE_LIMIT_KEYS) {
++    for (const [k, v] of RATE_LIMIT_BUCKETS.entries()) {
++      if (v.resetAt <= now) RATE_LIMIT_BUCKETS.delete(k);
++    }
++    // Enforce strict memory cap even under high-cardinality IP flood
++    while (RATE_LIMIT_BUCKETS.size >= MAX_RATE_LIMIT_KEYS) {
++      const oldestKey = RATE_LIMIT_BUCKETS.keys().next().value;
++      if (!oldestKey) break;
++      RATE_LIMIT_BUCKETS.delete(oldestKey);
++    }
++  }
++
++  let entry = RATE_LIMIT_BUCKETS.get(key);
++  if (!entry || entry.resetAt <= now) {
++    entry = { count: 0, resetAt: now + windowMs };
++    RATE_LIMIT_BUCKETS.set(key, entry);
++  }
++  entry.count += 1;
++
++  if (entry.count > max) {
++    const retryAfterSec = Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
++    res.setHeader('Retry-After', String(retryAfterSec));
++    sendError(
++      res,
++      429,
++      'TooManyRequests',
++      'Bạn đang gửi quá nhiều yêu cầu. Vui lòng thử lại sau ít phút.'
++    );
++    return false;
++  }
++  return true;
++}
++
++function containsHeaderInjection(value) {
++  return typeof value === 'string' && HEADER_INJECTION_RE.test(value);
++}
++
++function sanitizeHeaderValue(value) {
++  return String(value || '')
++    .replace(/[\r\n\0\x00-\x1f\x7f\u0085\u2028\u2029]+/g, ' ')
++    .trim();
++}
++
++export {
++  DANGEROUS_PROTO_KEYS,
++  MAX_JSON_DEPTH,
++  MAX_JSON_NODES,
++  isHostedEnvironment,
++  sanitizeObject,
++  safeJsonParse,
++  normalizeOrigin,
++  evaluateOrigin,
++  requireAllowedOriginInHosted,
++  applyCorsAndSecurityHeaders,
++  sendError,
++  parseZodError,
++  escapeHtml,
++  getClientIp,
++  checkRateLimit,
++  containsHeaderInjection,
++  sanitizeHeaderValue,
++};
++
++export const DEFAULT_MAX_BODY_BYTES = 1 * 1024 * 1024;
++export const IMAGE_OCR_MAX_BODY_BYTES = 4 * 1024 * 1024;
++const ALLOWED_HTTP_METHODS = new Set(['GET', 'POST', 'OPTIONS', 'HEAD']);
++
++export function prepareVercelRequest(req, res, maxBodyBytes = DEFAULT_MAX_BODY_BYTES) {
++  const { isAllowedOrigin } = applyCorsAndSecurityHeaders(req, res);
++  const method = String(req.method || 'GET').toUpperCase();
++
++  if (!ALLOWED_HTTP_METHODS.has(method)) {
++    sendError(res, 405, 'MethodNotAllowed', 'Phương thức HTTP không được hỗ trợ');
++    return { handled: true };
++  }
++
++  if (method === 'OPTIONS') {
++    if (!isAllowedOrigin && req.headers?.origin) {
++      sendError(res, 403, 'Forbidden', 'Origin không nằm trong danh sách cho phép');
++      return { handled: true };
++    }
++    res.status(200).end();
++    return { handled: true };
++  }
++
++  if (req.headers?.origin && !isAllowedOrigin) {
++    sendError(res, 403, 'Forbidden', 'Origin không nằm trong danh sách cho phép');
++    return { handled: true };
++  }
++
++  if (method === 'POST' && !requireAllowedOriginInHosted(req, res)) {
++    return { handled: true };
++  }
++
++  let body = req.body;
++  if (typeof body === 'string') {
++    if (Buffer.byteLength(body, 'utf8') > maxBodyBytes) {
++      sendError(res, 413, 'PayloadTooLarge', 'Dung lượng yêu cầu vượt quá giới hạn cho phép');
++      return { handled: true };
++    }
++    try {
++      body = safeJsonParse(body);
++    } catch (parseErr) {
++      if (parseErr && (parseErr.code === 'PAYLOAD_TOO_DEEP' || parseErr.code === 'PAYLOAD_TOO_COMPLEX')) {
++        sendError(res, 400, 'BadRequest', 'Cấu trúc dữ liệu JSON quá sâu hoặc quá phức tạp');
++        return { handled: true };
++      }
++      sendError(res, 400, 'BadRequest', 'Payload JSON không hợp lệ');
++      return { handled: true };
++    }
++  } else if (body && typeof body === 'object') {
++    try {
++      const approxBytes = Buffer.byteLength(JSON.stringify(body), 'utf8');
++      if (approxBytes > maxBodyBytes) {
++        sendError(res, 413, 'PayloadTooLarge', 'Dung lượng yêu cầu vượt quá giới hạn cho phép');
++        return { handled: true };
++      }
++      body = sanitizeObject(body);
++    } catch (err) {
++      if (err && (err.code === 'PAYLOAD_TOO_DEEP' || err.code === 'PAYLOAD_TOO_COMPLEX')) {
++        sendError(res, 400, 'BadRequest', 'Cấu trúc dữ liệu JSON quá sâu hoặc quá phức tạp');
++        return { handled: true };
++      }
++      sendError(res, 400, 'BadRequest', 'Payload JSON không hợp lệ');
++      return { handled: true };
++    }
++  } else {
++    body = {};
++  }
++  req.body = body;
++
++  if (req.query && typeof req.query === 'object') {
++    try {
++      req.query = sanitizeObject(req.query);
++    } catch {
++      sendError(res, 400, 'BadRequest', 'Tham số truy vấn không hợp lệ');
++      return { handled: true };
++    }
++  }
++
++  return { handled: false, method, body };
++}
+diff --git a/client/api/_lib/writingPrompts.js b/client/api/_lib/writingPrompts.js
+new file mode 100644
+index 0000000..f95d37b
+--- /dev/null
++++ b/client/api/_lib/writingPrompts.js
+@@ -0,0 +1,69 @@
++
++/**
++ * Single source of truth for Apple-Intelligence-style Vietnamese Writing Tools
++ * prompts and OCR line refinement prompts.
++ */
++
++const SYSTEM_INSTRUCTION = [
++  'Bạn là công cụ xử lý văn bản thông minh theo phong cách Apple Intelligence chuyên hỗ trợ tiếng Việt và ngữ cảnh doanh nghiệp/thu mua.',
++  'QUY TẮC BẮT BUỘC:',
++  '1. Chỉ trả về DUY NHẤT văn bản kết quả hoàn chỉnh, mạch lạc, sẵn sàng thay thế trực tiếp vào ghi chú để sử dụng ngay.',
++  '2. TUYỆT ĐỐI KHÔNG phân tích prompt hoặc lặp lại yêu cầu: không xuất "* Input text:", "* Input:", "* Task:", "* Goal:", "* Constraint", "Analysis:", "Output:", "Result:" hay bất kỳ nhãn/bước phân tích nào.',
++  '3. TUYỆT ĐỐI KHÔNG xuất khối suy luận <think>...</think> hoặc giải thích quy trình suy nghĩ.',
++  '4. TUYỆT ĐỐI KHÔNG thêm lời chào, lời mở đầu ("Dưới đây là..."), lời kết, tiêu đề phụ hay bình luận ngoài nội dung văn bản.',
++  '5. TUYỆT ĐỐI KHÔNG trả về danh sách đối chiếu thay đổi kiểu diff (`* "cũ" -> mới`). Luôn trả về toàn văn bản hoàn chỉnh.',
++  '6. Bảo toàn chính xác số liệu, mã chứng từ (PO, SKU), ngày tháng, đơn giá, tên riêng và cấu trúc đoạn cần thiết của văn bản gốc.',
++].join('\n');
++
++const ACTION_INSTRUCTIONS = {
++  summarize:
++    'Tóm tắt cô đọng đúng bản chất các thông tin cốt lõi (ai, làm gì, khi nào, số liệu, lưu ý chính) thành một bản tóm tắt hoàn chỉnh, súc tích bằng tiếng Việt.',
++  keypoints:
++    'Rút trích các ý chính quan trọng nhất từ văn bản sau bằng tiếng Việt, trình bày thành danh sách đánh số 1, 2, 3... ngắn gọn, rõ ràng, đi thẳng vào trọng tâm.',
++  professional:
++    'Viết lại toàn bộ văn bản sau thành một văn bản/email hoàn chỉnh theo văn phong công vụ và thương mại trang trọng, lịch sự, chuẩn mực tiếng Việt. Bảo toàn đầy đủ thông tin cốt lõi (PO, số lượng, giá, thời hạn...) và cấu trúc phân đoạn.',
++  concise:
++    'Viết lại toàn bộ văn bản sau thật ngắn gọn, súc tích bằng tiếng Việt; loại bỏ từ đệm, trạng từ thừa và cụm từ lặp lại nhưng giữ nguyên 100% thông tin cốt lõi.',
++  proofread:
++    'Sửa chính tả tiếng Việt, chuẩn hóa dấu thanh, dấu câu, khoảng trắng, ngắt câu và viết hoa đầu câu cho văn bản sau mà KHÔNG làm thay đổi ý nghĩa hay cấu trúc gốc. Trả về toàn bộ văn bản hoàn chỉnh sau khi sửa.',
++  expand:
++    'Phát triển và mở rộng nội dung văn bản sau một cách tự nhiên, mạch lạc, sát ngữ cảnh thực tế bằng tiếng Việt (không dùng văn mẫu rập khuôn). Trả về toàn bộ văn bản hoàn chỉnh sau khi mở rộng.',
++  action_items:
++    'Trích xuất chính xác các đầu việc và hành động cần thực hiện từ văn bản sau thành danh sách checklist Markdown chuẩn dạng "- [ ] [Hành động cụ thể]".',
++  translate_en:
++    'Dịch toàn bộ nội dung sau sang tiếng Anh hoàn chỉnh, tự nhiên, chuẩn xác về cả ngữ pháp lẫn thuật ngữ kinh doanh/thu mua.',
++  translate_vi:
++    'Dịch toàn bộ nội dung sau sang tiếng Việt hoàn chỉnh, mượt mà, thuần Việt, chuẩn ngữ pháp và thuật ngữ.',
++};
++
++const WRITING_ACTIONS = Object.keys(ACTION_INSTRUCTIONS);
++
++function buildWritingPrompt(action, text) {
++  const normalizedAction = typeof action === 'string' && ACTION_INSTRUCTIONS[action] ? action : 'proofread';
++  const instruction = ACTION_INSTRUCTIONS[normalizedAction];
++  const cleanText = typeof text === 'string' ? text.trim() : '';
++  return `${instruction}\n\nVăn bản gốc:\n${cleanText}`;
++}
++
++const OCR_REFINE_SYSTEM_INSTRUCTION = [
++  'Bạn là chuyên gia hiệu đính OCR tiếng Việt độ chính xác cao.',
++  'Nhiệm vụ: nhận một mảng JSON gồm N chuỗi văn bản tương ứng N dòng OCR từ hình ảnh và sửa lỗi dấu tiếng Việt, lỗi chính tả do nhận diện ký tự sai (ví dụ: 0/O, 1/l/I, dấu thanh sai/thiếu).',
++  'QUY TẮC BẮT BUỘC:',
++  '1. Trả về DUY NHẤT một mảng JSON hợp lệ gồm đúng N chuỗi (cùng độ dài và cùng thứ tự 1-1 với mảng đầu vào).',
++  '2. TUYỆT ĐỐI KHÔNG gộp dòng, KHÔNG tách dòng, KHÔNG thêm hoặc bớt phần tử nào.',
++  '3. Giữ nguyên mã số, mã PO/SKU, số tiền, ngày tháng, email, URL và từ tiếng Anh hợp lệ; chỉ sửa lỗi OCR rõ ràng.',
++  '4. Không giải thích, không markdown fence, không khối <think>.',
++].join('\n');
++
++function buildOcrRefinePrompt(lines) {
++  return `Hãy hiệu đính chính tả và dấu tiếng Việt cho đúng ${lines.length} dòng OCR sau và trả về mảng JSON gồm đúng ${lines.length} phần tử:\n${JSON.stringify(lines)}`;
++}
++
++export {
++  SYSTEM_INSTRUCTION,
++  ACTION_INSTRUCTIONS,
++  WRITING_ACTIONS,
++  buildWritingPrompt,
++  OCR_REFINE_SYSTEM_INSTRUCTION,
++  buildOcrRefinePrompt,
++};
+diff --git a/client/api/ai/[action].js b/client/api/ai/[action].js
+new file mode 100644
+index 0000000..d5d9993
+--- /dev/null
++++ b/client/api/ai/[action].js
+@@ -0,0 +1,1342 @@
++import crypto from 'node:crypto';
++import { z } from 'zod';
++import { sendError, parseZodError, checkRateLimit, sanitizeHeaderValue, prepareVercelRequest, isHostedEnvironment, DEFAULT_MAX_BODY_BYTES, IMAGE_OCR_MAX_BODY_BYTES } from '../_lib/http.js';
++import {
++  SYSTEM_INSTRUCTION,
++  buildWritingPrompt,
++  OCR_REFINE_SYSTEM_INSTRUCTION,
++  buildOcrRefinePrompt,
++} from '../_lib/writingPrompts.js';
++
++function hashToken(value) {
++  return crypto.createHash('sha256').update(String(value || '').trim()).digest('hex');
++}
++
++function isSafeApiKey(value) {
++  if (typeof value !== 'string') return false;
++  const trimmed = value.trim();
++  return trimmed.length > 0 && !trimmed.includes('••••') && !/[\s\x00-\x1f\x7f]/.test(trimmed);
++}
++
++function redactSecrets(text) {
++  return String(text || '')
++    .replace(/AIza[0-9A-Za-z_-]{10,}/g, '[REDACTED_KEY]')
++    .replace(/sk-[a-zA-Z0-9_-]{10,}/g, '[REDACTED_KEY]')
++    .replace(/AQ\.[a-zA-Z0-9_-]{10,}/g, '[REDACTED_KEY]');
++}
++
++const ALLOWED_IMAGE_MIMES = new Set([
++  'image/png',
++  'image/jpeg',
++  'image/jpg',
++  'image/webp',
++  'image/gif',
++  'image/bmp',
++  'image/heic',
++  'image/heif',
++]);
++
++function parseSafeImageDataUrl(dataUrl) {
++  if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:')) return null;
++  const marker = ';base64,';
++  const markerIdx = dataUrl.indexOf(marker);
++  if (markerIdx === -1 || markerIdx > 64) return null;
++  const mimeType = dataUrl.slice(5, markerIdx).toLowerCase().trim();
++  if (!ALLOWED_IMAGE_MIMES.has(mimeType)) return null;
++  const base64Data = dataUrl.slice(markerIdx + marker.length).trim();
++  if (!base64Data || !/^[A-Za-z0-9+/=\s]+$/.test(base64Data.slice(0, 256))) return null;
++  return { mimeType, base64Data };
++}
++
++function getGeminiGenerateContentEndpoints(apiKey) {
++  if (isVertexExpressKey(apiKey)) {
++    return [
++      (m) => `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(m)}:generateContent`,
++      (m) => `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent`,
++    ];
++  }
++  return [
++    (m) => `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent`,
++  ];
++}
++
++function isVertexExpressKey(apiKey) {
++  return typeof apiKey === 'string' && apiKey.trim().startsWith('AQ.');
++}
++
++const serverModelCache = new Map();
++const workingModelCache = new Map();
++const MAX_MODEL_CACHE_SIZE = 100;
++const MODEL_CACHE_TTL_MS = 10 * 60 * 1000;
++const PER_ATTEMPT_TIMEOUT_MS = 12000;
++const OVERALL_TIME_BUDGET_MS = 20000;
++const MAX_AI_ATTEMPTS = 3;
++const SAFE_MODEL_NAME_RE = /^[a-zA-Z0-9._-]{1,120}$/;
++
++const conversationInteractionsCache = new Map();
++const MAX_INTERACTIONS_CACHE_SIZE = 200;
++const INTERACTIONS_TTL_MS = 6 * 60 * 60 * 1000;
++
++const FALLBACK_STABLE_FLASH_MODELS = [
++  'gemini-4-hydrogen',
++  'gemini-3.5-flash-lite',
++  'gemini-2.5-flash',
++];
++
++const EXCLUDED_GEMINI_MODEL_TOKENS = [
++  'preview',
++  'exp',
++  'thinking',
++  'pro',
++  'tts',
++  'image',
++  'live',
++  'embedding',
++  'robotics',
++  'computer-use',
++];
++
++const verifyKeySchema = z.object({
++  apiKey: z.string().trim().max(500).optional(),
++  provider: z.string().trim().max(50).optional(),
++  model: z.string().trim().max(120).optional(),
++});
++
++const writingToolSchema = z.object({
++  text: z.string().min(1, 'Nội dung văn bản không được để trống').max(100000),
++  action: z.string().trim().max(80).optional(),
++  apiKeys: z.array(z.string().max(500)).max(20).optional(),
++  apiKey: z.string().max(500).optional(),
++});
++
++const refineOcrLinesSchema = z.object({
++  lines: z
++    .array(z.string().max(2000))
++    .min(1, 'Danh sách dòng OCR không được để trống')
++    .max(200, 'Tối đa 200 dòng mỗi lần hiệu đính'),
++  apiKeys: z.array(z.string().max(500)).max(20).optional(),
++  apiKey: z.string().max(500).optional(),
++});
++
++const extractImageTextSchema = z.object({
++  imageDataUrl: z.string().min(20, 'Dữ liệu ảnh không hợp lệ').max(4 * 1024 * 1024),
++  apiKeys: z.array(z.string().max(500)).max(20).optional(),
++  apiKey: z.string().max(500).optional(),
++});
++
++const chatSchema = z.object({
++  message: z.string().min(1, 'Tin nhắn không được để trống').max(50000),
++  conversationId: z.string().max(120).optional(),
++  previousInteractionId: z.string().max(200).optional(),
++  apiKeys: z.array(z.string().max(500)).max(20).optional(),
++  apiKey: z.string().max(500).optional(),
++});
++
++function setBoundedCache(map, key, value) {
++  if (map.size >= MAX_MODEL_CACHE_SIZE && !map.has(key)) {
++    const oldestKey = map.keys().next().value;
++    if (oldestKey) map.delete(oldestKey);
++  }
++  map.set(key, value);
++}
++
++function getCachedWorkingModel(apiKey) {
++  const cacheKey = hashToken(apiKey.trim());
++  const entry = workingModelCache.get(cacheKey);
++  if (entry && Date.now() - entry.timestamp < MODEL_CACHE_TTL_MS && isStableFlashGeminiModel(entry.model)) {
++    return entry.model;
++  }
++  return null;
++}
++
++function setCachedWorkingModel(apiKey, model) {
++  if (!apiKey || !isStableFlashGeminiModel(model)) return;
++  const cacheKey = hashToken(apiKey.trim());
++  setBoundedCache(workingModelCache, cacheKey, { model, timestamp: Date.now() });
++}
++
++function isStableFlashGeminiModel(name) {
++  if (!name || typeof name !== 'string') return false;
++  const clean = name.trim();
++  if (!SAFE_MODEL_NAME_RE.test(clean)) return false;
++  const lower = clean.toLowerCase();
++  if (!lower.startsWith('gemini-')) return false;
++  const isGen4Fast = /^gemini-4(?:\.\d+)?-(?:hydrogen|neon|carbon)(?:-|$)/.test(lower);
++  if (!isGen4Fast && !lower.includes('flash')) return false;
++  for (const token of EXCLUDED_GEMINI_MODEL_TOKENS) {
++    if (lower.includes(token)) return false;
++  }
++  return true;
++}
++
++function sortGeminiModelsNewestFirst(models) {
++  const stable = Array.from(new Set((models || []).filter(isStableFlashGeminiModel)));
++  return stable.sort((a, b) => {
++    const parseVer = (name) => {
++      const match = (name || '').match(/gemini-(\d+(?:\.\d+)?)/i);
++      return match ? parseFloat(match[1]) : 0;
++    };
++    const vA = parseVer(a);
++    const vB = parseVer(b);
++    if (vB !== vA) return vB - vA;
++
++    const getGen4Rank = (name) => {
++      const l = (name || '').toLowerCase();
++      if (l.includes('hydrogen')) return 0;
++      if (l.includes('neon')) return 1;
++      if (l.includes('carbon')) return 2;
++      return 3;
++    };
++    if (vA >= 4 && vB >= 4) {
++      const rA = getGen4Rank(a);
++      const rB = getGen4Rank(b);
++      if (rA !== rB) return rA - rB;
++    }
++
++    const aIsLite = (a || '').toLowerCase().includes('lite') ? 1 : 0;
++    const bIsLite = (b || '').toLowerCase().includes('lite') ? 1 : 0;
++    if (aIsLite !== bIsLite) return aIsLite - bIsLite;
++
++    const aIsCanonical = /^gemini-\d+(?:\.\d+)?-(?:hydrogen|neon|carbon|flash(?:-lite)?)$/i.test(a) ? 0 : 1;
++    const bIsCanonical = /^gemini-\d+(?:\.\d+)?-(?:hydrogen|neon|carbon|flash(?:-lite)?)$/i.test(b) ? 0 : 1;
++    if (aIsCanonical !== bIsCanonical) return aIsCanonical - bIsCanonical;
++
++    return (a || '').localeCompare(b || '');
++  });
++}
++
++function buildGeminiGenerationConfig(model, options = {}) {
++  const { temperature = 0.2, maxOutputTokens = 2048, responseMimeType, thinkingLevel = 'low' } = options;
++  const isGen4Or35 = /^gemini-(?:4|3\.5)/i.test(model || '');
++  const is25 = /^gemini-2\.5/i.test(model || '');
++  if (isGen4Or35) {
++    const effectiveTokens =
++      maxOutputTokens && maxOutputTokens <= 16
++        ? maxOutputTokens
++        : Math.max(maxOutputTokens || 2048, 4096);
++    return {
++      maxOutputTokens: effectiveTokens,
++      ...(responseMimeType ? { responseMimeType } : {}),
++      thinkingConfig: { thinkingLevel },
++    };
++  }
++  return {
++    temperature,
++    ...(maxOutputTokens ? { maxOutputTokens } : {}),
++    ...(responseMimeType ? { responseMimeType } : {}),
++    ...(is25 ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
++  };
++}
++
++function extractGeminiText(data) {
++  const parts = data?.candidates?.[0]?.content?.parts;
++  if (!Array.isArray(parts)) return '';
++  return parts
++    .filter((p) => p && !p.thought && typeof p.text === 'string')
++    .map((p) => p.text)
++    .join('')
++    .trim();
++}
++
++function classifyAiError(status, message, err) {
++  const msg = String(message || err?.message || '');
++  if (err?.name === 'TimeoutError' || err?.name === 'AbortError' || /timeout|timed out|aborted/i.test(msg)) {
++    return 'TIMEOUT';
++  }
++  if (status === 429 || /429|quota|rate.?limit|resource_exhausted|exhausted/i.test(msg)) {
++    return 'QUOTA';
++  }
++  if (
++    status === 401 ||
++    status === 403 ||
++    /API_KEY_INVALID|key not valid|PERMISSION_DENIED|invalid.?api.?key|unauthorized/i.test(msg)
++  ) {
++    return 'INVALID_KEY';
++  }
++  return 'UPSTREAM_ERROR';
++}
++
++function sendAiFailure(res, errorCode, message) {
++  const statusMap = {
++    NO_KEY: 400,
++    INVALID_KEY: 401,
++    QUOTA: 429,
++    TIMEOUT: 504,
++  };
++  const status = statusMap[errorCode] || 500;
++  return res.status(status).json({
++    success: false,
++    error: 'AIProcessingError',
++    errorCode: errorCode || 'UPSTREAM_ERROR',
++    ...(errorCode === 'NO_KEY' ? { needsApiKey: true } : {}),
++    message: redactSecrets(message || 'Lỗi xử lý AI'),
++  });
++}
++
++async function discoverBestGeminiModels(apiKey) {
++  if (!apiKey || apiKey.includes('••••')) {
++    return [...FALLBACK_STABLE_FLASH_MODELS];
++  }
++  const cleanKey = apiKey.trim();
++  const workingModel = getCachedWorkingModel(cleanKey);
++  if (isVertexExpressKey(cleanKey)) {
++    const fallback = [...FALLBACK_STABLE_FLASH_MODELS];
++    return workingModel
++      ? [workingModel, ...fallback.filter((m) => m !== workingModel)]
++      : fallback;
++  }
++  const cacheKey = hashToken(cleanKey);
++
++  const cached = serverModelCache.get(cacheKey);
++  if (cached && Date.now() - cached.timestamp < MODEL_CACHE_TTL_MS && cached.models.length > 0) {
++    return workingModel
++      ? [workingModel, ...cached.models.filter((m) => m !== workingModel)]
++      : cached.models;
++  }
++
++  const foundModels = new Set();
++  try {
++    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
++      headers: {
++        'Content-Type': 'application/json',
++        'x-goog-api-key': cleanKey,
++      },
++      signal: AbortSignal.timeout(6000),
++    });
++    if (res.ok) {
++      const data = await res.json();
++      const models = (data.models || [])
++        .filter((m) => m.supportedGenerationMethods?.includes('generateContent'))
++        .map((m) => (m.name || '').replace(/^models\//, ''))
++        .filter(isStableFlashGeminiModel);
++      for (const m of models) foundModels.add(m);
++    }
++  } catch (_) {}
++
++  const finalModels =
++    foundModels.size > 0
++      ? sortGeminiModelsNewestFirst(Array.from(foundModels))
++      : [...FALLBACK_STABLE_FLASH_MODELS];
++
++  setBoundedCache(serverModelCache, cacheKey, { models: finalModels, timestamp: Date.now() });
++  return workingModel
++    ? [workingModel, ...finalModels.filter((m) => m !== workingModel)]
++    : finalModels;
++}
++
++function parseRefinedOcrJson(rawText, expectedLength) {
++  if (!rawText || typeof rawText !== 'string') return null;
++  let cleaned = rawText.trim();
++  if (cleaned.startsWith('```') && cleaned.endsWith('```')) {
++    cleaned = cleaned.replace(/^```[a-zA-Z]*\n?/, '').replace(/\n?```$/, '').trim();
++  }
++  try {
++    const parsed = JSON.parse(cleaned);
++    const arr = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.lines) ? parsed.lines : null;
++    if (!arr || arr.length !== expectedLength) return null;
++    if (!arr.every((item) => typeof item === 'string')) return null;
++    return arr;
++  } catch (_) {
++    return null;
++  }
++}
++
++async function resolveCandidateKeys(_req, { apiKeys, apiKey }) {
++  const raw = [
++    ...(Array.isArray(apiKeys) ? apiKeys : []),
++    apiKey,
++  ];
++  return Array.from(
++    new Set(
++      raw
++        .filter(isSafeApiKey)
++        .map((k) => k.trim())
++    )
++  );
++}
++
++async function handleAiRoute(req, res, pathname) {
++  if (!checkRateLimit(req, res, 'ai:proxy', { max: 60, windowMs: 5 * 60 * 1000 })) {
++    return;
++  }
++
++  // POST /ai/verify-key
++  if (pathname === '/ai/verify-key' && req.method === 'POST') {
++    const parsed = verifyKeySchema.safeParse(req.body || {});
++    if (!parsed.success) {
++      return sendError(res, 400, 'ValidationError', parseZodError(parsed.error));
++    }
++
++    const key = parsed.data.apiKey;
++    if (!isSafeApiKey(key)) {
++      return sendError(res, 400, 'ValidationError', 'API key không hợp lệ hoặc chứa ký tự không được phép');
++    }
++
++    const cleanKey = key.trim();
++    const cleanProvider = (parsed.data.provider || '').toLowerCase().trim();
++    const model =
++      parsed.data.model && SAFE_MODEL_NAME_RE.test(parsed.data.model)
++        ? parsed.data.model
++        : undefined;
++
++    // Anthropic Claude (check sk-ant- before generic sk-)
++    if (cleanProvider === 'claude' || cleanProvider === 'anthropic' || (!cleanProvider && cleanKey.startsWith('sk-ant-'))) {
++      try {
++        const claudeModel = model || 'claude-3-5-haiku-20241022';
++        const fetchRes = await fetch('https://api.anthropic.com/v1/messages', {
++          method: 'POST',
++          headers: {
++            'Content-Type': 'application/json',
++            'x-api-key': cleanKey,
++            'anthropic-version': '2023-06-01',
++          },
++          body: JSON.stringify({
++            model: claudeModel,
++            max_tokens: 5,
++            messages: [{ role: 'user', content: 'Ping' }],
++          }),
++          signal: AbortSignal.timeout(10000),
++        });
++
++        if (fetchRes.ok) {
++          return res.status(200).json({
++            success: true,
++            provider: 'claude',
++            model: claudeModel,
++            message: `Khóa API Anthropic Claude hoạt động chính xác! (Model: ${claudeModel})`,
++          });
++        }
++        if (fetchRes.status === 429) {
++          return res.status(200).json({
++            success: false,
++            status: 'quota_exceeded',
++            provider: 'claude',
++            model: claudeModel,
++            message: 'Hết hạn mức Anthropic Claude (429) — Sẵn sàng chuyển dự phòng.',
++          });
++        }
++        const errJson = await fetchRes.json().catch(() => ({}));
++        return res.status(400).json({
++          success: false,
++          provider: 'claude',
++          message: redactSecrets(errJson.error?.message || `Xác thực Claude thất bại (Mã lỗi ${fetchRes.status})`),
++        });
++      } catch (_) {
++        return res.status(400).json({
++          success: false,
++          provider: 'claude',
++          message: 'Không thể kết nối tới máy chủ Anthropic.',
++        });
++      }
++    }
++
++    // OpenAI (check sk-proj-, sk-svcacct-, sk-admin- before generic sk-)
++    const isOpenAiKeyPrefix =
++      cleanKey.startsWith('sk-proj-') ||
++      cleanKey.startsWith('sk-svcacct-') ||
++      cleanKey.startsWith('sk-admin-') ||
++      /^sk-[A-Za-z0-9]{20}T3BlbkFJ[A-Za-z0-9]{20}$/.test(cleanKey);
++    if (cleanProvider === 'openai' || (!cleanProvider && isOpenAiKeyPrefix)) {
++      try {
++        const oaiModel = model || 'gpt-4o-mini';
++        const fetchRes = await fetch('https://api.openai.com/v1/chat/completions', {
++          method: 'POST',
++          headers: {
++            'Content-Type': 'application/json',
++            Authorization: `Bearer ${cleanKey}`,
++          },
++          body: JSON.stringify({
++            model: oaiModel,
++            messages: [{ role: 'user', content: 'Ping' }],
++            max_tokens: 5,
++          }),
++          signal: AbortSignal.timeout(10000),
++        });
++
++        if (fetchRes.ok) {
++          return res.status(200).json({
++            success: true,
++            provider: 'openai',
++            model: oaiModel,
++            message: `Khóa API OpenAI hoạt động chính xác! (Model: ${oaiModel})`,
++          });
++        }
++        if (fetchRes.status === 429) {
++          return res.status(200).json({
++            success: false,
++            status: 'quota_exceeded',
++            provider: 'openai',
++            model: oaiModel,
++            message: 'Hết hạn mức OpenAI (429) — Sẵn sàng chuyển dự phòng.',
++          });
++        }
++        const errJson = await fetchRes.json().catch(() => ({}));
++        return res.status(400).json({
++          success: false,
++          provider: 'openai',
++          message: redactSecrets(errJson.error?.message || `Xác thực OpenAI thất bại (Mã lỗi ${fetchRes.status})`),
++        });
++      } catch (_) {
++        return res.status(400).json({
++          success: false,
++          provider: 'openai',
++          message: 'Không thể kết nối tới máy chủ OpenAI.',
++        });
++      }
++    }
++
++    // DeepSeek
++    if (
++      cleanProvider === 'deepseek' ||
++      (!cleanProvider && (cleanKey.startsWith('sk-') || /^[a-f0-9]{32}$/i.test(cleanKey)))
++    ) {
++      try {
++        const dsModel = model || 'deepseek-chat';
++        const fetchRes = await fetch('https://api.deepseek.com/chat/completions', {
++          method: 'POST',
++          headers: {
++            'Content-Type': 'application/json',
++            Authorization: `Bearer ${cleanKey}`,
++          },
++          body: JSON.stringify({
++            model: dsModel,
++            messages: [{ role: 'user', content: 'Ping' }],
++            max_tokens: 5,
++          }),
++          signal: AbortSignal.timeout(10000),
++        });
++
++        if (fetchRes.ok) {
++          return res.status(200).json({
++            success: true,
++            provider: 'deepseek',
++            model: dsModel,
++            message: `Khóa API DeepSeek hoạt động chính xác! (Model: ${dsModel})`,
++          });
++        }
++        if (fetchRes.status === 429) {
++          return res.status(200).json({
++            success: false,
++            status: 'quota_exceeded',
++            provider: 'deepseek',
++            model: dsModel,
++            message: 'Hết hạn mức DeepSeek (429) — Sẵn sàng chuyển dự phòng.',
++          });
++        }
++        const errJson = await fetchRes.json().catch(() => ({}));
++        return res.status(400).json({
++          success: false,
++          provider: 'deepseek',
++          message: redactSecrets(errJson.error?.message || `Xác thực DeepSeek thất bại (Mã lỗi ${fetchRes.status})`),
++        });
++      } catch (_) {
++        return res.status(400).json({
++          success: false,
++          provider: 'deepseek',
++          message: 'Không thể kết nối tới máy chủ DeepSeek.',
++        });
++      }
++    }
++
++    // Google Gemini / Vertex AI Express (AQ.*) — ALWAYS verifies real quota with 1-token generateContent
++    const startedAt = Date.now();
++    try {
++      let candidateModels = [...FALLBACK_STABLE_FLASH_MODELS];
++
++      // Step 1: Discover models (skip ListModels for AQ. Vertex Express keys)
++      if (!isVertexExpressKey(cleanKey)) {
++        try {
++          const listRes = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
++            headers: { 'x-goog-api-key': cleanKey },
++            signal: AbortSignal.timeout(8000),
++          });
++          if (listRes.ok) {
++            const data = await listRes.json();
++            const models = (data.models || [])
++              .filter((m) => m.supportedGenerationMethods?.includes('generateContent'))
++              .map((m) => (m.name || '').replace(/^models\//, ''))
++              .filter(isStableFlashGeminiModel);
++            if (models.length > 0) {
++              candidateModels = sortGeminiModelsNewestFirst(models).slice(0, 3);
++            }
++          } else if (listRes.status === 429) {
++            return res.status(200).json({
++              success: false,
++              status: 'quota_exceeded',
++              provider: 'gemini',
++              latencyMs: Date.now() - startedAt,
++              message: 'Hết hạn mức yêu cầu (Quota 429) — Hệ thống sẽ tự động chuyển khóa dự phòng.',
++            });
++          } else {
++            const errJson = await listRes.json().catch(() => ({}));
++            const errMsg = errJson.error?.message || `Mã lỗi ${listRes.status}`;
++            if (listRes.status === 401 || listRes.status === 403 || /API_KEY_INVALID|key not valid|PERMISSION_DENIED/i.test(errMsg)) {
++              return res.status(400).json({
++                success: false,
++                status: 'invalid',
++                provider: 'gemini',
++                latencyMs: Date.now() - startedAt,
++                message: 'Khóa API không hợp lệ hoặc đã bị vô hiệu hóa trên Google AI Studio.',
++              });
++            }
++          }
++        } catch (_) {
++          // Proceed to direct inference probe
++        }
++      }
++
++      // Step 2: Real 1-token inference probe to verify live quota (catches 429 even when ListModels returns 200)
++      const endpointsToTry = isVertexExpressKey(cleanKey)
++        ? [
++            (m) => ({
++              url: `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(m)}:generateContent`,
++              headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cleanKey },
++            }),
++            (m) => ({
++              url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent`,
++              headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cleanKey },
++            }),
++          ]
++        : [
++            (m) => ({
++              url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent`,
++              headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cleanKey },
++            }),
++          ];
++
++      let sawQuota = false;
++      let sawInvalid = false;
++      let sawNetworkError = false;
++      let lastErrMsg = '';
++
++      for (const buildTarget of endpointsToTry) {
++        for (const pingModel of candidateModels.slice(0, 2)) {
++          try {
++            const target = buildTarget(pingModel);
++            const fetchRes = await fetch(target.url, {
++              method: 'POST',
++              headers: target.headers,
++              body: JSON.stringify({
++                contents: [{ parts: [{ text: 'OK' }] }],
++                generationConfig: buildGeminiGenerationConfig(pingModel, { maxOutputTokens: 1 }),
++              }),
++              signal: AbortSignal.timeout(9000),
++            });
++
++            if (fetchRes.ok) {
++              setCachedWorkingModel(cleanKey, pingModel);
++              const latencyMs = Date.now() - startedAt;
++              return res.status(200).json({
++                success: true,
++                status: 'active',
++                provider: 'gemini',
++                model: pingModel,
++                latencyMs,
++                message: `Khóa hoạt động thực tế (${pingModel} • ${latencyMs}ms)`,
++              });
++            }
++
++            if (fetchRes.status === 429) {
++              sawQuota = true;
++              lastErrMsg = 'Hết hạn mức yêu cầu (Quota 429) — Hệ thống sẽ tự động dùng khóa dự phòng.';
++              continue;
++            }
++
++            const errJson = await fetchRes.json().catch(() => ({}));
++            const errMsg = errJson.error?.message || `Mã lỗi ${fetchRes.status}`;
++            lastErrMsg = errMsg;
++
++            if (
++              fetchRes.status === 401 ||
++              fetchRes.status === 403 ||
++              /API_KEY_INVALID|key not valid|PERMISSION_DENIED/i.test(errMsg)
++            ) {
++              sawInvalid = true;
++              break; // Try next endpoint if AQ. key
++            }
++          } catch (probeErr) {
++            sawNetworkError = true;
++            lastErrMsg = probeErr?.message || 'Timeout kết nối tới Google Gemini';
++          }
++        }
++      }
++
++      const latencyMs = Date.now() - startedAt;
++      if (sawQuota) {
++        return res.status(200).json({
++          success: false,
++          status: 'quota_exceeded',
++          provider: 'gemini',
++          latencyMs,
++          message: redactSecrets(lastErrMsg),
++        });
++      }
++      if (sawInvalid) {
++        return res.status(400).json({
++          success: false,
++          status: 'invalid',
++          provider: 'gemini',
++          latencyMs,
++          message: 'Khóa API không hợp lệ hoặc đã bị vô hiệu hóa trên Google AI Studio.',
++        });
++      }
++      if (sawNetworkError) {
++        return res.status(503).json({
++          success: false,
++          status: 'network_error',
++          provider: 'gemini',
++          latencyMs,
++          message: 'Không thể kết nối tới máy chủ Google Gemini (lỗi mạng hoặc quá thời gian).',
++        });
++      }
++      return res.status(400).json({
++        success: false,
++        status: 'invalid',
++        provider: 'gemini',
++        latencyMs,
++        message: redactSecrets(`Xác thực API Key Gemini thất bại: ${lastErrMsg || 'Lỗi không xác định'}`),
++      });
++    } catch (_) {
++      return res.status(503).json({
++        success: false,
++        status: 'network_error',
++        provider: 'gemini',
++        latencyMs: Date.now() - startedAt,
++        message: 'Không thể kết nối tới máy chủ Google Gemini.',
++      });
++    }
++  }
++
++  // POST /ai/extract-image-text
++  if (pathname === '/ai/extract-image-text' && req.method === 'POST') {
++    const parsed = extractImageTextSchema.safeParse(req.body || {});
++    if (!parsed.success) {
++      return sendError(res, 400, 'ValidationError', parseZodError(parsed.error));
++    }
++
++    const { imageDataUrl, apiKeys, apiKey } = parsed.data;
++    const uniqueKeys = await resolveCandidateKeys(req, { apiKeys, apiKey });
++    const geminiKeys = uniqueKeys.filter((k) => !k.startsWith('sk-'));
++    if (geminiKeys.length === 0) {
++      return sendAiFailure(
++        res,
++        'NO_KEY',
++        'Chưa cấu hình Gemini API Key. Vui lòng cài đặt khóa API trong Cài đặt → API Key.'
++      );
++    }
++
++    const parsedImage = parseSafeImageDataUrl(imageDataUrl);
++    if (!parsedImage) {
++      return sendError(res, 400, 'ValidationError', 'Định dạng ảnh không được hỗ trợ.');
++    }
++    const { mimeType, base64Data } = parsedImage;
++
++    const ocrPrompt =
++      'Bạn là chuyên gia OCR văn bản chuyên nghiệp. Hãy trích xuất TOÀN BỘ nội dung chữ/văn bản xuất hiện trong hình ảnh một cách đầy đủ và chính xác 100%:\n- Nhận diện chính xác từng từ tiếng Việt có dấu, số hiệu, mã chứng từ (PO, SKU), ngày tháng, giờ giấc, tên riêng, email, số điện thoại.\n- Giữ nguyên trật tự trên-dưới, cấu trúc từng dòng, đoạn văn và các danh sách có đánh số.\n- Không tự ý tóm tắt, không sửa từ, không bỏ qua các dòng chữ nhỏ, chữ ký hay ghi chú ở cuối.\n- Nếu trong ảnh hoàn toàn không có bất kỳ ký tự chữ hay số nào, hãy trả về chính xác: [KHÔNG CÓ VĂN BẢN]\n- Chỉ trả về duy nhất nội dung văn bản thuần túy được trích xuất, tuyệt đối không thêm lời mở đầu hay giải thích.';
++
++    const deadline = Date.now() + OVERALL_TIME_BUDGET_MS;
++    let attempts = 0;
++    let lastErr = null;
++    let lastErrorCode = 'UPSTREAM_ERROR';
++
++    for (let kIdx = 0; kIdx < geminiKeys.length && attempts < MAX_AI_ATTEMPTS; kIdx++) {
++      const k = geminiKeys[kIdx];
++      const models = await discoverBestGeminiModels(k);
++      const endpointsToTry = getGeminiGenerateContentEndpoints(k);
++      for (const buildUrl of endpointsToTry) {
++        if (attempts >= MAX_AI_ATTEMPTS || Date.now() >= deadline) break;
++        for (const model of models) {
++          if (attempts >= MAX_AI_ATTEMPTS) break;
++          const remaining = deadline - Date.now();
++          if (remaining <= 500) {
++            lastErrorCode = 'TIMEOUT';
++            lastErr = 'Quá thời gian chờ xử lý OCR';
++            break;
++          }
++          attempts++;
++          try {
++            const url = buildUrl(model);
++            const fetchRes = await fetch(url, {
++              method: 'POST',
++              headers: {
++                'Content-Type': 'application/json',
++                'x-goog-api-key': k,
++              },
++              body: JSON.stringify({
++                contents: [
++                  {
++                    parts: [{ text: ocrPrompt }, { inlineData: { mimeType, data: base64Data } }],
++                  },
++                ],
++                generationConfig: buildGeminiGenerationConfig(model, {
++                  temperature: 0.1,
++                  maxOutputTokens: 4096,
++                }),
++              }),
++              signal: AbortSignal.timeout(Math.min(PER_ATTEMPT_TIMEOUT_MS, remaining)),
++            });
++
++            if (!fetchRes.ok) {
++              const err = await fetchRes.json().catch(() => ({}));
++              const msg = err.error?.message || `HTTP ${fetchRes.status}`;
++              lastErr = msg;
++              lastErrorCode = classifyAiError(fetchRes.status, msg);
++              if (lastErrorCode === 'INVALID_KEY') break; // Try next endpoint (for AQ. fallback) or next key
++              continue;
++            }
++
++            const data = await fetchRes.json();
++            const extracted = extractGeminiText(data);
++            setCachedWorkingModel(k, model);
++            return res.status(200).json({
++              success: true,
++              text: extracted === '[KHÔNG CÓ VĂN BẢN]' ? '' : extracted,
++              noText: !extracted || extracted === '[KHÔNG CÓ VĂN BẢN]',
++              model,
++              usedKeyIndex: kIdx,
++              fallbackKeyUsed: kIdx > 0,
++            });
++          } catch (err) {
++            lastErr = err.message;
++            lastErrorCode = classifyAiError(0, err.message, err);
++          }
++        }
++      }
++      if (Date.now() >= deadline) break;
++    }
++
++    return sendAiFailure(
++      res,
++      lastErrorCode,
++      `Không thể trích xuất nội dung: ${lastErr || 'Lỗi xử lý hình ảnh'}`
++    );
++  }
++
++  // POST /ai/refine-ocr-lines
++  if (pathname === '/ai/refine-ocr-lines' && req.method === 'POST') {
++    const parsed = refineOcrLinesSchema.safeParse(req.body || {});
++    if (!parsed.success) {
++      return sendError(res, 400, 'ValidationError', parseZodError(parsed.error));
++    }
++
++    const { lines, apiKeys, apiKey } = parsed.data;
++    const uniqueKeys = await resolveCandidateKeys(req, { apiKeys, apiKey });
++    const geminiKeys = uniqueKeys.filter((k) => !k.startsWith('sk-'));
++    if (geminiKeys.length === 0) {
++      return sendAiFailure(
++        res,
++        'NO_KEY',
++        'Chưa cấu hình Gemini API Key để hiệu đính OCR.'
++      );
++    }
++
++    const prompt = buildOcrRefinePrompt(lines);
++    const deadline = Date.now() + OVERALL_TIME_BUDGET_MS;
++    let attempts = 0;
++    let lastErr = null;
++    let lastErrorCode = 'UPSTREAM_ERROR';
++
++    for (let kIdx = 0; kIdx < geminiKeys.length && attempts < MAX_AI_ATTEMPTS; kIdx++) {
++      const k = geminiKeys[kIdx];
++      const models = await discoverBestGeminiModels(k);
++      const endpointsToTry = getGeminiGenerateContentEndpoints(k);
++      for (const buildUrl of endpointsToTry) {
++        if (attempts >= MAX_AI_ATTEMPTS || Date.now() >= deadline) break;
++        for (const model of models) {
++          if (attempts >= MAX_AI_ATTEMPTS) break;
++          const remaining = deadline - Date.now();
++          if (remaining <= 500) {
++            lastErrorCode = 'TIMEOUT';
++            lastErr = 'Quá thời gian chờ hiệu đính OCR';
++            break;
++          }
++          attempts++;
++          try {
++            const url = buildUrl(model);
++            const fetchRes = await fetch(url, {
++              method: 'POST',
++              headers: {
++                'Content-Type': 'application/json',
++                'x-goog-api-key': k,
++              },
++              body: JSON.stringify({
++                systemInstruction: {
++                  parts: [{ text: OCR_REFINE_SYSTEM_INSTRUCTION }],
++                },
++                contents: [{ parts: [{ text: prompt }] }],
++                generationConfig: buildGeminiGenerationConfig(model, {
++                  temperature: 0.1,
++                  maxOutputTokens: 4096,
++                  responseMimeType: 'application/json',
++                }),
++              }),
++              signal: AbortSignal.timeout(Math.min(PER_ATTEMPT_TIMEOUT_MS, remaining)),
++            });
++
++            if (!fetchRes.ok) {
++              const err = await fetchRes.json().catch(() => ({}));
++              const msg = err.error?.message || `HTTP ${fetchRes.status}`;
++              lastErr = msg;
++              lastErrorCode = classifyAiError(fetchRes.status, msg);
++              if (lastErrorCode === 'INVALID_KEY') break;
++              continue;
++            }
++
++            const data = await fetchRes.json();
++            const rawText = extractGeminiText(data);
++            const refinedLines = parseRefinedOcrJson(rawText, lines.length);
++            if (!refinedLines) {
++              lastErr = 'Số lượng dòng OCR sau hiệu đính không khớp với đầu vào';
++              lastErrorCode = 'LENGTH_MISMATCH';
++              continue;
++            }
++
++            setCachedWorkingModel(k, model);
++            return res.status(200).json({
++              success: true,
++              lines: refinedLines,
++              model,
++              usedKeyIndex: kIdx,
++              fallbackKeyUsed: kIdx > 0,
++            });
++          } catch (err) {
++            lastErr = err.message;
++            lastErrorCode = classifyAiError(0, err.message, err);
++          }
++        }
++      }
++      if (Date.now() >= deadline) break;
++    }
++
++    return sendAiFailure(
++      res,
++      lastErrorCode,
++      lastErr || 'Không thể hiệu đính các dòng OCR'
++    );
++  }
++
++  // POST /ai/writing-tool
++  if (pathname === '/ai/writing-tool' && req.method === 'POST') {
++    const parsed = writingToolSchema.safeParse(req.body || {});
++    if (!parsed.success) {
++      return sendError(res, 400, 'ValidationError', parseZodError(parsed.error));
++    }
++
++    const { text, action = 'proofread', apiKeys, apiKey } = parsed.data;
++    const uniqueKeys = await resolveCandidateKeys(req, { apiKeys, apiKey });
++    if (uniqueKeys.length === 0) {
++      return sendAiFailure(
++        res,
++        'NO_KEY',
++        'Chưa cấu hình API Key. Vui lòng cài đặt khóa API.'
++      );
++    }
++
++    const prompt = buildWritingPrompt(action, text);
++    const deadline = Date.now() + OVERALL_TIME_BUDGET_MS;
++    let attempts = 0;
++    let lastErr = null;
++    let lastErrorCode = 'UPSTREAM_ERROR';
++
++    for (let kIdx = 0; kIdx < uniqueKeys.length && attempts < MAX_AI_ATTEMPTS; kIdx++) {
++      const k = uniqueKeys[kIdx];
++      const remaining = deadline - Date.now();
++      if (remaining <= 500) {
++        lastErrorCode = 'TIMEOUT';
++        lastErr = 'Quá thời gian chờ xử lý văn bản';
++        break;
++      }
++
++      if (k.startsWith('sk-ant-')) {
++        attempts++;
++        try {
++          const claudeModel = 'claude-3-5-haiku-20241022';
++          const claudeRes = await fetch('https://api.anthropic.com/v1/messages', {
++            method: 'POST',
++            headers: {
++              'Content-Type': 'application/json',
++              'x-api-key': k,
++              'anthropic-version': '2023-06-01',
++            },
++            body: JSON.stringify({
++              model: claudeModel,
++              max_tokens: 2048,
++              temperature: 0.2,
++              system: SYSTEM_INSTRUCTION,
++              messages: [{ role: 'user', content: prompt }],
++            }),
++            signal: AbortSignal.timeout(Math.min(PER_ATTEMPT_TIMEOUT_MS, remaining)),
++          });
++          if (claudeRes.ok) {
++            const data = await claudeRes.json();
++            const result = data.content
++              ?.filter((b) => b && b.type === 'text' && typeof b.text === 'string')
++              .map((b) => b.text)
++              .join('\n')
++              .trim();
++            if (result) {
++              return res.status(200).json({
++                success: true,
++                result,
++                model: claudeModel,
++                usedKeyIndex: kIdx,
++                fallbackKeyUsed: kIdx > 0,
++              });
++            }
++          } else {
++            const errJson = await claudeRes.json().catch(() => ({}));
++            const msg = errJson.error?.message || `HTTP ${claudeRes.status}`;
++            lastErr = msg;
++            lastErrorCode = classifyAiError(claudeRes.status, msg);
++          }
++        } catch (err) {
++          lastErr = err.message;
++          lastErrorCode = classifyAiError(0, err.message, err);
++        }
++        continue;
++      }
++
++      if (
++        k.startsWith('sk-proj-') ||
++        k.startsWith('sk-svcacct-') ||
++        k.startsWith('sk-admin-') ||
++        /^sk-[A-Za-z0-9]{20}T3BlbkFJ[A-Za-z0-9]{20}$/.test(k)
++      ) {
++        attempts++;
++        try {
++          const oaiRes = await fetch('https://api.openai.com/v1/chat/completions', {
++            method: 'POST',
++            headers: {
++              'Content-Type': 'application/json',
++              Authorization: `Bearer ${k}`,
++            },
++            body: JSON.stringify({
++              model: 'gpt-4o-mini',
++              messages: [
++                { role: 'system', content: SYSTEM_INSTRUCTION },
++                { role: 'user', content: prompt },
++              ],
++              temperature: 0.2,
++              max_tokens: 2048,
++            }),
++            signal: AbortSignal.timeout(Math.min(PER_ATTEMPT_TIMEOUT_MS, remaining)),
++          });
++          if (oaiRes.ok) {
++            const data = await oaiRes.json();
++            const result = data.choices?.[0]?.message?.content?.trim();
++            if (result) {
++              return res.status(200).json({
++                success: true,
++                result,
++                model: 'gpt-4o-mini',
++                usedKeyIndex: kIdx,
++                fallbackKeyUsed: kIdx > 0,
++              });
++            }
++          } else {
++            const errJson = await oaiRes.json().catch(() => ({}));
++            const msg = errJson.error?.message || `HTTP ${oaiRes.status}`;
++            lastErr = msg;
++            lastErrorCode = classifyAiError(oaiRes.status, msg);
++          }
++        } catch (err) {
++          lastErr = err.message;
++          lastErrorCode = classifyAiError(0, err.message, err);
++        }
++        continue;
++      }
++
++      if (k.startsWith('sk-')) {
++        attempts++;
++        try {
++          const dsRes = await fetch('https://api.deepseek.com/chat/completions', {
++            method: 'POST',
++            headers: {
++              'Content-Type': 'application/json',
++              Authorization: `Bearer ${k}`,
++            },
++            body: JSON.stringify({
++              model: 'deepseek-chat',
++              messages: [
++                { role: 'system', content: SYSTEM_INSTRUCTION },
++                { role: 'user', content: prompt },
++              ],
++              temperature: 0.2,
++              max_tokens: 2048,
++            }),
++            signal: AbortSignal.timeout(Math.min(PER_ATTEMPT_TIMEOUT_MS, remaining)),
++          });
++          if (dsRes.ok) {
++            const data = await dsRes.json();
++            const result = data.choices?.[0]?.message?.content?.trim();
++            if (result) {
++              return res.status(200).json({
++                success: true,
++                result,
++                model: 'deepseek-chat',
++                usedKeyIndex: kIdx,
++                fallbackKeyUsed: kIdx > 0,
++              });
++            }
++          } else {
++            const errJson = await dsRes.json().catch(() => ({}));
++            const msg = errJson.error?.message || `HTTP ${dsRes.status}`;
++            lastErr = msg;
++            lastErrorCode = classifyAiError(dsRes.status, msg);
++          }
++        } catch (err) {
++          lastErr = err.message;
++          lastErrorCode = classifyAiError(0, err.message, err);
++        }
++        continue;
++      }
++
++      const gModels = await discoverBestGeminiModels(k);
++      const endpointsToTry = getGeminiGenerateContentEndpoints(k);
++      for (const buildUrl of endpointsToTry) {
++        if (attempts >= MAX_AI_ATTEMPTS || Date.now() >= deadline) break;
++        for (const gm of gModels) {
++          if (attempts >= MAX_AI_ATTEMPTS) break;
++          const attemptRemaining = deadline - Date.now();
++          if (attemptRemaining <= 500) {
++            lastErrorCode = 'TIMEOUT';
++            lastErr = 'Quá thời gian chờ xử lý văn bản';
++            break;
++          }
++          attempts++;
++          try {
++            const gRes = await fetch(buildUrl(gm), {
++              method: 'POST',
++              headers: {
++                'Content-Type': 'application/json',
++                'x-goog-api-key': k,
++              },
++              body: JSON.stringify({
++                systemInstruction: {
++                  parts: [{ text: SYSTEM_INSTRUCTION }],
++                },
++                contents: [{ parts: [{ text: prompt }] }],
++                generationConfig: buildGeminiGenerationConfig(gm, {
++                  temperature: 0.2,
++                  maxOutputTokens: 2048,
++                }),
++              }),
++              signal: AbortSignal.timeout(Math.min(PER_ATTEMPT_TIMEOUT_MS, attemptRemaining)),
++            });
++            if (gRes.ok) {
++              const data = await gRes.json();
++              const result = extractGeminiText(data);
++              if (result) {
++                setCachedWorkingModel(k, gm);
++                return res.status(200).json({
++                  success: true,
++                  result,
++                  model: gm,
++                  usedKeyIndex: kIdx,
++                  fallbackKeyUsed: kIdx > 0,
++                });
++              }
++              lastErr = 'Không nhận được nội dung từ Gemini';
++              lastErrorCode = 'UPSTREAM_ERROR';
++            } else {
++              const errJson = await gRes.json().catch(() => ({}));
++              const msg = errJson.error?.message || `HTTP ${gRes.status}`;
++              lastErr = msg;
++              lastErrorCode = classifyAiError(gRes.status, msg);
++              if (lastErrorCode === 'INVALID_KEY') break;
++            }
++          } catch (err) {
++            lastErr = err.message;
++            lastErrorCode = classifyAiError(0, err.message, err);
++          }
++        }
++      }
++      if (Date.now() >= deadline) break;
++    }
++
++    return sendAiFailure(res, lastErrorCode, lastErr || 'Lỗi xử lý văn bản');
++  }
++
++  // POST /ai/chat
++  if (pathname === '/ai/chat' && req.method === 'POST') {
++    const parsed = chatSchema.safeParse(req.body || {});
++    if (!parsed.success) {
++      return sendError(res, 400, 'ValidationError', parseZodError(parsed.error));
++    }
++
++    const { message, conversationId, previousInteractionId, apiKeys, apiKey } = parsed.data;
++    const convId = conversationId || `conv_${crypto.randomUUID()}`;
++    const uniqueKeys = await resolveCandidateKeys(req, { apiKeys, apiKey });
++    const geminiKeys = uniqueKeys.filter(
++      (k) => k.startsWith('AIzaSy') || k.startsWith('AQ.') || (!k.startsWith('sk-') && k.length >= 20)
++    );
++
++    if (geminiKeys.length === 0) {
++      return res.status(200).json({
++        success: true,
++        response:
++          '⚠️ **Chưa cấu hình Gemini API Key**\n\nĐể kích hoạt Trợ lý AI Copilot phân tích dữ liệu tự động, vui lòng vào mục **Cài đặt hệ thống** (/settings) và nhập Gemini API Key của bạn.',
++      });
++    }
++
++    const deadline = Date.now() + OVERALL_TIME_BUDGET_MS;
++    let attempts = 0;
++    let lastErr = null;
++    let lastErrorCode = 'UPSTREAM_ERROR';
++
++    for (let kIdx = 0; kIdx < geminiKeys.length && attempts < MAX_AI_ATTEMPTS; kIdx++) {
++      const validKey = geminiKeys[kIdx];
++      const convCacheKey = `${hashToken(validKey)}:${convId}`;
++      const cachedConv = conversationInteractionsCache.get(convCacheKey);
++      const activePrevInteractionId =
++        previousInteractionId ||
++        (cachedConv && Date.now() - cachedConv.timestamp < INTERACTIONS_TTL_MS ? cachedConv.interactionId : undefined);
++      const chatModels = await discoverBestGeminiModels(validKey);
++      for (const chatModel of chatModels) {
++        if (attempts >= MAX_AI_ATTEMPTS) break;
++        const remaining = deadline - Date.now();
++        if (remaining <= 500) {
++          lastErrorCode = 'TIMEOUT';
++          lastErr = 'Quá thời gian chờ phản hồi từ AI Copilot';
++          break;
++        }
++        attempts++;
++        try {
++          const systemPrompt =
++            'Bạn là Trợ lý AI Cấp cao chuyên trách Thu mua & Merchandising cho Farmers Market (Việt Nam). Hãy trả lời súc tích, chuyên nghiệp bằng tiếng Việt.';
++
++          if (!isVertexExpressKey(validKey) && /^gemini-(?:4|3\.5|2\.5)/i.test(chatModel)) {
++            try {
++              const interRes = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
++                method: 'POST',
++                headers: {
++                  'Content-Type': 'application/json',
++                  'x-goog-api-key': validKey,
++                },
++                body: JSON.stringify({
++                  model: chatModel,
++                  input: message,
++                  system_instruction: systemPrompt,
++                  ...(activePrevInteractionId ? { previous_interaction_id: activePrevInteractionId } : {}),
++                  generation_config: {
++                    thinking_level: 'low',
++                    max_output_tokens: 4096,
++                  },
++                }),
++                signal: AbortSignal.timeout(Math.min(PER_ATTEMPT_TIMEOUT_MS, remaining)),
++              });
++              if (interRes.ok) {
++                const interData = await interRes.json();
++                const outputs = Array.isArray(interData?.outputs) ? interData.outputs : [];
++                const replyText = outputs
++                  .filter((o) => o && (o.type === 'text' || typeof o.text === 'string'))
++                  .map((o) => o.text || '')
++                  .join('')
++                  .trim();
++                if (replyText) {
++                  if (interData.id) {
++                    if (conversationInteractionsCache.size >= MAX_INTERACTIONS_CACHE_SIZE && !conversationInteractionsCache.has(convCacheKey)) {
++                      const oldest = conversationInteractionsCache.keys().next().value;
++                      if (oldest) conversationInteractionsCache.delete(oldest);
++                    }
++                    conversationInteractionsCache.set(convCacheKey, {
++                      interactionId: interData.id,
++                      timestamp: Date.now(),
++                    });
++                  }
++                  setCachedWorkingModel(validKey, chatModel);
++                  return res.status(200).json({
++                    success: true,
++                    response: replyText,
++                    model: chatModel,
++                    conversationId: convId,
++                    interactionId: interData.id || null,
++                    apiMode: 'interactions',
++                  });
++                }
++              }
++            } catch (_) {}
++          }
++
++          const chatEndpoints = getGeminiGenerateContentEndpoints(validKey);
++          for (const buildChatUrl of chatEndpoints) {
++            const chatRes = await fetch(buildChatUrl(chatModel), {
++              method: 'POST',
++              headers: {
++                'Content-Type': 'application/json',
++                'x-goog-api-key': validKey,
++              },
++              body: JSON.stringify({
++                contents: [{ parts: [{ text: message }] }],
++                systemInstruction: {
++                  parts: [{ text: systemPrompt }],
++                },
++                generationConfig: buildGeminiGenerationConfig(chatModel, {
++                  temperature: 0.3,
++                  maxOutputTokens: 2048,
++                }),
++              }),
++              signal: AbortSignal.timeout(Math.min(PER_ATTEMPT_TIMEOUT_MS, remaining)),
++            });
++            if (chatRes.ok) {
++              const chatData = await chatRes.json();
++              const replyText = extractGeminiText(chatData) || 'Không có phản hồi.';
++              setCachedWorkingModel(validKey, chatModel);
++              return res.status(200).json({
++                success: true,
++                response: replyText,
++                model: chatModel,
++                conversationId: convId,
++              });
++            } else {
++              const errJson = await chatRes.json().catch(() => ({}));
++              const msg = errJson.error?.message || `HTTP ${chatRes.status}`;
++              lastErr = msg;
++              lastErrorCode = classifyAiError(chatRes.status, msg);
++              if (lastErrorCode !== 'INVALID_KEY') break;
++            }
++          }
++          if (lastErrorCode === 'INVALID_KEY') break;
++        } catch (err) {
++          lastErr = err.message;
++          lastErrorCode = classifyAiError(0, err.message, err);
++        }
++      }
++      if (Date.now() >= deadline) break;
++    }
++
++    return sendAiFailure(
++      res,
++      lastErrorCode,
++      lastErr || 'Không thể kết nối đến Gemini AI với các mô hình hiện có.'
++    );
++  }
++
++  const safePath = sanitizeHeaderValue(pathname).slice(0, 120);
++  return sendError(res, 404, 'NotFound', `Endpoint ${safePath} không tồn tại`);
++}
++
++function getConversationCacheKey(apiKey, conversationId) {
++  return `${hashToken(apiKey)}:${String(conversationId || '')}`;
++}
++
++export default async function handler(req, res) {
++  try {
++    const rawAction = Array.isArray(req.query?.action) ? req.query.action[0] : req.query?.action;
++    const action = String(rawAction || '').replace(/[^a-z0-9-]/gi, '').toLowerCase();
++    const pathname = action ? `/ai/${action}` : '/ai';
++    const maxBytes = pathname === '/ai/extract-image-text' ? IMAGE_OCR_MAX_BODY_BYTES : DEFAULT_MAX_BODY_BYTES;
++    const prep = prepareVercelRequest(req, res, maxBytes);
++    if (prep.handled) return;
++    return await handleAiRoute(req, res, pathname);
++  } catch (error) {
++    console.error('[api/ai] Unhandled error:', redactSecrets(error?.message || error));
++    const hideDetails = isHostedEnvironment();
++    return sendError(
++      res,
++      500,
++      hideDetails ? 'ServerError' : error?.name || 'ServerError',
++      hideDetails ? 'Lỗi xử lý yêu cầu AI phía máy chủ' : redactSecrets(error?.message || 'Lỗi xử lý yêu cầu AI phía máy chủ')
++    );
++  }
++}
+diff --git a/client/api/notifications/[action].js b/client/api/notifications/[action].js
+index bab75ee..a9bf71d 100644
+--- a/client/api/notifications/[action].js
++++ b/client/api/notifications/[action].js
+@@ -2,156 +2,18 @@ import dns from 'node:dns/promises';
+ import net from 'node:net';
+ import nodemailer from 'nodemailer';
+ import { z } from 'zod';
++import {
++  escapeHtml,
++  containsHeaderInjection,
++  sanitizeHeaderValue,
++  checkRateLimit,
++  prepareVercelRequest,
++  sendError,
++  parseZodError,
++} from '../_lib/http.js';
+ 
+ const ALLOWED_SMTP_PORTS = new Set([25, 465, 587, 2525]);
+-const HEADER_INJECTION_RE = /[\r\n\0\u0085\u2028\u2029]/;
+-const VERCEL_APP_ORIGIN_RE = /^https:\/\/fm-workspace(?:-[a-z0-9-]+)?\.vercel\.app$/i;
+-const SAFE_HOST_HEADER_RE = /^[a-zA-Z0-9.-]+(:\d{1,5})?$/;
+-const RATE_LIMIT_BUCKETS = new Map();
+-const MAX_RATE_LIMIT_KEYS = 1000;
+-
+-function isHostedEnvironment() {
+-  return (
+-    Boolean(process.env.VERCEL) ||
+-    Boolean(process.env.VERCEL_ENV) ||
+-    Boolean(process.env.RENDER) ||
+-    process.env.NODE_ENV === 'production'
+-  );
+-}
+-
+-function containsHeaderInjection(val) {
+-  return typeof val === 'string' && HEADER_INJECTION_RE.test(val);
+-}
+-
+-function sanitizeHeaderValue(val) {
+-  return String(val || '')
+-    .replace(/[\r\n\0\x00-\x1f\x7f\u0085\u2028\u2029]+/g, ' ')
+-    .trim();
+-}
+-
+-function escapeHtml(str) {
+-  if (!str || typeof str !== 'string') return '';
+-  return str
+-    .replace(/&/g, '&amp;')
+-    .replace(/</g, '&lt;')
+-    .replace(/>/g, '&gt;')
+-    .replace(/"/g, '&quot;')
+-    .replace(/'/g, '&#39;')
+-    .replace(/`/g, '&#96;');
+-}
+-
+-function normalizeOrigin(url) {
+-  if (!url || typeof url !== 'string' || HEADER_INJECTION_RE.test(url)) return '';
+-  return url.trim().replace(/\/+$/, '');
+-}
+-
+-function evaluateOrigin(req) {
+-  const origin = req.headers?.origin;
+-  const host =
+-    typeof req.headers?.host === 'string' && SAFE_HOST_HEADER_RE.test(req.headers.host)
+-      ? req.headers.host
+-      : '';
+-  const hosted = isHostedEnvironment();
+-
+-  const envOrigins = new Set(
+-    (process.env.ALLOWED_ORIGINS || '')
+-      .split(',')
+-      .map(normalizeOrigin)
+-      .filter(Boolean)
+-  );
+-  for (const candidate of [
+-    process.env.CLIENT_URL,
+-    process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '',
+-    process.env.VERCEL_PROJECT_PRODUCTION_URL
+-      ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+-      : '',
+-    process.env.VERCEL_BRANCH_URL ? `https://${process.env.VERCEL_BRANCH_URL}` : '',
+-    'https://fm-workspace.vercel.app',
+-  ]) {
+-    const norm = normalizeOrigin(candidate);
+-    if (norm) envOrigins.add(norm);
+-  }
+-
+-  let isAllowedOrigin = false;
+-  let safeNormalizedOrigin = '';
+-  if (!origin) {
+-    isAllowedOrigin = !hosted;
+-  } else {
+-    safeNormalizedOrigin = normalizeOrigin(origin);
+-    if (safeNormalizedOrigin) {
+-      const matchesSameHost =
+-        Boolean(host) &&
+-        (safeNormalizedOrigin === `https://${host}` ||
+-          (!hosted && safeNormalizedOrigin === `http://${host}`));
+-      const matchesLocalDev =
+-        !hosted && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?$/.test(safeNormalizedOrigin);
+-      const matchesVercelApp = VERCEL_APP_ORIGIN_RE.test(safeNormalizedOrigin);
+-      if (
+-        envOrigins.has(safeNormalizedOrigin) ||
+-        matchesVercelApp ||
+-        matchesSameHost ||
+-        matchesLocalDev
+-      ) {
+-        isAllowedOrigin = true;
+-      }
+-    }
+-  }
+-
+-  return { isAllowedOrigin, safeNormalizedOrigin, hasOrigin: Boolean(origin), hosted };
+-}
+-
+-function applyHeaders(req, res) {
+-  const result = evaluateOrigin(req);
+-  if (result.isAllowedOrigin && result.safeNormalizedOrigin) {
+-    res.setHeader('Access-Control-Allow-Origin', result.safeNormalizedOrigin);
+-  }
+-  res.setHeader('Vary', 'Origin');
+-  res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,POST');
+-  res.setHeader(
+-    'Access-Control-Allow-Headers',
+-    'Content-Type, Accept, X-Requested-With, X-Suppress-Error-Toast'
+-  );
+-  res.setHeader('X-Content-Type-Options', 'nosniff');
+-  res.setHeader('X-Frame-Options', 'DENY');
+-  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+-  res.setHeader('Cache-Control', 'no-store');
+-  return result;
+-}
+-
+-function checkRateLimit(req, res, bucket, { max = 20, windowMs = 10 * 60 * 1000 } = {}) {
+-  const fwd = req.headers?.['x-forwarded-for'];
+-  const ip =
+-    typeof fwd === 'string' && fwd.length > 0
+-      ? fwd
+-          .split(',')
+-          .map((s) => s.trim())
+-          .filter(Boolean)
+-          .pop() || 'unknown'
+-      : req.socket?.remoteAddress || 'unknown';
+-
+-  const key = `${bucket}:${ip}`;
+-  const now = Date.now();
+-  if (RATE_LIMIT_BUCKETS.size >= MAX_RATE_LIMIT_KEYS) {
+-    for (const [k, v] of RATE_LIMIT_BUCKETS.entries()) {
+-      if (v.resetAt <= now) RATE_LIMIT_BUCKETS.delete(k);
+-    }
+-  }
+-  let entry = RATE_LIMIT_BUCKETS.get(key);
+-  if (!entry || entry.resetAt <= now) {
+-    entry = { count: 0, resetAt: now + windowMs };
+-    RATE_LIMIT_BUCKETS.set(key, entry);
+-  }
+-  entry.count += 1;
+-  if (entry.count > max) {
+-    res.status(429).json({
+-      success: false,
+-      error: 'TooManyRequests',
+-      message: 'Bạn đang gửi quá nhiều yêu cầu. Vui lòng thử lại sau ít phút.',
+-    });
+-    return false;
+-  }
+-  return true;
+-}
++const MAX_SMTP_BUDGET_MS = 24000;
+ 
+ const noHeaderInjectionString = (maxLen, label) =>
+   z
+@@ -392,7 +254,7 @@ function buildTransporter(host, port, secure, user, pass, timeoutMs, resolvedAdd
+     tls: { servername: host, rejectUnauthorized: true, minVersion: 'TLSv1.2' },
+     connectionTimeout: timeoutMs,
+     greetingTimeout: Math.min(timeoutMs, 10000),
+-    socketTimeout: timeoutMs + 5000,
++    socketTimeout: timeoutMs + 2000,
+   });
+ }
+ 
+@@ -960,7 +822,7 @@ function getPortCandidates(primaryPort) {
+   if (primaryPort === 465) return [465, 587];
+   if (primaryPort === 587) return [587, 465];
+   if (primaryPort === 25) return [465, 587];
+-  return [primaryPort, 465, 587];
++  return [primaryPort, 465];
+ }
+ 
+ export default async function handler(req, res) {
+@@ -976,33 +838,13 @@ export default async function handler(req, res) {
+ }
+ 
+ async function handleRequest(req, res) {
+-  const { isAllowedOrigin, hasOrigin, hosted } = applyHeaders(req, res);
+-  const method = String(req.method || 'GET').toUpperCase();
+-
+-  if (method === 'OPTIONS') {
+-    if (!isAllowedOrigin && hasOrigin) {
+-      return res.status(403).json({ success: false, message: 'Origin không nằm trong danh sách cho phép' });
+-    }
+-    return res.status(200).end();
+-  }
+-
+-  if (hosted && (!hasOrigin || !isAllowedOrigin)) {
+-    return res.status(403).json({ success: false, message: 'Origin không hợp lệ hoặc bị thiếu trên môi trường production' });
+-  }
++  const prep = prepareVercelRequest(req, res);
++  if (prep.handled) return;
++  const { method, body } = prep;
+ 
+   const rawAction = Array.isArray(req.query?.action) ? req.query.action[0] : req.query?.action;
+   const action = String(rawAction || '').trim().toLowerCase();
+ 
+-  let body = req.body;
+-  if (typeof body === 'string') {
+-    try {
+-      body = JSON.parse(body);
+-    } catch {
+-      return res.status(400).json({ success: false, message: 'Payload JSON không hợp lệ.' });
+-    }
+-  }
+-  body = body && typeof body === 'object' ? body : {};
+-
+   if (action === 'smtp-status' && method === 'GET') {
+     return res.status(200).json({
+       success: true,
+@@ -1041,7 +883,7 @@ async function handleRequest(req, res) {
+         p === 465,
+         cleanUser,
+         cleanPass,
+-        i === 0 ? 12000 : 10000,
++        i === 0 ? 10000 : 9000,
+         hostCheck.resolvedAddress
+       );
+       try {
+@@ -1127,7 +969,7 @@ async function handleRequest(req, res) {
+         p === 465,
+         cleanUser,
+         cleanPass,
+-        i === 0 ? 12000 : 10000,
++        i === 0 ? 10000 : 9000,
+         hostCheck.resolvedAddress
+       );
+       try {
+diff --git a/client/src/app/App.tsx b/client/src/app/App.tsx
+index 627451d..fc9d42c 100644
+--- a/client/src/app/App.tsx
++++ b/client/src/app/App.tsx
+@@ -157,21 +157,41 @@ function ServiceWorkerUpdater() {
+       );
+     };
+ 
++    let isDisposed = false;
++    let activeReg: ServiceWorkerRegistration | null = null;
++    let activeInstallingWorker: ServiceWorker | null = null;
++
++    const handleStateChange = () => {
++      if (
++        !isDisposed &&
++        activeInstallingWorker &&
++        activeInstallingWorker.state === 'installed' &&
++        navigator.serviceWorker.controller
++      ) {
++        promptUpdate(activeInstallingWorker);
++      }
++    };
++
++    const handleUpdateFound = () => {
++      if (isDisposed || !activeReg) return;
++      if (activeInstallingWorker) {
++        activeInstallingWorker.removeEventListener('statechange', handleStateChange);
++      }
++      const newWorker = activeReg.installing;
++      if (!newWorker) return;
++      activeInstallingWorker = newWorker;
++      newWorker.addEventListener('statechange', handleStateChange);
++    };
++
+     const registerSw = async () => {
+       try {
+         const reg = await navigator.serviceWorker.register('/sw.js');
++        if (isDisposed) return;
++        activeReg = reg;
+         if (reg.waiting && navigator.serviceWorker.controller) {
+           promptUpdate(reg.waiting);
+         }
+-        reg.addEventListener('updatefound', () => {
+-          const newWorker = reg.installing;
+-          if (!newWorker) return;
+-          newWorker.addEventListener('statechange', () => {
+-            if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+-              promptUpdate(newWorker);
+-            }
+-          });
+-        });
++        reg.addEventListener('updatefound', handleUpdateFound);
+       } catch {
+         // Non-blocking SW registration
+       }
+@@ -184,6 +204,13 @@ function ServiceWorkerUpdater() {
+     }
+ 
+     return () => {
++      isDisposed = true;
++      if (activeReg) {
++        activeReg.removeEventListener('updatefound', handleUpdateFound);
++      }
++      if (activeInstallingWorker) {
++        activeInstallingWorker.removeEventListener('statechange', handleStateChange);
++      }
+       navigator.serviceWorker.removeEventListener('controllerchange', handleControllerChange);
+       window.removeEventListener('load', registerSw);
+     };
+diff --git a/client/src/components/excel/ExcelImportModal.tsx b/client/src/components/excel/ExcelImportModal.tsx
+index ad69754..dc14cb4 100644
+--- a/client/src/components/excel/ExcelImportModal.tsx
++++ b/client/src/components/excel/ExcelImportModal.tsx
+@@ -197,7 +197,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
+         <div className="py-4 overflow-y-auto flex-1 space-y-4">
+           {step === 'upload' && (
+             <div
+-              className={`border-2 border-dashed rounded-[20px] p-8 text-center transition-colors ${
++              className={`apple-draft-card-enter border-2 border-dashed rounded-[20px] p-8 text-center transition-[transform,border-color,background-color] duration-200 ease-spring ${
+                 dragActive
+                   ? 'border-[#0071e3] bg-[#0071e3]/10 scale-[0.99]'
+                   : 'border-black/10 dark:border-white/15 hover:border-[#0071e3] dark:hover:border-[#2997ff] bg-black/[0.02] dark:bg-white/[0.04]'
+@@ -248,7 +248,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
+           )}
+ 
+           {step === 'preview' && previewData && (
+-            <div className="space-y-4">
++            <div className="space-y-4 apple-draft-card-enter">
+               {/* File Info Bar */}
+               <div className="glass-material p-3.5 rounded-[16px] flex items-center justify-between">
+                 <div className="flex items-center gap-2.5 min-w-0">
+@@ -284,6 +284,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
+                         </span>
+                         <SFArrowRight size={14} className="text-[#86868b]" />
+                         <select
++                          aria-label={`Chọn loại dữ liệu đích cho sheet ${sheet.sheetName}`}
+                           className="text-xs font-medium rounded-full border border-[#e0e0e0] dark:border-white/15 bg-[#f5f5f7] dark:bg-white/10 pl-3 pr-8 py-1 text-[#1d1d1f] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0071e3]/20 focus:border-[#0071e3] cursor-pointer"
+                           value={sheet.targetDataset}
+                           onChange={(e) =>
+@@ -390,7 +391,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
+           )}
+ 
+           {step === 'importing' && (
+-            <div className="py-12 text-center space-y-3">
++            <div className="py-12 text-center space-y-3 apple-draft-card-enter">
+               <SFArrowClockwise size={32} className="text-[#0066cc] animate-spin mx-auto" />
+               <h4 className="text-[15px] font-semibold text-[#1d1d1f] dark:text-white">
+                 Đang nạp dữ liệu vào IndexedDB...
+diff --git a/client/src/components/layout/AppShell.tsx b/client/src/components/layout/AppShell.tsx
+index fd5a4b4..7030aa6 100644
+--- a/client/src/components/layout/AppShell.tsx
++++ b/client/src/components/layout/AppShell.tsx
+@@ -53,6 +53,11 @@ export const AppShell: React.FC = () => {
+     mobileMenuOpen,
+     motionTokens.duration.exit
+   );
++
++  useEffect(() => {
++    if (!shouldRenderMobileMenu) return;
++    return acquireBodyScrollLock();
++  }, [shouldRenderMobileMenu]);
+   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+   const [importModalOpen, setImportModalOpen] = useState(false);
+   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
+@@ -207,10 +212,6 @@ export const AppShell: React.FC = () => {
+ 
+   const pageTitle = PAGE_TITLES[location.pathname] ?? 'FM Workspace';
+ 
+-  if (isLocked) {
+-    return <LocalLockScreen />;
+-  }
+-
+   // Security: While locked, do NOT render workspace DOM, notes, or tables behind the lock screen
+   if (isLocked) {
+     return (
+diff --git a/client/src/components/notes/ImageEditorModal.tsx b/client/src/components/notes/ImageEditorModal.tsx
+index e0688aa..ac3a4d2 100644
+--- a/client/src/components/notes/ImageEditorModal.tsx
++++ b/client/src/components/notes/ImageEditorModal.tsx
+@@ -109,16 +109,10 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
+ }) => {
+   const { shouldRender, isExiting } = useAnimatedPresence(isOpen, motionTokens.duration.exit + 10);
+ 
+-  // Lock body scroll while editor modal is active
++  // Lock body scroll while editor modal is active (reference-counted)
+   useEffect(() => {
+-    if (shouldRender) {
+-      document.body.style.overflow = 'hidden';
+-    } else {
+-      document.body.style.overflow = '';
+-    }
+-    return () => {
+-      document.body.style.overflow = '';
+-    };
++    if (!shouldRender) return;
++    return acquireBodyScrollLock();
+   }, [shouldRender]);
+ 
+   // Current active tool (toggling off active tool switches directly to 'select' mode)
+diff --git a/client/src/components/notes/LiveTextOverlay.tsx b/client/src/components/notes/LiveTextOverlay.tsx
+index 813ac81..de287be 100644
+--- a/client/src/components/notes/LiveTextOverlay.tsx
++++ b/client/src/components/notes/LiveTextOverlay.tsx
+@@ -786,7 +786,7 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
+                 e.stopPropagation();
+               }}
+               onClick={handleCopySelectionPill}
+-              className="flex items-center gap-1.5 px-3 py-1.5 bg-[#16161b]/95 hover:bg-[#1f1f26] backdrop-blur-2xl border border-white/15 rounded-full shadow-2xl text-white text-[12px] font-medium tracking-[-0.01em] active:scale-95 transition-[transform,background-color] duration-150 cursor-pointer whitespace-nowrap"
++              className="apple-popover-tc flex items-center gap-1.5 px-3 py-1.5 bg-[#16161b]/95 hover:bg-[#1f1f26] backdrop-blur-2xl border border-white/15 rounded-full shadow-2xl text-white text-[12px] font-medium tracking-[-0.01em] active:scale-95 transition-[transform,background-color] duration-150 cursor-pointer whitespace-nowrap"
+             >
+               <SFSquareOnSquare size={12.5} className="text-[#60A5FA] shrink-0" />
+               <span>Sao chép</span>
+diff --git a/client/src/components/notes/QuickNoteFloatingButton.tsx b/client/src/components/notes/QuickNoteFloatingButton.tsx
+index aebad9a..e9cc86c 100644
+--- a/client/src/components/notes/QuickNoteFloatingButton.tsx
++++ b/client/src/components/notes/QuickNoteFloatingButton.tsx
+@@ -1,12 +1,16 @@
+ import React from 'react';
+ import { useNoteStore } from '@/stores/note-store';
+ import { SFSquareAndPencil } from 'sf-symbols-lib';
++import { useAnimatedPresence, motionTokens } from '@/lib/motion';
+ 
+ export const QuickNoteFloatingButton: React.FC = () => {
+   const { isOpen, isMinimized, toggleNote, notes } = useNoteStore();
+ 
+-  // When note window is open (and not minimized), hide this launcher button
+-  if (isOpen && !isMinimized) {
++  const isVisible = !(isOpen && !isMinimized);
++  const { shouldRender, isExiting } = useAnimatedPresence(isVisible, motionTokens.duration.exit);
++
++  // When note window is open (and not minimized), unmount after exit spring completes
++  if (!shouldRender) {
+     return null;
+   }
+ 
+@@ -15,7 +19,11 @@ export const QuickNoteFloatingButton: React.FC = () => {
+   const noteCount = notes.filter((note) => note.noteType !== 'checklist').length;
+ 
+   return (
+-    <div className="hidden sm:block fixed bottom-[calc(env(safe-area-inset-bottom,0px)+1.25rem)] right-[calc(env(safe-area-inset-right,0px)+1.25rem)] z-40 print:hidden animate-in fade-in zoom-in-75 duration-200">
++    <div
++      className={`hidden sm:block fixed bottom-[calc(env(safe-area-inset-bottom,0px)+1.25rem)] right-[calc(env(safe-area-inset-right,0px)+1.25rem)] z-40 print:hidden ${
++        isExiting ? 'apple-modal-panel-exit pointer-events-none' : 'apple-modal-panel-enter'
++      }`}
++    >
+       <button
+         onClick={toggleNote}
+         title="Ghi chú nhanh (Alt + N hoặc Ctrl + J)"
+diff --git a/client/src/components/notes/SnippingToolOverlay.tsx b/client/src/components/notes/SnippingToolOverlay.tsx
+index 583134f..69bd7fa 100644
+--- a/client/src/components/notes/SnippingToolOverlay.tsx
++++ b/client/src/components/notes/SnippingToolOverlay.tsx
+@@ -1,5 +1,6 @@
+ import React, { useState, useRef, useEffect, useCallback } from 'react';
+ import { createPortal } from 'react-dom';
++import { acquireBodyScrollLock } from '@/lib/scrollLock';
+ import {
+   SFCheckmark,
+   SFXmark,
+@@ -242,13 +243,18 @@ export const SnippingToolOverlay: React.FC<SnippingToolOverlayProps> = ({
+   const spaceBelow = selection ? window.innerHeight - (selection.y + selection.h) : 100;
+   const flipActionUp = spaceBelow < 55;
+ 
++  useEffect(() => acquireBodyScrollLock(), []);
++
+   return createPortal(
+     <div
+       ref={containerRef}
+-      onMouseDown={handleMouseDown}
+-      onMouseMove={handleMouseMove}
+-      onMouseUp={handleMouseUp}
+-      className="fixed inset-0 z-[11000] cursor-crosshair select-none overflow-hidden bg-black/90 animate-in fade-in duration-150"
++      role="dialog"
++      aria-modal="true"
++      aria-label="Công cụ chụp cắt màn hình"
++      onPointerDown={handleMouseDown}
++      onPointerMove={handleMouseMove}
++      onPointerUp={handleMouseUp}
++      className="fixed inset-0 z-[11000] cursor-crosshair select-none touch-none overflow-hidden bg-black/90 apple-backdrop-enter"
+       style={{ userSelect: 'none' }}
+     >
+       {/* Background Frozen Snapshot Image */}
+diff --git a/client/src/components/notes/quick-note/FilePreviewLightbox.tsx b/client/src/components/notes/quick-note/FilePreviewLightbox.tsx
+index 6e06018..f0e7faa 100644
+--- a/client/src/components/notes/quick-note/FilePreviewLightbox.tsx
++++ b/client/src/components/notes/quick-note/FilePreviewLightbox.tsx
+@@ -130,6 +130,7 @@ export const FilePreviewLightbox: React.FC<FilePreviewLightboxProps> = React.mem
+                       })
+                     }
+                     className="w-8 h-8 rounded-full flex items-center justify-center bg-black/[0.04] dark:bg-white/[0.08] hover:bg-black/[0.08] dark:hover:bg-white/[0.16] text-[#48484a] hover:text-[#1d1d1f] dark:text-[#ebebf5] dark:hover:text-white border border-black/[0.06] dark:border-white/10 transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-200 ease-out hover:scale-105 active:scale-90 cursor-pointer shadow-2xs shrink-0"
++                    aria-label="Chỉnh sửa hình ảnh"
+                     title="Chỉnh sửa hình ảnh"
+                   >
+                     <SFPencil size={14} />
+@@ -140,6 +141,7 @@ export const FilePreviewLightbox: React.FC<FilePreviewLightboxProps> = React.mem
+                   type="button"
+                   onClick={() => triggerDownload(currentFilePreview)}
+                   className="w-8 h-8 rounded-full flex items-center justify-center bg-black/[0.04] dark:bg-white/[0.08] hover:bg-black/[0.08] dark:hover:bg-white/[0.16] text-[#48484a] hover:text-[#1d1d1f] dark:text-[#ebebf5] dark:hover:text-white border border-black/[0.06] dark:border-white/10 transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-200 ease-out hover:scale-105 active:scale-90 cursor-pointer shadow-2xs shrink-0"
++                  aria-label="Tải xuống tệp tin"
+                   title="Tải xuống tệp tin"
+                 >
+                   <SFArrowDownToLine size={14} />
+@@ -155,6 +157,7 @@ export const FilePreviewLightbox: React.FC<FilePreviewLightboxProps> = React.mem
+                     )
+                   }
+                   className="w-8 h-8 rounded-full flex items-center justify-center bg-black/[0.04] dark:bg-white/[0.08] hover:bg-black/[0.08] dark:hover:bg-white/[0.16] text-[#48484a] hover:text-[#1d1d1f] dark:text-[#ebebf5] dark:hover:text-white border border-black/[0.06] dark:border-white/10 transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-200 ease-out hover:scale-105 active:scale-90 cursor-pointer shadow-2xs shrink-0"
++                  aria-label="Xóa tệp này khỏi ghi chú"
+                   title="Xóa tệp này khỏi ghi chú"
+                 >
+                   <SFTrash size={14} />
+@@ -164,6 +167,7 @@ export const FilePreviewLightbox: React.FC<FilePreviewLightboxProps> = React.mem
+                   type="button"
+                   onClick={onToggleFullscreen}
+                   className="w-8 h-8 rounded-full flex items-center justify-center bg-black/[0.04] dark:bg-white/[0.08] hover:bg-black/[0.08] dark:hover:bg-white/[0.16] text-[#48484a] hover:text-[#1d1d1f] dark:text-[#ebebf5] dark:hover:text-white border border-black/[0.06] dark:border-white/10 transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-200 ease-out hover:scale-105 active:scale-90 cursor-pointer shadow-2xs shrink-0"
++                  aria-label={isPreviewFullscreen ? 'Thu nhỏ cửa sổ' : 'Phóng to toàn màn hình'}
+                   title={isPreviewFullscreen ? 'Thu nhỏ cửa sổ' : 'Phóng to toàn màn hình'}
+                 >
+                   {isPreviewFullscreen ? (
+diff --git a/client/src/components/notes/quick-note/WritingToolDraftPanel.tsx b/client/src/components/notes/quick-note/WritingToolDraftPanel.tsx
+index 0bcc979..af45a49 100644
+--- a/client/src/components/notes/quick-note/WritingToolDraftPanel.tsx
++++ b/client/src/components/notes/quick-note/WritingToolDraftPanel.tsx
+@@ -43,7 +43,7 @@ export const WritingToolDraftPanel: React.FC<WritingToolDraftPanelProps> = React
+ 
+     return (
+       <div
+-        className="absolute z-50 px-4 py-3.5 rounded-[22px] bg-white/88 dark:bg-[#1c1c24]/88 backdrop-blur-2xl border border-black/[0.08] dark:border-white/[0.12] shadow-[0_24px_60px_rgba(0,0,0,0.18),0_4px_20px_rgba(168,85,247,0.12),inset_0_1px_0_rgba(255,255,255,0.85)] dark:shadow-[0_28px_72px_rgba(0,0,0,0.78),0_4px_24px_rgba(168,85,247,0.16),inset_0_1px_0_rgba(255,255,255,0.12)] select-none flex flex-col gap-3 transition-[top,bottom,left,right,max-width,max-height,border-radius] duration-280 ease-spring apple-draft-card-enter"
++        className="absolute z-50 px-4 py-3.5 rounded-[22px] bg-white/88 dark:bg-[#1c1c24]/88 backdrop-blur-2xl border border-black/[0.08] dark:border-white/[0.12] shadow-[0_24px_60px_rgba(0,0,0,0.18),0_4px_20px_rgba(168,85,247,0.12),inset_0_1px_0_rgba(255,255,255,0.85)] dark:shadow-[0_28px_72px_rgba(0,0,0,0.78),0_4px_24px_rgba(168,85,247,0.16),inset_0_1px_0_rgba(255,255,255,0.12)] select-none flex flex-col gap-3 transition-[transform,opacity,box-shadow] duration-280 ease-spring apple-draft-card-enter"
+         style={
+           isDraftExpanded && aiDraft
+             ? {
+diff --git a/client/src/components/security/LocalLockScreen.tsx b/client/src/components/security/LocalLockScreen.tsx
+index c4020aa..d673a64 100644
+--- a/client/src/components/security/LocalLockScreen.tsx
++++ b/client/src/components/security/LocalLockScreen.tsx
+@@ -215,8 +215,8 @@ export const LocalLockScreen: React.FC = () => {
+       aria-label="Màn hình khóa ứng dụng"
+       className="fixed inset-0 z-[999999] flex items-center justify-center p-4 bg-black/40 dark:bg-black/60 backdrop-blur-2xl select-none animate-fade-in"
+     >
+-      {/* Specular Ambient Glow */}
+-      <div className="absolute top-1/4 w-96 h-96 bg-[#0071e3]/15 dark:bg-[#0071e3]/20 rounded-full blur-[140px] pointer-events-none" />
++      {/* Specular Ambient Glow (respects low-power mode via ambient-canvas-mesh class) */}
++      <div className="ambient-canvas-mesh absolute top-1/4 w-96 h-96 bg-[#0071e3]/15 dark:bg-[#0071e3]/20 rounded-full blur-[140px] pointer-events-none" />
+ 
+       {/* Apple Liquid Glass Dialog Card - 100% Identical to PIN Setup Modal */}
+       <div
+@@ -226,7 +226,7 @@ export const LocalLockScreen: React.FC = () => {
+             inputRef.current?.focus();
+           }
+         }}
+-        className={`w-full max-w-[356px] bg-white/95 dark:bg-[#1c1c24]/95 backdrop-blur-2xl rounded-[26px] border border-white/60 dark:border-white/12 shadow-[0_24px_60px_rgba(0,0,0,0.16),0_2px_8px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.8)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.7),0_2px_8px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,255,255,0.1)] p-6 text-center space-y-4 relative cursor-default transition-colors duration-200 ${
++        className={`apple-modal-panel-enter w-full max-w-[356px] bg-white/95 dark:bg-[#1c1c24]/95 backdrop-blur-2xl rounded-[26px] border border-white/60 dark:border-white/12 shadow-[0_24px_60px_rgba(0,0,0,0.16),0_2px_8px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.8)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.7),0_2px_8px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,255,255,0.1)] p-6 text-center space-y-4 relative cursor-default transition-colors duration-200 ${
+           isShaking ? 'apple-shake border-rose-500/50 shadow-[0_24px_60px_rgba(244,63,94,0.25)] ring-2 ring-rose-500/30' : ''
+         }`}
+       >
+@@ -410,6 +410,8 @@ export const LocalLockScreen: React.FC = () => {
+             <button
+               type="button"
+               disabled={isLockedOut}
++              aria-label="Xóa một ký tự"
++              title="Xóa một ký tự"
+               onClick={handleBackspace}
+               className="h-11 rounded-2xl text-[14px] text-[#86868b] dark:text-[#a1a1a6] bg-black/[0.02] dark:bg-white/[0.04] hover:bg-black/[0.06] dark:hover:bg-white/[0.1] active:bg-black/10 dark:active:bg-white/15 border border-black/5 dark:border-white/10 hover:scale-[1.04] active:scale-[0.88] transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ease-spring cursor-pointer flex items-center justify-center select-none"
+             >
+diff --git a/client/src/components/ui/AppleLiquidDialog.tsx b/client/src/components/ui/AppleLiquidDialog.tsx
+index 5a2869a..d464803 100644
+--- a/client/src/components/ui/AppleLiquidDialog.tsx
++++ b/client/src/components/ui/AppleLiquidDialog.tsx
+@@ -58,8 +58,7 @@ export const AppleLiquidDialog: React.FC<AppleLiquidDialogProps> = ({
+   useEffect(() => {
+     if (!shouldRender) return;
+     previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+-    const prevOverflow = document.body.style.overflow;
+-    document.body.style.overflow = 'hidden';
++    const releaseScrollLock = acquireBodyScrollLock();
+ 
+     // Move focus inside dialog if nothing inside already has focus
+     const panel = dialogPanelRef.current;
+@@ -68,7 +67,7 @@ export const AppleLiquidDialog: React.FC<AppleLiquidDialogProps> = ({
+     }
+ 
+     return () => {
+-      document.body.style.overflow = prevOverflow;
++      releaseScrollLock();
+       const prevEl = previousFocusRef.current;
+       if (prevEl && prevEl.isConnected) {
+         prevEl.focus({ preventScroll: true });
+diff --git a/client/src/components/ui/ErrorBoundary.tsx b/client/src/components/ui/ErrorBoundary.tsx
+index a4b9229..f965f3a 100644
+--- a/client/src/components/ui/ErrorBoundary.tsx
++++ b/client/src/components/ui/ErrorBoundary.tsx
+@@ -131,7 +131,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
+         <div className="ambient-glow-azure opacity-50 pointer-events-none" />
+         <div className="ambient-glow-sunset opacity-35 pointer-events-none" />
+ 
+-        <div className="relative w-full max-w-lg p-6 sm:p-8 rounded-[28px] backdrop-blur-xl bg-white/92 dark:bg-[#18181e]/92 border border-white/80 dark:border-white/15 shadow-[0_24px_80px_rgba(0,0,0,0.12),inset_0_1.5px_1px_rgba(255,255,255,1),inset_0_-1px_1.5px_rgba(0,0,0,0.06)] dark:shadow-[0_28px_90px_rgba(0,0,0,0.85),inset_0_1px_1px_rgba(255,255,255,0.18)] flex flex-col items-center text-center z-10">
++        <div className="apple-modal-panel-enter relative w-full max-w-lg p-6 sm:p-8 rounded-[28px] backdrop-blur-xl bg-white/92 dark:bg-[#18181e]/92 border border-white/80 dark:border-white/15 shadow-[0_24px_80px_rgba(0,0,0,0.12),inset_0_1.5px_1px_rgba(255,255,255,1),inset_0_-1px_1.5px_rgba(0,0,0,0.06)] dark:shadow-[0_28px_90px_rgba(0,0,0,0.85),inset_0_1px_1px_rgba(255,255,255,0.18)] flex flex-col items-center text-center z-10">
+           <div className="relative w-16 h-16 rounded-2xl bg-gradient-to-b from-amber-400/25 to-rose-500/15 dark:from-amber-400/20 dark:to-rose-500/20 border border-amber-500/30 flex items-center justify-center text-amber-500 dark:text-amber-400 shadow-lg shadow-amber-500/15 mb-4">
+             <SFExclamationmarkTriangleFill size={30} className="drop-shadow-xs" />
+           </div>
+@@ -156,6 +156,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
+ 
+             <button
+               type="button"
++              aria-expanded={this.state.showDetails}
+               onClick={() => this.setState((prev) => ({ showDetails: !prev.showDetails }))}
+               className="mt-2 text-[11.5px] font-medium text-[#0071e3] dark:text-[#2997ff] hover:underline inline-flex items-center gap-1 cursor-pointer transition-colors"
+             >
+diff --git a/client/src/components/ui/MapPreviewModal.tsx b/client/src/components/ui/MapPreviewModal.tsx
+index 0f04dd9..67065a6 100644
+--- a/client/src/components/ui/MapPreviewModal.tsx
++++ b/client/src/components/ui/MapPreviewModal.tsx
+@@ -287,6 +287,7 @@ export const MapPreviewModal: React.FC<MapPreviewModalProps> = ({
+               <button
+                 type="button"
+                 onClick={handleCopyAddress}
++                aria-label="Sao chép địa chỉ cửa hàng"
+                 className="liquid-lens-pill px-3 py-1.5 flex items-center gap-1.5 text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] active:scale-95 transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer"
+                 title="Sao chép địa chỉ cửa hàng"
+               >
+@@ -352,15 +353,18 @@ export const MapPreviewModal: React.FC<MapPreviewModalProps> = ({
+             </div>
+           ) : (
+             <>
+-              {/* Apple Loading Skeleton with Blur & Pulse */}
+-              {iframeLoading && (
+-                <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-white/80 dark:bg-[#121216]/80 backdrop-blur-md transition-opacity duration-300">
+-                  <div className="w-9 h-9 rounded-full border-3 border-[#0071e3]/20 border-t-[#0071e3] animate-spin" />
+-                  <p className="text-[12.5px] font-semibold text-[#555558] dark:text-[#a1a1a6]">
+-                    Đang nạp định vị Google Maps...
+-                  </p>
+-                </div>
+-              )}
++              {/* Apple Loading Skeleton with Smooth Cross-Fade */}
++              <div
++                aria-hidden={!iframeLoading}
++                className={`absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-white/80 dark:bg-[#121216]/80 backdrop-blur-md transition-opacity duration-300 ${
++                  iframeLoading ? 'opacity-100' : 'opacity-0 pointer-events-none'
++                }`}
++              >
++                <div className="w-9 h-9 rounded-full border-2 border-[#0071e3]/20 border-t-[#0071e3] animate-spin" />
++                <p className="text-[12.5px] font-semibold text-[#555558] dark:text-[#a1a1a6]">
++                  Đang nạp định vị Google Maps...
++                </p>
++              </div>
+ 
+               {/* Google Maps Interactive Iframe */}
+               {mapData && (
+diff --git a/client/src/components/ui/NotFoundPage.tsx b/client/src/components/ui/NotFoundPage.tsx
+index 524079d..83f2c94 100644
+--- a/client/src/components/ui/NotFoundPage.tsx
++++ b/client/src/components/ui/NotFoundPage.tsx
+@@ -7,8 +7,8 @@ export const NotFoundPage: React.FC = () => {
+   const navigate = useNavigate();
+ 
+   return (
+-    <div className="flex-1 flex items-center justify-center p-6 min-h-[70vh]">
+-      <div className="max-w-md w-full text-center p-8 rounded-[24px] bg-white/80 dark:bg-[#1c1c1e]/80 backdrop-blur-xl border border-black/[0.08] dark:border-white/[0.12] shadow-2xl space-y-6">
++    <div className="flex-1 flex items-center justify-center p-6 min-h-[70vh] page-glide-enter">
++      <div className="apple-modal-panel-enter max-w-md w-full text-center p-8 rounded-[24px] bg-white/80 dark:bg-[#1c1c1e]/80 backdrop-blur-xl border border-black/[0.08] dark:border-white/[0.12] shadow-2xl space-y-6">
+         <div className="w-16 h-16 rounded-2xl bg-amber-500/10 dark:bg-amber-400/15 border border-amber-500/20 text-amber-600 dark:text-amber-400 flex items-center justify-center mx-auto shadow-sm">
+           <SFExclamationmarkCircle size={32} />
+         </div>
+diff --git a/client/src/components/ui/drawer.tsx b/client/src/components/ui/drawer.tsx
+index 6a53e83..cc6521f 100644
+--- a/client/src/components/ui/drawer.tsx
++++ b/client/src/components/ui/drawer.tsx
+@@ -41,8 +41,7 @@ export const Drawer: React.FC<DrawerProps> = ({
+   useEffect(() => {
+     if (!shouldRender) return;
+     previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+-    const prevOverflow = document.body.style.overflow;
+-    document.body.style.overflow = 'hidden';
++    const releaseScrollLock = acquireBodyScrollLock();
+ 
+     const panel = drawerPanelRef.current;
+     if (panel && !panel.contains(document.activeElement)) {
+@@ -50,7 +49,7 @@ export const Drawer: React.FC<DrawerProps> = ({
+     }
+ 
+     return () => {
+-      document.body.style.overflow = prevOverflow;
++      releaseScrollLock();
+       const prevEl = previousFocusRef.current;
+       if (prevEl && prevEl.isConnected) {
+         prevEl.focus({ preventScroll: true });
+diff --git a/client/src/features/settings/components/AiKeysTab.tsx b/client/src/features/settings/components/AiKeysTab.tsx
+index 8e703d7..5e57438 100644
+--- a/client/src/features/settings/components/AiKeysTab.tsx
++++ b/client/src/features/settings/components/AiKeysTab.tsx
+@@ -211,7 +211,7 @@ export const AiKeysTab: React.FC = React.memo(() => {
+   const capabilities = useMemo(() => getFeatureCapabilities(geminiKeys), [geminiKeys]);
+ 
+   return (
+-    <div className="space-y-6">
++    <div className="page-glide-enter space-y-6">
+       <div className="glass-material rounded-[22px] p-6 shadow-xs space-y-5">
+         <div className="flex items-center justify-between pb-3.5 border-b border-[#e0e0e0] dark:border-white/10 flex-wrap gap-2">
+           <div className="flex items-center gap-2">
+diff --git a/client/src/features/settings/components/BackupTab.tsx b/client/src/features/settings/components/BackupTab.tsx
+index 6c662b3..9482254 100644
+--- a/client/src/features/settings/components/BackupTab.tsx
++++ b/client/src/features/settings/components/BackupTab.tsx
+@@ -238,7 +238,7 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
+     );
+ 
+     return (
+-      <div className="space-y-6">
++      <div className="page-glide-enter space-y-6">
+ 
+         <div className="glass-material rounded-[22px] p-6 shadow-xs space-y-5">
+           <div className="flex items-center justify-between pb-3.5 border-b border-[#e0e0e0] dark:border-white/10 flex-wrap gap-2">
+diff --git a/client/src/features/settings/components/ShieldTab.tsx b/client/src/features/settings/components/ShieldTab.tsx
+index c3c0f56..777044e 100644
+--- a/client/src/features/settings/components/ShieldTab.tsx
++++ b/client/src/features/settings/components/ShieldTab.tsx
+@@ -102,7 +102,7 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
+     };
+ 
+     return (
+-      <div className="space-y-6">
++      <div className="page-glide-enter space-y-6">
+         <div className="glass-material rounded-[22px] p-6 shadow-xs space-y-4 border border-emerald-500/20 bg-emerald-500/[0.02]">
+           <div className="flex items-center justify-between pb-3 border-b border-[#e0e0e0] dark:border-white/10 flex-wrap gap-2">
+             <div className="flex items-center gap-2">
+diff --git a/client/src/features/workspace/components/BatchActionBar.tsx b/client/src/features/workspace/components/BatchActionBar.tsx
+index 7b74224..5c7d3ff 100644
+--- a/client/src/features/workspace/components/BatchActionBar.tsx
++++ b/client/src/features/workspace/components/BatchActionBar.tsx
+@@ -49,7 +49,7 @@ export const BatchActionBar: React.FC<BatchActionBarProps> = React.memo(
+         style={centerX !== null ? { left: `${centerX}px` } : undefined}
+         className={`fixed bottom-[calc(env(safe-area-inset-bottom,0px)+1.5rem)] ${
+           centerX === null ? 'left-1/2' : ''
+-        } -translate-x-1/2 z-50 max-w-[calc(100vw-1.5rem)] transition-[left,transform,opacity,visibility] duration-300 ease-spring ${
++        } -translate-x-1/2 z-50 max-w-[calc(100vw-1.5rem)] transition-[transform,opacity,visibility] duration-300 ease-spring ${
+           isVisible
+             ? 'translate-y-0 opacity-100 scale-100 pointer-events-auto visible'
+             : 'translate-y-16 opacity-0 scale-95 pointer-events-none invisible'
+diff --git a/client/src/features/workspace/components/WorkspaceSearchBar.tsx b/client/src/features/workspace/components/WorkspaceSearchBar.tsx
+index 7f9aed3..8eb29dd 100644
+--- a/client/src/features/workspace/components/WorkspaceSearchBar.tsx
++++ b/client/src/features/workspace/components/WorkspaceSearchBar.tsx
+@@ -128,6 +128,7 @@ export const WorkspaceSearchBar: React.FC<WorkspaceSearchBarProps> = React.memo(
+           <div className="flex items-center gap-2.5 w-full md:w-auto justify-between md:justify-end flex-wrap">
+             <button
+               type="button"
++              aria-pressed={onlyFavorites}
+               onClick={onToggleFavorites}
+               className={`h-9 flex items-center gap-2 px-3.5 rounded-full text-[12.5px] transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-180 ease-spring cursor-pointer select-none active:scale-95 touch-manipulation border ${
+                 onlyFavorites
+@@ -159,6 +160,8 @@ export const WorkspaceSearchBar: React.FC<WorkspaceSearchBarProps> = React.memo(
+               <div className="relative" ref={categoryDropdownRef}>
+                 <button
+                   type="button"
++                  aria-expanded={categoryDropdownOpen}
++                  aria-haspopup="listbox"
+                   onClick={() => setCategoryDropdownOpen((prev) => !prev)}
+                   className={`h-9 flex items-center gap-2 px-3.5 rounded-full text-[12.5px] font-medium transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-180 ease-spring cursor-pointer select-none border active:scale-95 touch-manipulation ${
+                     selectedCategory !== 'ALL'
+diff --git a/client/src/features/workspace/hooks/useWorkspaceData.ts b/client/src/features/workspace/hooks/useWorkspaceData.ts
+index d2c83ff..823fb49 100644
+--- a/client/src/features/workspace/hooks/useWorkspaceData.ts
++++ b/client/src/features/workspace/hooks/useWorkspaceData.ts
+@@ -159,15 +159,26 @@ export function useWorkspaceData() {
+ 
+   const deleteBatchItems = useCallback(
+     async (type: WorkspaceTabType, ids: string[]) => {
+-      if (type === 'links') {
+-        await Promise.all(ids.map((id) => dataService.deleteLink(id)));
+-      } else if (type === 'accounts') {
+-        await Promise.all(ids.map((id) => dataService.deleteAccount(id)));
+-      } else {
+-        await Promise.all(ids.map((id) => dataService.deleteStore(id)));
++      try {
++        const tasks =
++          type === 'links'
++            ? ids.map((id) => dataService.deleteLink(id))
++            : type === 'accounts'
++              ? ids.map((id) => dataService.deleteAccount(id))
++              : ids.map((id) => dataService.deleteStore(id));
++        const results = await Promise.allSettled(tasks);
++        const failed = results.filter((r) => r.status === 'rejected').length;
++        const succeeded = ids.length - failed;
++        if (failed === 0) {
++          toast.success(`Đã xóa ${succeeded} mục đã chọn!`);
++        } else if (succeeded > 0) {
++          toast.error(`Đã xóa ${succeeded}/${ids.length} mục; ${failed} mục gặp lỗi.`);
++        } else {
++          toast.error('Không thể xóa các mục đã chọn. Vui lòng thử lại.');
++        }
++      } finally {
++        await loadData();
+       }
+-      toast.success(`Đã xóa ${ids.length} mục đã chọn!`);
+-      await loadData();
+     },
+     [loadData]
+   );
+diff --git a/client/src/index.css b/client/src/index.css
+index 21a3ba0..e8a09e7 100644
+--- a/client/src/index.css
++++ b/client/src/index.css
+@@ -2131,18 +2131,6 @@ tbody td {
+   }
+ }
+ 
+-.macos-morph-window {
+-  transform-origin: bottom right;
+-  animation: macosMorphOpen var(--motion-duration-spatial) var(--motion-ease-spring) forwards;
+-  will-change: transform, opacity;
+-}
+-
+-.macos-morph-close {
+-  transform-origin: bottom right;
+-  animation: macosMorphClose var(--motion-duration-exit) var(--motion-ease-exit) forwards;
+-  will-change: transform, opacity;
+-}
+-
+ /* Apple Shake — organic multi-axis spring shake for passcode/verification failure */
+ @keyframes appleShake {
+   0%   { transform: translate3d(0, 0, 0) rotate(0deg); }
+@@ -2176,8 +2164,7 @@ tbody td {
+   }
+ }
+ 
+-.apple-math-result-text,
+-.apple-math-result-badge {
++.apple-math-result-text {
+   display: inline-block;
+   font-weight: 700;
+   color: #0071e3;
+@@ -2190,8 +2177,7 @@ tbody td {
+   animation: appleMathResultBounce 0.36s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+ }
+ 
+-.dark .apple-math-result-text,
+-.dark .apple-math-result-badge {
++.dark .apple-math-result-text {
+   color: #2997ff;
+   background: transparent !important;
+   border: none !important;
+@@ -2703,21 +2689,6 @@ tbody td {
+ /* ==========================================================================
+    120fps ProMotion & High-Refresh Hardware Acceleration Utilities
+    ========================================================================== */
+-.gpu-accelerated {
+-  transform: translateZ(0);
+-  -webkit-transform: translateZ(0);
+-  backface-visibility: hidden;
+-  -webkit-backface-visibility: hidden;
+-  perspective: 1000px;
+-}
+-
+-.smooth-scroll-120 {
+-  -webkit-overflow-scrolling: touch;
+-  overscroll-behavior-x: contain;
+-  overscroll-behavior-y: auto;
+-  touch-action: pan-x pan-y;
+-}
+-
+ .content-auto {
+   content-visibility: auto;
+   contain-intrinsic-size: 0 49px;
+diff --git a/client/src/lib/api.ts b/client/src/lib/api.ts
+index 9102276..4e5ae4a 100644
+--- a/client/src/lib/api.ts
++++ b/client/src/lib/api.ts
+@@ -154,6 +154,11 @@ api.interceptors.response.use(
+ let warmupDispatched = false;
+ export const warmupBackend = (): void => {
+   if (warmupDispatched || typeof window === 'undefined') return;
++  // Same-origin '/api' runs on Vercel Serverless (no /api/health endpoint, no Render cold-start)
++  if (getApiBaseUrl() === '/api') {
++    warmupDispatched = true;
++    return;
++  }
+   warmupDispatched = true;
+   api
+     .get('/health', { suppressErrorToast: true, timeout: COLD_START_TIMEOUT_MS })
+diff --git a/client/src/lib/motion.ts b/client/src/lib/motion.ts
+index 74cb192..a3690cd 100644
+--- a/client/src/lib/motion.ts
++++ b/client/src/lib/motion.ts
+@@ -246,8 +246,13 @@ export function useAppleTabSpring(
+     state.targetPos = targetPos;
+     state.targetSize = targetSize;
+ 
+-    // First render initialization: place immediately without animation
+-    if (!state.initialized || state.size <= 0) {
++    // First render initialization or reduced-motion preference: snap immediately without rAF loop
++    if (!state.initialized || state.size <= 0 || reducedMotion) {
++      if (state.rafId) {
++        cancelAnimationFrame(state.rafId);
++        state.rafId = 0;
++      }
++      state.animating = false;
+       state.pos = targetPos;
+       state.size = targetSize;
+       state.vPos = 0; state.vSize = 0;
+diff --git a/client/src/lib/scrollLock.ts b/client/src/lib/scrollLock.ts
+new file mode 100644
+index 0000000..5cb0246
+--- /dev/null
++++ b/client/src/lib/scrollLock.ts
+@@ -0,0 +1,27 @@
++/**
++ * Reference-counted body scroll lock to prevent nested dialogs, drawers,
++ * and overlays from clobbering `document.body.style.overflow` on unmount.
++ */
++let lockCount = 0;
++let savedOverflow = '';
++
++export function acquireBodyScrollLock(): () => void {
++  if (typeof document === 'undefined') {
++    return () => {};
++  }
++  if (lockCount === 0) {
++    savedOverflow = document.body.style.overflow;
++    document.body.style.overflow = 'hidden';
++  }
++  lockCount += 1;
++
++  let released = false;
++  return () => {
++    if (released) return;
++    released = true;
++    lockCount = Math.max(0, lockCount - 1);
++    if (lockCount === 0 && typeof document !== 'undefined') {
++      document.body.style.overflow = savedOverflow;
++    }
++  };
++}
+diff --git a/client/src/services/backupService.ts b/client/src/services/backupService.ts
+index 2525459..a4df789 100644
+--- a/client/src/services/backupService.ts
++++ b/client/src/services/backupService.ts
+@@ -717,7 +717,7 @@ async function importFullBackup(
+     idbGetAll<LinkItem>(STORES.LINKS),
+     idbGetAll<AccountItem>(STORES.ACCOUNTS),
+     idbGetAll<StoreItem>(STORES.STORES),
+-    noteService.getAllNotes(),
++    idbGetAll<QuickNoteItem>(STORES.NOTES),
+     idbGetAll<ActivityLogItem>(STORES.ACTIVITIES),
+     idbGetAll<StoredAttachment>(STORES.ATTACHMENTS),
+   ]);
+@@ -911,9 +911,11 @@ async function importFullBackup(
+           result.skipped++;
+           continue;
+         }
++        const sealedNotePassword = note.password ? await sealSecret(note.password) : note.password;
+         if (conflictStrategy === 'overwrite') {
+           const sanitized: QuickNoteItem = {
+             ...note,
++            password: sealedNotePassword,
+             content: cleanContent,
+             checklistContent: cleanChecklist,
+             images: remappedImages,
+@@ -928,6 +930,7 @@ async function importFullBackup(
+         const sanitized: QuickNoteItem = {
+           ...note,
+           id: 'note_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 7),
++          password: sealedNotePassword,
+           content: cleanContent,
+           checklistContent: cleanChecklist,
+           images: remappedImages,
+@@ -939,8 +942,10 @@ async function importFullBackup(
+         continue;
+       }
+       // No conflict
++      const sealedNotePassword = note.password ? await sealSecret(note.password) : note.password;
+       const sanitized: QuickNoteItem = {
+         ...note,
++        password: sealedNotePassword,
+         content: cleanContent,
+         checklistContent: cleanChecklist,
+         images: remappedImages,
+@@ -1059,7 +1064,7 @@ async function generateBackupPayload(
+ ): Promise<{ payloadStr: string; checksum: string; itemCounts: any }> {
+   const includeAttachments = options.includeAttachments !== false;
+ 
+-  const [links, accounts, stores, allNotes, rawActivities, rawAttachments] = await Promise.all([
++  const [links, rawAccounts, stores, allNotes, rawActivities, rawAttachments] = await Promise.all([
+     idbGetAll<LinkItem>(STORES.LINKS),
+     idbGetAll<AccountItem>(STORES.ACCOUNTS),
+     idbGetAll<StoreItem>(STORES.STORES),
+@@ -1068,6 +1073,13 @@ async function generateBackupPayload(
+     includeAttachments ? idbGetAll<StoredAttachment>(STORES.ATTACHMENTS) : Promise.resolve([] as StoredAttachment[]),
+   ]);
+ 
++  const accounts: AccountItem[] = await Promise.all(
++    rawAccounts.map(async (acc) => ({
++      ...acc,
++      password: acc.password ? await unsealSecret(acc.password) : acc.password,
++    }))
++  );
++
+   const textNotes = allNotes.filter((n) => n.noteType !== 'checklist');
+   const todoNotes = allNotes.filter((n) => n.noteType === 'checklist');
+ 
+@@ -1140,19 +1152,6 @@ async function generateBackupPayload(
+   };
+ }
+ 
+-/**
+- * Get local emergency backup metadata
+- */
+-function getLocalEmergencyBackupInfo(): { timestamp: string; itemCounts: any; checksum: string; backupType: string } | null {
+-  try {
+-    const raw = localStorage.getItem('FM_LOCAL_EMERGENCY_BACKUP_METADATA');
+-    if (!raw) return null;
+-    return JSON.parse(raw);
+-  } catch {
+-    return null;
+-  }
+-}
+-
+ // ──────────────────────────────────────────────
+ // PUBLIC API (100% Local-First Export/Import)
+ // ──────────────────────────────────────────────
+@@ -1162,7 +1161,6 @@ export const backupService = {
+   validateBackupFile,
+   sanitizeNoteHTML,
+   generateBackupPayload,
+-  getLocalEmergencyBackupInfo,
+ };
+ 
+ // Register payload provider for AutoBackupManager (eliminates circular dynamic import warning)
+diff --git a/client/src/services/liveTextService.ts b/client/src/services/liveTextService.ts
+index 71b104a..935a71b 100644
+--- a/client/src/services/liveTextService.ts
++++ b/client/src/services/liveTextService.ts
+@@ -159,7 +159,19 @@ function openCacheDb(): Promise<IDBDatabase | null> {
+           store.createIndex('lastAccessedAt', 'lastAccessedAt', { unique: false });
+         }
+       };
+-      request.onsuccess = () => resolve(request.result);
++      request.onsuccess = () => {
++        const db = request.result;
++        db.onversionchange = () => {
++          try {
++            db.close();
++          } catch {}
++          dbPromise = null;
++        };
++        db.onclose = () => {
++          dbPromise = null;
++        };
++        resolve(db);
++      };
+       request.onerror = () => {
+         dbPromise = null;
+         resolve(null);
+@@ -173,6 +185,19 @@ function openCacheDb(): Promise<IDBDatabase | null> {
+   return dbPromise;
+ }
+ 
++export async function closeLiveTextCacheDb(): Promise<void> {
++  memoryCache.clear();
++  if (!dbPromise) return;
++  const current = dbPromise;
++  dbPromise = null;
++  try {
++    const db = await current;
++    db?.close();
++  } catch {
++    // Ignore close errors during reset
++  }
++}
++
+ function setMemoryCache(cacheKey: string, result: LiveTextResult): void {
+   if (memoryCache.has(cacheKey)) {
+     memoryCache.delete(cacheKey);
+diff --git a/client/src/services/localSecretVault.ts b/client/src/services/localSecretVault.ts
+index 9fd7b18..54deb69 100644
+--- a/client/src/services/localSecretVault.ts
++++ b/client/src/services/localSecretVault.ts
+@@ -38,9 +38,29 @@ const MANAGED_LOCALSTORAGE_SECRET_KEYS = [
+   'fm_gemini_api_key',
+   'gemini_api_key',
+   'fm_local_smtp_config_v1',
++  'fm_user_smtp_vault',
+   'fm_quick_notes_cache',
+ ];
+ 
++const MANAGED_LOCALSTORAGE_SECRET_PREFIXES = ['fm_quick_notes_cache_'];
++
++function getManagedLocalStorageSecretKeys(): string[] {
++  const keys = new Set<string>(MANAGED_LOCALSTORAGE_SECRET_KEYS);
++  if (typeof localStorage !== 'undefined') {
++    try {
++      for (let i = 0; i < localStorage.length; i += 1) {
++        const k = localStorage.key(i);
++        if (k && MANAGED_LOCALSTORAGE_SECRET_PREFIXES.some((prefix) => k.startsWith(prefix))) {
++          keys.add(k);
++        }
++      }
++    } catch {
++      // Ignore storage enumeration errors in restricted environments
++    }
++  }
++  return Array.from(keys);
++}
++
+ let activeVaultKey: CryptoKey | null = null;
+ let vaultLockedByPolicy = false;
+ let initPromise: Promise<boolean> | null = null;
+@@ -295,7 +315,7 @@ export async function getWrappedCredentialMode(): Promise<LockCredentialMode | n
+ async function hydrateUnlockedCache(): Promise<void> {
+   unlockedSecretCache.clear();
+   if (typeof localStorage === 'undefined' || !activeVaultKey) return;
+-  for (const key of MANAGED_LOCALSTORAGE_SECRET_KEYS) {
++  for (const key of getManagedLocalStorageSecretKeys()) {
+     try {
+       const raw = localStorage.getItem(key);
+       if (!raw) continue;
+@@ -320,7 +340,7 @@ export async function migrateLegacySecrets(): Promise<number> {
+ 
+   // 1. Migrate managed localStorage secrets (fmv1: or legacy plaintext -> fmv2:)
+   if (typeof localStorage !== 'undefined') {
+-    for (const key of MANAGED_LOCALSTORAGE_SECRET_KEYS) {
++    for (const key of getManagedLocalStorageSecretKeys()) {
+       try {
+         const raw = localStorage.getItem(key);
+         if (!raw || raw.startsWith(VAULT_V2_PREFIX)) continue;
+@@ -529,7 +549,7 @@ export function removeCachedLocalSecret(storageKey: string): void {
+ async function reencryptAllManagedSecrets(oldKey: CryptoKey | null, newKey: CryptoKey): Promise<void> {
+   // 1. Re-encrypt managed localStorage secrets
+   if (typeof localStorage !== 'undefined') {
+-    for (const storageKey of MANAGED_LOCALSTORAGE_SECRET_KEYS) {
++    for (const storageKey of getManagedLocalStorageSecretKeys()) {
+       try {
+         let plain = unlockedSecretCache.get(storageKey);
+         if (plain === undefined) {
+diff --git a/client/src/services/reminderService.tsx b/client/src/services/reminderService.tsx
+index 0145fbd..7717b3a 100644
+--- a/client/src/services/reminderService.tsx
++++ b/client/src/services/reminderService.tsx
+@@ -4,6 +4,12 @@ import { noteService } from './noteService';
+ import { QuickNoteItem, TaskReminder, EmailProviderType } from '@/types/workspace';
+ import { useNoteStore } from '@/stores/note-store';
+ import { api, COLD_START_TIMEOUT_MS, formatApiErrorMessage, getApiBaseUrl } from '@/lib/api';
++import {
++  getCachedLocalSecret,
++  setCachedLocalSecret,
++  removeCachedLocalSecret,
++  VAULT_V2_PREFIX,
++} from './localSecretVault';
+ import toast from 'react-hot-toast';
+ 
+ const PREFERRED_EMAIL_KEY = 'fm_user_preferred_reminder_email';
+@@ -74,8 +80,13 @@ interface StoredSmtpConfig {
+ 
+ function getLocalSmtp(): StoredSmtpConfig | null {
+   try {
++    const cached = getCachedLocalSecret(LOCAL_SMTP_KEY);
++    if (cached) {
++      return JSON.parse(cached);
++    }
++    // Legacy plaintext fallback before vault hydration completes
+     const raw = localStorage.getItem(LOCAL_SMTP_KEY);
+-    if (!raw) return null;
++    if (!raw || raw.startsWith(VAULT_V2_PREFIX) || raw.startsWith('fmv1:')) return null;
+     return JSON.parse(raw);
+   } catch (_) {
+     return null;
+@@ -84,13 +95,13 @@ function getLocalSmtp(): StoredSmtpConfig | null {
+ 
+ function saveLocalSmtp(config: StoredSmtpConfig): void {
+   try {
+-    localStorage.setItem(LOCAL_SMTP_KEY, JSON.stringify(config));
++    void setCachedLocalSecret(LOCAL_SMTP_KEY, JSON.stringify(config));
+   } catch (_) {}
+ }
+ 
+ function removeLocalSmtp(): void {
+   try {
+-    localStorage.removeItem(LOCAL_SMTP_KEY);
++    removeCachedLocalSecret(LOCAL_SMTP_KEY);
+   } catch (_) {}
+ }
+ 
+diff --git a/client/src/stores/note-store.ts b/client/src/stores/note-store.ts
+index 8579470..b9d4281 100644
+--- a/client/src/stores/note-store.ts
++++ b/client/src/stores/note-store.ts
+@@ -189,12 +189,17 @@ export const useNoteStore = create<NoteStoreState>((set, get) => ({
+           ? currentActiveChecklistId
+           : (checklistNotes[0]?.id || null);
+ 
++        const currentActiveNoteId = get().activeNoteId;
++        const validActiveNoteId = (currentActiveNoteId && notes.some((n) => n.id === currentActiveNoteId))
++          ? currentActiveNoteId
++          : (nextActiveTextId || nextActiveChecklistId);
++
+         set({
+           notes,
+           loading: false,
+           activeTextNoteId: nextActiveTextId,
+           activeChecklistId: nextActiveChecklistId,
+-          activeNoteId: get().activeNoteId || nextActiveTextId || nextActiveChecklistId,
++          activeNoteId: validActiveNoteId,
+         });
+       } catch (err) {
+         console.error('Failed to load notes:', err);
+@@ -356,6 +361,12 @@ export const useNoteStore = create<NoteStoreState>((set, get) => ({
+         };
+       });
+     } catch (err) {
++      // Roll back optimistic state if no newer edit superseded this revision
++      if (noteUpdateRevisions.get(id) === revision) {
++        set((state) => ({
++          notes: state.notes.map((n) => (n.id === id ? current : n)),
++        }));
++      }
+       console.error('Failed to persist note update:', err);
+       toast.error('Không thể lưu ghi chú vào bộ nhớ trình duyệt. Vui lòng kiểm tra dung lượng trống.', {
+         id: 'note-save-error',
+diff --git a/client/src/stores/security-store.ts b/client/src/stores/security-store.ts
+index 016054f..ad4b84a 100644
+--- a/client/src/stores/security-store.ts
++++ b/client/src/stores/security-store.ts
+@@ -14,6 +14,7 @@ import {
+ import { VAULT_KEY_DB_NAME, type LockCredentialMode } from '../services/storage/vaultKeyStore';
+ import { closeDatabaseConnection } from '../services/storage/indexedDb';
+ import { attachmentService } from '../services/attachmentService';
++import { closeLiveTextCacheDb } from '../services/liveTextService';
+ 
+ export type { LockCredentialMode };
+ 
+@@ -368,6 +369,7 @@ export const useSecurityStore = create<SecurityState>()(
+       wipeAndResetAllLocalData: async () => {
+         // 1. Close active IndexedDB handles first so deleteDatabase is never blocked (`onblocked`)
+         closeDatabaseConnection();
++        await closeLiveTextCacheDb();
+         // 2. Revoke all cached in-memory blob object URLs
+         attachmentService.revokeAllObjectUrls();
+         // 3. Destroy vault keys & delete all IndexedDB databases
+diff --git a/server/src/routes/notifications.js b/server/src/routes/notifications.js
+index c96cde0..1a0ce45 100644
+--- a/server/src/routes/notifications.js
++++ b/server/src/routes/notifications.js
+@@ -243,7 +243,7 @@ async function assertSafeSmtpHost(host) {
+   }
+ }
+ 
+-function buildTransporter(host, port, secure, user, pass, timeoutMs = 15000, resolvedAddress) {
++function buildTransporter(host, port, secure, user, pass, timeoutMs = 10000, resolvedAddress) {
+   return nodemailer.createTransport({
+     host: resolvedAddress || host,
+     port,
+@@ -252,8 +252,8 @@ function buildTransporter(host, port, secure, user, pass, timeoutMs = 15000, res
+     auth: { user, pass },
+     tls: { servername: host, rejectUnauthorized: true, minVersion: 'TLSv1.2' },
+     connectionTimeout: timeoutMs,
+-    greetingTimeout: Math.min(timeoutMs, 12000),
+-    socketTimeout: timeoutMs + 5000,
++    greetingTimeout: Math.min(timeoutMs, 9000),
++    socketTimeout: timeoutMs + 2000,
+   });
+ }
+ 
+@@ -272,9 +272,9 @@ function isSmtpAuthError(err) {
+ function getSmtpPortCandidates(primaryPort) {
+   if (primaryPort === 465) return [465, 587];
+   if (primaryPort === 587) return [587, 465];
+-  // Render Free blocks outbound port 25; fall back to 465 and 587
+-  if (primaryPort === 25) return [465, 587, 25];
+-  return [primaryPort, 465, 587];
++  // Render Free blocks outbound port 25; cap to 2 ports so retries stay under 30s server.requestTimeout
++  if (primaryPort === 25) return [465, 587];
++  return [primaryPort, 465];
+ }
+ 
+ async function verifySmtpConnection(host, primaryPort, user, pass, resolvedAddress) {
+@@ -282,8 +282,8 @@ async function verifySmtpConnection(host, primaryPort, user, pass, resolvedAddre
+   const ports = getSmtpPortCandidates(primaryPort);
+   for (let i = 0; i < ports.length; i += 1) {
+     const p = ports[i];
+-    // 15s for primary port, 10s for fallback so total stays under 30s server.requestTimeout
+-    const timeoutMs = i === 0 ? 15000 : 10000;
++    // 10s for primary port, 9s for fallback so total stays safely under 30s server.requestTimeout
++    const timeoutMs = i === 0 ? 10000 : 9000;
+     const t = buildTransporter(host, p, p === 465, user, pass, timeoutMs, resolvedAddress);
+     try {
+       await t.verify();

@@ -130,6 +130,7 @@ export const FilePreviewLightbox: React.FC<FilePreviewLightboxProps> = React.mem
                       })
                     }
                     className="w-8 h-8 rounded-full flex items-center justify-center bg-black/[0.04] dark:bg-white/[0.08] hover:bg-black/[0.08] dark:hover:bg-white/[0.16] text-[#48484a] hover:text-[#1d1d1f] dark:text-[#ebebf5] dark:hover:text-white border border-black/[0.06] dark:border-white/10 transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-200 ease-out hover:scale-105 active:scale-90 cursor-pointer shadow-2xs shrink-0"
+                    aria-label="Chỉnh sửa hình ảnh"
                     title="Chỉnh sửa hình ảnh"
                   >
                     <SFPencil size={14} />
@@ -140,6 +141,7 @@ export const FilePreviewLightbox: React.FC<FilePreviewLightboxProps> = React.mem
                   type="button"
                   onClick={() => triggerDownload(currentFilePreview)}
                   className="w-8 h-8 rounded-full flex items-center justify-center bg-black/[0.04] dark:bg-white/[0.08] hover:bg-black/[0.08] dark:hover:bg-white/[0.16] text-[#48484a] hover:text-[#1d1d1f] dark:text-[#ebebf5] dark:hover:text-white border border-black/[0.06] dark:border-white/10 transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-200 ease-out hover:scale-105 active:scale-90 cursor-pointer shadow-2xs shrink-0"
+                  aria-label="Tải xuống tệp tin"
                   title="Tải xuống tệp tin"
                 >
                   <SFArrowDownToLine size={14} />
@@ -155,6 +157,7 @@ export const FilePreviewLightbox: React.FC<FilePreviewLightboxProps> = React.mem
                     )
                   }
                   className="w-8 h-8 rounded-full flex items-center justify-center bg-black/[0.04] dark:bg-white/[0.08] hover:bg-black/[0.08] dark:hover:bg-white/[0.16] text-[#48484a] hover:text-[#1d1d1f] dark:text-[#ebebf5] dark:hover:text-white border border-black/[0.06] dark:border-white/10 transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-200 ease-out hover:scale-105 active:scale-90 cursor-pointer shadow-2xs shrink-0"
+                  aria-label="Xóa tệp này khỏi ghi chú"
                   title="Xóa tệp này khỏi ghi chú"
                 >
                   <SFTrash size={14} />
@@ -164,6 +167,7 @@ export const FilePreviewLightbox: React.FC<FilePreviewLightboxProps> = React.mem
                   type="button"
                   onClick={onToggleFullscreen}
                   className="w-8 h-8 rounded-full flex items-center justify-center bg-black/[0.04] dark:bg-white/[0.08] hover:bg-black/[0.08] dark:hover:bg-white/[0.16] text-[#48484a] hover:text-[#1d1d1f] dark:text-[#ebebf5] dark:hover:text-white border border-black/[0.06] dark:border-white/10 transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-200 ease-out hover:scale-105 active:scale-90 cursor-pointer shadow-2xs shrink-0"
+                  aria-label={isPreviewFullscreen ? 'Thu nhỏ cửa sổ' : 'Phóng to toàn màn hình'}
                   title={isPreviewFullscreen ? 'Thu nhỏ cửa sổ' : 'Phóng to toàn màn hình'}
                 >
                   {isPreviewFullscreen ? (

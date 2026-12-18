@@ -38,8 +38,28 @@ const MANAGED_LOCALSTORAGE_SECRET_KEYS = [
   'fm_gemini_api_key',
   'gemini_api_key',
   'fm_local_smtp_config_v1',
+  'fm_user_smtp_vault',
   'fm_quick_notes_cache',
 ];
+
+const MANAGED_LOCALSTORAGE_SECRET_PREFIXES = ['fm_quick_notes_cache_'];
+
+function getManagedLocalStorageSecretKeys(): string[] {
+  const keys = new Set<string>(MANAGED_LOCALSTORAGE_SECRET_KEYS);
+  if (typeof localStorage !== 'undefined') {
+    try {
+      for (let i = 0; i < localStorage.length; i += 1) {
+        const k = localStorage.key(i);
+        if (k && MANAGED_LOCALSTORAGE_SECRET_PREFIXES.some((prefix) => k.startsWith(prefix))) {
+          keys.add(k);
+        }
+      }
+    } catch {
+      // Ignore storage enumeration errors in restricted environments
+    }
+  }
+  return Array.from(keys);
+}
 
 let activeVaultKey: CryptoKey | null = null;
 let vaultLockedByPolicy = false;
@@ -295,7 +315,7 @@ export async function getWrappedCredentialMode(): Promise<LockCredentialMode | n
 async function hydrateUnlockedCache(): Promise<void> {
   unlockedSecretCache.clear();
   if (typeof localStorage === 'undefined' || !activeVaultKey) return;
-  for (const key of MANAGED_LOCALSTORAGE_SECRET_KEYS) {
+  for (const key of getManagedLocalStorageSecretKeys()) {
     try {
       const raw = localStorage.getItem(key);
       if (!raw) continue;
@@ -320,7 +340,7 @@ export async function migrateLegacySecrets(): Promise<number> {
 
   // 1. Migrate managed localStorage secrets (fmv1: or legacy plaintext -> fmv2:)
   if (typeof localStorage !== 'undefined') {
-    for (const key of MANAGED_LOCALSTORAGE_SECRET_KEYS) {
+    for (const key of getManagedLocalStorageSecretKeys()) {
       try {
         const raw = localStorage.getItem(key);
         if (!raw || raw.startsWith(VAULT_V2_PREFIX)) continue;
@@ -529,7 +549,7 @@ export function removeCachedLocalSecret(storageKey: string): void {
 async function reencryptAllManagedSecrets(oldKey: CryptoKey | null, newKey: CryptoKey): Promise<void> {
   // 1. Re-encrypt managed localStorage secrets
   if (typeof localStorage !== 'undefined') {
-    for (const storageKey of MANAGED_LOCALSTORAGE_SECRET_KEYS) {
+    for (const storageKey of getManagedLocalStorageSecretKeys()) {
       try {
         let plain = unlockedSecretCache.get(storageKey);
         if (plain === undefined) {

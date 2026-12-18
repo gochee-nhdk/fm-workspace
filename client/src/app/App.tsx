@@ -157,21 +157,41 @@ function ServiceWorkerUpdater() {
       );
     };
 
+    let isDisposed = false;
+    let activeReg: ServiceWorkerRegistration | null = null;
+    let activeInstallingWorker: ServiceWorker | null = null;
+
+    const handleStateChange = () => {
+      if (
+        !isDisposed &&
+        activeInstallingWorker &&
+        activeInstallingWorker.state === 'installed' &&
+        navigator.serviceWorker.controller
+      ) {
+        promptUpdate(activeInstallingWorker);
+      }
+    };
+
+    const handleUpdateFound = () => {
+      if (isDisposed || !activeReg) return;
+      if (activeInstallingWorker) {
+        activeInstallingWorker.removeEventListener('statechange', handleStateChange);
+      }
+      const newWorker = activeReg.installing;
+      if (!newWorker) return;
+      activeInstallingWorker = newWorker;
+      newWorker.addEventListener('statechange', handleStateChange);
+    };
+
     const registerSw = async () => {
       try {
         const reg = await navigator.serviceWorker.register('/sw.js');
+        if (isDisposed) return;
+        activeReg = reg;
         if (reg.waiting && navigator.serviceWorker.controller) {
           promptUpdate(reg.waiting);
         }
-        reg.addEventListener('updatefound', () => {
-          const newWorker = reg.installing;
-          if (!newWorker) return;
-          newWorker.addEventListener('statechange', () => {
-            if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
-              promptUpdate(newWorker);
-            }
-          });
-        });
+        reg.addEventListener('updatefound', handleUpdateFound);
       } catch {
         // Non-blocking SW registration
       }
@@ -184,6 +204,13 @@ function ServiceWorkerUpdater() {
     }
 
     return () => {
+      isDisposed = true;
+      if (activeReg) {
+        activeReg.removeEventListener('updatefound', handleUpdateFound);
+      }
+      if (activeInstallingWorker) {
+        activeInstallingWorker.removeEventListener('statechange', handleStateChange);
+      }
       navigator.serviceWorker.removeEventListener('controllerchange', handleControllerChange);
       window.removeEventListener('load', registerSw);
     };

@@ -53,6 +53,11 @@ export const AppShell: React.FC = () => {
     mobileMenuOpen,
     motionTokens.duration.exit
   );
+
+  useEffect(() => {
+    if (!shouldRenderMobileMenu) return;
+    return acquireBodyScrollLock();
+  }, [shouldRenderMobileMenu]);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
@@ -206,10 +211,6 @@ export const AppShell: React.FC = () => {
   );
 
   const pageTitle = PAGE_TITLES[location.pathname] ?? 'FM Workspace';
-
-  if (isLocked) {
-    return <LocalLockScreen />;
-  }
 
   // Security: While locked, do NOT render workspace DOM, notes, or tables behind the lock screen
   if (isLocked) {

@@ -43,7 +43,7 @@ export const WritingToolDraftPanel: React.FC<WritingToolDraftPanelProps> = React
 
     return (
       <div
-        className="absolute z-50 px-4 py-3.5 rounded-[22px] bg-white/88 dark:bg-[#1c1c24]/88 backdrop-blur-2xl border border-black/[0.08] dark:border-white/[0.12] shadow-[0_24px_60px_rgba(0,0,0,0.18),0_4px_20px_rgba(168,85,247,0.12),inset_0_1px_0_rgba(255,255,255,0.85)] dark:shadow-[0_28px_72px_rgba(0,0,0,0.78),0_4px_24px_rgba(168,85,247,0.16),inset_0_1px_0_rgba(255,255,255,0.12)] select-none flex flex-col gap-3 transition-[top,bottom,left,right,max-width,max-height,border-radius] duration-280 ease-spring apple-draft-card-enter"
+        className="absolute z-50 px-4 py-3.5 rounded-[22px] bg-white/88 dark:bg-[#1c1c24]/88 backdrop-blur-2xl border border-black/[0.08] dark:border-white/[0.12] shadow-[0_24px_60px_rgba(0,0,0,0.18),0_4px_20px_rgba(168,85,247,0.12),inset_0_1px_0_rgba(255,255,255,0.85)] dark:shadow-[0_28px_72px_rgba(0,0,0,0.78),0_4px_24px_rgba(168,85,247,0.16),inset_0_1px_0_rgba(255,255,255,0.12)] select-none flex flex-col gap-3 transition-[transform,opacity,box-shadow] duration-280 ease-spring apple-draft-card-enter"
         style={
           isDraftExpanded && aiDraft
             ? {

@@ -246,8 +246,13 @@ export function useAppleTabSpring(
     state.targetPos = targetPos;
     state.targetSize = targetSize;
 
-    // First render initialization: place immediately without animation
-    if (!state.initialized || state.size <= 0) {
+    // First render initialization or reduced-motion preference: snap immediately without rAF loop
+    if (!state.initialized || state.size <= 0 || reducedMotion) {
+      if (state.rafId) {
+        cancelAnimationFrame(state.rafId);
+        state.rafId = 0;
+      }
+      state.animating = false;
       state.pos = targetPos;
       state.size = targetSize;
       state.vPos = 0; state.vSize = 0;

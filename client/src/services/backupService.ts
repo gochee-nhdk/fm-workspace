@@ -717,7 +717,7 @@ async function importFullBackup(
     idbGetAll<LinkItem>(STORES.LINKS),
     idbGetAll<AccountItem>(STORES.ACCOUNTS),
     idbGetAll<StoreItem>(STORES.STORES),
-    noteService.getAllNotes(),
+    idbGetAll<QuickNoteItem>(STORES.NOTES),
     idbGetAll<ActivityLogItem>(STORES.ACTIVITIES),
     idbGetAll<StoredAttachment>(STORES.ATTACHMENTS),
   ]);
@@ -911,9 +911,11 @@ async function importFullBackup(
           result.skipped++;
           continue;
         }
+        const sealedNotePassword = note.password ? await sealSecret(note.password) : note.password;
         if (conflictStrategy === 'overwrite') {
           const sanitized: QuickNoteItem = {
             ...note,
+            password: sealedNotePassword,
             content: cleanContent,
             checklistContent: cleanChecklist,
             images: remappedImages,
@@ -928,6 +930,7 @@ async function importFullBackup(
         const sanitized: QuickNoteItem = {
           ...note,
           id: 'note_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 7),
+          password: sealedNotePassword,
           content: cleanContent,
           checklistContent: cleanChecklist,
           images: remappedImages,
@@ -939,8 +942,10 @@ async function importFullBackup(
         continue;
       }
       // No conflict
+      const sealedNotePassword = note.password ? await sealSecret(note.password) : note.password;
       const sanitized: QuickNoteItem = {
         ...note,
+        password: sealedNotePassword,
         content: cleanContent,
         checklistContent: cleanChecklist,
         images: remappedImages,
@@ -1059,7 +1064,7 @@ async function generateBackupPayload(
 ): Promise<{ payloadStr: string; checksum: string; itemCounts: any }> {
   const includeAttachments = options.includeAttachments !== false;
 
-  const [links, accounts, stores, allNotes, rawActivities, rawAttachments] = await Promise.all([
+  const [links, rawAccounts, stores, allNotes, rawActivities, rawAttachments] = await Promise.all([
     idbGetAll<LinkItem>(STORES.LINKS),
     idbGetAll<AccountItem>(STORES.ACCOUNTS),
     idbGetAll<StoreItem>(STORES.STORES),
@@ -1067,6 +1072,13 @@ async function generateBackupPayload(
     idbGetAll<ActivityLogItem>(STORES.ACTIVITIES),
     includeAttachments ? idbGetAll<StoredAttachment>(STORES.ATTACHMENTS) : Promise.resolve([] as StoredAttachment[]),
   ]);
+
+  const accounts: AccountItem[] = await Promise.all(
+    rawAccounts.map(async (acc) => ({
+      ...acc,
+      password: acc.password ? await unsealSecret(acc.password) : acc.password,
+    }))
+  );
 
   const textNotes = allNotes.filter((n) => n.noteType !== 'checklist');
   const todoNotes = allNotes.filter((n) => n.noteType === 'checklist');
@@ -1140,19 +1152,6 @@ async function generateBackupPayload(
   };
 }
 
-/**
- * Get local emergency backup metadata
- */
-function getLocalEmergencyBackupInfo(): { timestamp: string; itemCounts: any; checksum: string; backupType: string } | null {
-  try {
-    const raw = localStorage.getItem('FM_LOCAL_EMERGENCY_BACKUP_METADATA');
-    if (!raw) return null;
-    return JSON.parse(raw);
-  } catch {
-    return null;
-  }
-}
-
 // ──────────────────────────────────────────────
 // PUBLIC API (100% Local-First Export/Import)
 // ──────────────────────────────────────────────
@@ -1162,7 +1161,6 @@ export const backupService = {
   validateBackupFile,
   sanitizeNoteHTML,
   generateBackupPayload,
-  getLocalEmergencyBackupInfo,
 };
 
 // Register payload provider for AutoBackupManager (eliminates circular dynamic import warning)

@@ -4,6 +4,12 @@ import { noteService } from './noteService';
 import { QuickNoteItem, TaskReminder, EmailProviderType } from '@/types/workspace';
 import { useNoteStore } from '@/stores/note-store';
 import { api, COLD_START_TIMEOUT_MS, formatApiErrorMessage, getApiBaseUrl } from '@/lib/api';
+import {
+  getCachedLocalSecret,
+  setCachedLocalSecret,
+  removeCachedLocalSecret,
+  VAULT_V2_PREFIX,
+} from './localSecretVault';
 import toast from 'react-hot-toast';
 
 const PREFERRED_EMAIL_KEY = 'fm_user_preferred_reminder_email';
@@ -74,8 +80,13 @@ interface StoredSmtpConfig {
 
 function getLocalSmtp(): StoredSmtpConfig | null {
   try {
+    const cached = getCachedLocalSecret(LOCAL_SMTP_KEY);
+    if (cached) {
+      return JSON.parse(cached);
+    }
+    // Legacy plaintext fallback before vault hydration completes
     const raw = localStorage.getItem(LOCAL_SMTP_KEY);
-    if (!raw) return null;
+    if (!raw || raw.startsWith(VAULT_V2_PREFIX) || raw.startsWith('fmv1:')) return null;
     return JSON.parse(raw);
   } catch (_) {
     return null;
@@ -84,13 +95,13 @@ function getLocalSmtp(): StoredSmtpConfig | null {
 
 function saveLocalSmtp(config: StoredSmtpConfig): void {
   try {
-    localStorage.setItem(LOCAL_SMTP_KEY, JSON.stringify(config));
+    void setCachedLocalSecret(LOCAL_SMTP_KEY, JSON.stringify(config));
   } catch (_) {}
 }
 
 function removeLocalSmtp(): void {
   try {
-    localStorage.removeItem(LOCAL_SMTP_KEY);
+    removeCachedLocalSecret(LOCAL_SMTP_KEY);
   } catch (_) {}
 }
 

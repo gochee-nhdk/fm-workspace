@@ -159,15 +159,26 @@ export function useWorkspaceData() {
 
   const deleteBatchItems = useCallback(
     async (type: WorkspaceTabType, ids: string[]) => {
-      if (type === 'links') {
-        await Promise.all(ids.map((id) => dataService.deleteLink(id)));
-      } else if (type === 'accounts') {
-        await Promise.all(ids.map((id) => dataService.deleteAccount(id)));
-      } else {
-        await Promise.all(ids.map((id) => dataService.deleteStore(id)));
+      try {
+        const tasks =
+          type === 'links'
+            ? ids.map((id) => dataService.deleteLink(id))
+            : type === 'accounts'
+              ? ids.map((id) => dataService.deleteAccount(id))
+              : ids.map((id) => dataService.deleteStore(id));
+        const results = await Promise.allSettled(tasks);
+        const failed = results.filter((r) => r.status === 'rejected').length;
+        const succeeded = ids.length - failed;
+        if (failed === 0) {
+          toast.success(`Đã xóa ${succeeded} mục đã chọn!`);
+        } else if (succeeded > 0) {
+          toast.error(`Đã xóa ${succeeded}/${ids.length} mục; ${failed} mục gặp lỗi.`);
+        } else {
+          toast.error('Không thể xóa các mục đã chọn. Vui lòng thử lại.');
+        }
+      } finally {
+        await loadData();
       }
-      toast.success(`Đã xóa ${ids.length} mục đã chọn!`);
-      await loadData();
     },
     [loadData]
   );

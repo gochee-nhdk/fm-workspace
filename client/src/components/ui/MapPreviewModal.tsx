@@ -287,6 +287,7 @@ export const MapPreviewModal: React.FC<MapPreviewModalProps> = ({
               <button
                 type="button"
                 onClick={handleCopyAddress}
+                aria-label="Sao chép địa chỉ cửa hàng"
                 className="liquid-lens-pill px-3 py-1.5 flex items-center gap-1.5 text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] active:scale-95 transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer"
                 title="Sao chép địa chỉ cửa hàng"
               >
@@ -352,15 +353,18 @@ export const MapPreviewModal: React.FC<MapPreviewModalProps> = ({
             </div>
           ) : (
             <>
-              {/* Apple Loading Skeleton with Blur & Pulse */}
-              {iframeLoading && (
-                <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-white/80 dark:bg-[#121216]/80 backdrop-blur-md transition-opacity duration-300">
-                  <div className="w-9 h-9 rounded-full border-3 border-[#0071e3]/20 border-t-[#0071e3] animate-spin" />
-                  <p className="text-[12.5px] font-semibold text-[#555558] dark:text-[#a1a1a6]">
-                    Đang nạp định vị Google Maps...
-                  </p>
-                </div>
-              )}
+              {/* Apple Loading Skeleton with Smooth Cross-Fade */}
+              <div
+                aria-hidden={!iframeLoading}
+                className={`absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-white/80 dark:bg-[#121216]/80 backdrop-blur-md transition-opacity duration-300 ${
+                  iframeLoading ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                }`}
+              >
+                <div className="w-9 h-9 rounded-full border-2 border-[#0071e3]/20 border-t-[#0071e3] animate-spin" />
+                <p className="text-[12.5px] font-semibold text-[#555558] dark:text-[#a1a1a6]">
+                  Đang nạp định vị Google Maps...
+                </p>
+              </div>
 
               {/* Google Maps Interactive Iframe */}
               {mapData && (

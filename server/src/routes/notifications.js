@@ -243,7 +243,7 @@ async function assertSafeSmtpHost(host) {
   }
 }
 
-function buildTransporter(host, port, secure, user, pass, timeoutMs = 15000, resolvedAddress) {
+function buildTransporter(host, port, secure, user, pass, timeoutMs = 10000, resolvedAddress) {
   return nodemailer.createTransport({
     host: resolvedAddress || host,
     port,
@@ -252,8 +252,8 @@ function buildTransporter(host, port, secure, user, pass, timeoutMs = 15000, res
     auth: { user, pass },
     tls: { servername: host, rejectUnauthorized: true, minVersion: 'TLSv1.2' },
     connectionTimeout: timeoutMs,
-    greetingTimeout: Math.min(timeoutMs, 12000),
-    socketTimeout: timeoutMs + 5000,
+    greetingTimeout: Math.min(timeoutMs, 9000),
+    socketTimeout: timeoutMs + 2000,
   });
 }
 
@@ -272,9 +272,9 @@ function isSmtpAuthError(err) {
 function getSmtpPortCandidates(primaryPort) {
   if (primaryPort === 465) return [465, 587];
   if (primaryPort === 587) return [587, 465];
-  // Render Free blocks outbound port 25; fall back to 465 and 587
-  if (primaryPort === 25) return [465, 587, 25];
-  return [primaryPort, 465, 587];
+  // Render Free blocks outbound port 25; cap to 2 ports so retries stay under 30s server.requestTimeout
+  if (primaryPort === 25) return [465, 587];
+  return [primaryPort, 465];
 }
 
 async function verifySmtpConnection(host, primaryPort, user, pass, resolvedAddress) {
@@ -282,8 +282,8 @@ async function verifySmtpConnection(host, primaryPort, user, pass, resolvedAddre
   const ports = getSmtpPortCandidates(primaryPort);
   for (let i = 0; i < ports.length; i += 1) {
     const p = ports[i];
-    // 15s for primary port, 10s for fallback so total stays under 30s server.requestTimeout
-    const timeoutMs = i === 0 ? 15000 : 10000;
+    // 10s for primary port, 9s for fallback so total stays safely under 30s server.requestTimeout
+    const timeoutMs = i === 0 ? 10000 : 9000;
     const t = buildTransporter(host, p, p === 465, user, pass, timeoutMs, resolvedAddress);
     try {
       await t.verify();

@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
+import { acquireBodyScrollLock } from '@/lib/scrollLock';
 import {
   SFCheckmark,
   SFXmark,
@@ -242,13 +243,18 @@ export const SnippingToolOverlay: React.FC<SnippingToolOverlayProps> = ({
   const spaceBelow = selection ? window.innerHeight - (selection.y + selection.h) : 100;
   const flipActionUp = spaceBelow < 55;
 
+  useEffect(() => acquireBodyScrollLock(), []);
+
   return createPortal(
     <div
       ref={containerRef}
-      onMouseDown={handleMouseDown}
-      onMouseMove={handleMouseMove}
-      onMouseUp={handleMouseUp}
-      className="fixed inset-0 z-[11000] cursor-crosshair select-none overflow-hidden bg-black/90 animate-in fade-in duration-150"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Công cụ chụp cắt màn hình"
+      onPointerDown={handleMouseDown}
+      onPointerMove={handleMouseMove}
+      onPointerUp={handleMouseUp}
+      className="fixed inset-0 z-[11000] cursor-crosshair select-none touch-none overflow-hidden bg-black/90 apple-backdrop-enter"
       style={{ userSelect: 'none' }}
     >
       {/* Background Frozen Snapshot Image */}

@@ -159,7 +159,19 @@ function openCacheDb(): Promise<IDBDatabase | null> {
           store.createIndex('lastAccessedAt', 'lastAccessedAt', { unique: false });
         }
       };
-      request.onsuccess = () => resolve(request.result);
+      request.onsuccess = () => {
+        const db = request.result;
+        db.onversionchange = () => {
+          try {
+            db.close();
+          } catch {}
+          dbPromise = null;
+        };
+        db.onclose = () => {
+          dbPromise = null;
+        };
+        resolve(db);
+      };
       request.onerror = () => {
         dbPromise = null;
         resolve(null);
@@ -171,6 +183,19 @@ function openCacheDb(): Promise<IDBDatabase | null> {
   });
 
   return dbPromise;
+}
+
+export async function closeLiveTextCacheDb(): Promise<void> {
+  memoryCache.clear();
+  if (!dbPromise) return;
+  const current = dbPromise;
+  dbPromise = null;
+  try {
+    const db = await current;
+    db?.close();
+  } catch {
+    // Ignore close errors during reset
+  }
 }
 
 function setMemoryCache(cacheKey: string, result: LiveTextResult): void {
