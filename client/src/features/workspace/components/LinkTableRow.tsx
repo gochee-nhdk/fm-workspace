@@ -147,7 +147,7 @@ export const LinkTableRow = React.memo<LinkTableRowProps>(({
               {copiedKey === `link-${item.id}` ? (
                 <SFCheckmark size={14} className="text-[#34c759]" />
               ) : (
-                <SFSquareOnSquare size={14} className="opacity-70 hover:opacity-100 transition-opacity duration-150" />
+                <SFSquareOnSquare size={13} className="opacity-70 hover:opacity-100 transition-opacity duration-150" />
               )}
             </button>
           </div>

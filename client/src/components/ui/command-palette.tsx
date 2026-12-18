@@ -148,10 +148,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       {
         type: 'nav' as const,
         id: 'nav-dash',
-        label: 'Bàn làm việc (Dashboard)',
+        label: 'Bàn làm việc',
         sub: 'Trang chủ tổng quan chỉ số và phím tắt nhanh',
         path: '/',
-        tag: 'Dashboard',
+        tag: 'Tổng quan',
         icon: <SFSquareGrid2x2 size={16} />,
         iconBg: 'bg-blue-500/12 dark:bg-blue-500/20',
         iconColor: 'text-blue-600 dark:text-blue-400',
@@ -159,7 +159,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       {
         type: 'nav' as const,
         id: 'nav-links',
-        label: 'Quick Links & Phím tắt',
+        label: 'Links & Phím tắt',
         sub: 'Danh mục liên kết hệ thống, báo cáo và vận hành',
         path: '/?tab=links',
         tag: 'Links',
@@ -170,10 +170,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       {
         type: 'nav' as const,
         id: 'nav-accounts',
-        label: 'Tài khoản & Phần mềm (Vault)',
-        sub: 'Két bảo mật thông tin đăng nhập SAP, POS, Bravo...',
+        label: 'Tài khoản & Phần mềm',
+        sub: 'Két bảo mật thông tin đăng nhập SAP, POS, hệ thống nội bộ...',
         path: '/?tab=accounts',
-        tag: 'Account Vault',
+        tag: 'Tài khoản',
         icon: <SFShieldFill size={16} />,
         iconBg: 'bg-emerald-500/12 dark:bg-emerald-500/20',
         iconColor: 'text-emerald-600 dark:text-emerald-400',
@@ -271,8 +271,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         type: 'action' as const,
         id: 'act-new-link',
         label: 'Thêm lối tắt liên kết mới',
-        sub: 'Mở biểu mẫu thêm link mới vào hệ thống Quick Links',
-        tag: 'Quick Links',
+        sub: 'Mở biểu mẫu thêm link mới vào danh sách Links',
+        tag: 'Links',
         icon: <SFLink size={16} />,
         iconBg: 'bg-sky-500/12 dark:bg-sky-500/20',
         iconColor: 'text-sky-600 dark:text-sky-400',
@@ -284,9 +284,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       {
         type: 'action' as const,
         id: 'act-new-account',
-        label: 'Lưu tài khoản phần mềm mới',
-        sub: 'Thêm tài khoản vào Két bảo mật Account Vault',
-        tag: 'Account Vault',
+        label: 'Thêm tài khoản phần mềm mới',
+        sub: 'Thêm thông tin đăng nhập vào danh sách Tài khoản',
+        tag: 'Tài khoản',
         icon: <SFShieldFill size={16} />,
         iconBg: 'bg-teal-500/12 dark:bg-teal-500/20',
         iconColor: 'text-teal-600 dark:text-teal-400',
@@ -474,8 +474,25 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     [query, saveRecentTerm, navigate, handleClose]
   );
 
-  // Popular search suggestions
-  const popularTags = ['FM09', 'POS', 'Bravo', 'Kho Hub', 'Google Drive', 'Excel'];
+  // Dynamic quick-lookup suggestions derived from actual workspace items
+  const popularTags = useMemo(() => {
+    const dynamic: string[] = [];
+    const pushUnique = (val?: string) => {
+      const cleaned = val?.trim();
+      if (cleaned && cleaned.length <= 24 && !dynamic.includes(cleaned)) {
+        dynamic.push(cleaned);
+      }
+    };
+    accounts.slice(0, 2).forEach((a) => pushUnique(a.software));
+    stores.slice(0, 2).forEach((s) => pushUnique(s.storeCode));
+    links.slice(0, 2).forEach((l) => pushUnique(l.category));
+    const fallback = ['SAP', 'POS', 'DC01', 'FM01', 'Vận hành', 'Hệ thống'];
+    for (const item of fallback) {
+      if (dynamic.length >= 6) break;
+      pushUnique(item);
+    }
+    return dynamic.slice(0, 6);
+  }, [accounts, stores, links]);
 
   // Keyboard navigation & Shortcuts
   useEffect(() => {
@@ -630,7 +647,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             {/* Dedicated Modal Close Button */}
             <CloseButton
               onClick={handleClose}
-              size="sm"
+              size="md"
               className="ml-0.5"
               title="Đóng tìm kiếm (Esc)"
             />
@@ -645,7 +662,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         >
           {[
             { id: 'all' as FilterCategory, label: 'Tất cả', count: counts.all },
-            { id: 'link' as FilterCategory, label: 'Quick Links', count: counts.link },
+            { id: 'link' as FilterCategory, label: 'Links', count: counts.link },
             { id: 'account' as FilterCategory, label: 'Tài khoản', count: counts.account },
             { id: 'store' as FilterCategory, label: 'Cửa hàng', count: counts.store },
             { id: 'action' as FilterCategory, label: 'Tác vụ', count: counts.action },

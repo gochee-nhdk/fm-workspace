@@ -4618,7 +4618,7 @@ export const QuickNoteWindow: React.FC = () => {
                     }`}
                     title="Tiêu đề lớn H1 (phím tắt: # + Space)"
                   >
-                    <span className="font-semibold text-[14px] tracking-[-0.03em] leading-none select-none">H1</span>
+                    <span className="font-bold text-[12px] tracking-[-0.02em] leading-none select-none">H1</span>
                   </button>
                   <button
                     type="button"
@@ -4631,7 +4631,7 @@ export const QuickNoteWindow: React.FC = () => {
                     }`}
                     title="Tiêu đề mục H2 (phím tắt: ## + Space)"
                   >
-                    <span className="font-medium text-[12px] tracking-[-0.02em] leading-none select-none">H2</span>
+                    <span className="font-semibold text-[11.5px] tracking-[-0.02em] leading-none select-none">H2</span>
                   </button>
                   <button
                     type="button"
@@ -4644,7 +4644,7 @@ export const QuickNoteWindow: React.FC = () => {
                     }`}
                     title="Tiêu đề phụ H3 (phím tắt: ### + Space)"
                   >
-                    <span className="font-normal text-[10px] tracking-[-0.01em] leading-none select-none">H3</span>
+                    <span className="font-semibold text-[11px] tracking-[-0.01em] leading-none select-none">H3</span>
                   </button>
 
                   <div className="w-[1px] h-4 bg-black/10 dark:bg-white/10 mx-0.5 shrink-0" />
@@ -4695,7 +4695,7 @@ export const QuickNoteWindow: React.FC = () => {
                     }`}
                     title="Công cụ AI soạn thảo & xử lý văn bản"
                   >
-                    <SFWandAndSparkles size={11.5} className="text-[#0071e3] dark:text-[#2997ff]" />
+                    <SFWandAndSparkles size={11.5} className={showCompactAiMenu ? 'text-white' : 'text-[#0071e3] dark:text-[#2997ff]'} />
                     <span className="hidden sm:inline">Writing Tools</span>
                     <span className="sm:hidden">AI</span>
                     <SFChevronDown size={10} className={`transition-transform duration-150 ${showCompactAiMenu ? 'rotate-180' : ''}`} />
@@ -4704,7 +4704,7 @@ export const QuickNoteWindow: React.FC = () => {
                   {compactAiPresence.shouldRender && (
                     <div
                       onClick={(e) => e.stopPropagation()}
-                      className={`absolute right-0 top-full mt-1.5 w-60 rounded-2xl bg-white/95 dark:bg-[#1c1c24]/95 backdrop-blur-2xl border border-black/10 dark:border-white/15 shadow-[0_24px_60px_-8px_rgba(0,0,0,0.22),0_4px_16px_rgba(0,0,0,0.06),inset_0_1px_1px_rgba(255,255,255,0.9)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.7),inset_0_1px_1px_rgba(255,255,255,0.15)] p-1.5 z-50 space-y-0.5 text-left max-h-[380px] overflow-y-auto overscroll-y-contain touch-pan-y scrollbar-none select-none ${
+                      className={`absolute right-0 top-full mt-1.5 w-60 rounded-2xl bg-white/95 dark:bg-[#1c1c24]/95 backdrop-blur-2xl border border-black/10 dark:border-white/15 shadow-[0_24px_60px_-8px_rgba(0,0,0,0.22),0_4px_16px_rgba(0,0,0,0.06),inset_0_1px_1px_rgba(255,255,255,0.9)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.7),inset_0_1px_1px_rgba(255,255,255,0.15)] p-1.5 z-50 space-y-0.5 text-left max-h-[min(295px,calc(100vh-300px))] overflow-y-auto overscroll-y-contain touch-pan-y [scrollbar-width:thin] [&::-webkit-scrollbar]:w-1 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-black/12 dark:[&::-webkit-scrollbar-thumb]:bg-white/15 select-none ${
                         compactAiPresence.isExiting
                           ? 'apple-popover-close-tr'
                           : 'apple-popover-tr'

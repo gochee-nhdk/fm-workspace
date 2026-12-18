@@ -153,7 +153,7 @@ export const Drawer: React.FC<DrawerProps> = ({
           </div>
           <CloseButton onClick={handleClose} size="md" className="shrink-0" />
         </div>
-        <div className="p-4 sm:p-6 overflow-y-auto overscroll-contain flex-1">
+        <div className="p-4 sm:p-6 overflow-y-auto overscroll-contain flex-1 [scrollbar-width:thin] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-black/12 dark:[&::-webkit-scrollbar-thumb]:bg-white/15">
           {isExiting && lastChildrenRef.current ? lastChildrenRef.current : children}
         </div>
       </div>

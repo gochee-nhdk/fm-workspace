@@ -160,10 +160,10 @@ export const LinkDrawerForm: React.FC<LinkDrawerFormProps> = ({
       description="Lưu trữ shortcut các hệ thống, tài liệu hoặc sheet làm việc thường dùng"
       width="md"
     >
-      <form onSubmit={handleSubmit} className="space-y-5">
+      <form onSubmit={handleSubmit} className="space-y-4">
         <div>
           <label className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
-            Tên Hạng mục / Công cụ <span className="text-[#FF383C] font-bold ml-0.5">*</span>
+            Tên hạng mục / Công cụ <span className="text-[#FF383C] font-bold ml-0.5">*</span>
           </label>
           <Input
             placeholder="vd: SAP, POS Bán Hàng, Báo Date Thiên Lương..."
@@ -287,12 +287,12 @@ export const LinkDrawerForm: React.FC<LinkDrawerFormProps> = ({
           </div>
         </div>
 
-        <div className="pt-4 border-t border-[#e0e0e0] dark:border-white/10 flex items-center justify-end gap-2.5">
+        <div className="pt-4 border-t border-black/[0.06] dark:border-white/10 flex items-center justify-end gap-2.5">
           <Button type="button" variant="glass" size="sm" onClick={handleClose} disabled={saving}>
             Hủy
           </Button>
           <Button type="submit" variant="glassProminent" size="sm" loading={saving}>
-            {initialData ? 'Lưu thay đổi' : 'Tạo liên kết'}
+            {initialData ? 'Lưu thay đổi' : 'Thêm liên kết'}
           </Button>
         </div>
       </form>

@@ -175,6 +175,7 @@ export const AccountDrawerForm: React.FC<AccountDrawerFormProps> = ({
               onClick={() => setShowPassword(!showPassword)}
               className="absolute right-2.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full flex items-center justify-center text-[#86868b] dark:text-[#a1a1a6] hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 active:scale-95 transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ease-spring cursor-pointer"
               title={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+              aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
             >
               {showPassword ? <SFEyeSlash size={16} /> : <SFEye size={16} />}
             </button>
@@ -221,12 +222,12 @@ export const AccountDrawerForm: React.FC<AccountDrawerFormProps> = ({
           />
         </div>
 
-        <div className="pt-4 border-t border-[#e0e0e0] dark:border-white/10 flex items-center justify-end gap-2.5">
+        <div className="pt-4 border-t border-black/[0.06] dark:border-white/10 flex items-center justify-end gap-2.5">
           <Button type="button" variant="glass" size="sm" onClick={handleClose} disabled={saving}>
             Hủy
           </Button>
           <Button type="submit" variant="glassProminent" size="sm" loading={saving}>
-            {initialData ? 'Lưu thay đổi' : 'Lưu tài khoản'}
+            {initialData ? 'Lưu thay đổi' : 'Thêm tài khoản'}
           </Button>
         </div>
       </form>

@@ -414,16 +414,18 @@ export const AppShell: React.FC = () => {
             </button>
 
             {/* Quick Import Button */}
-            <Button
-              variant="liquiGlass"
-              size="sm"
-              onClick={() => setImportModalOpen(true)}
-              className="hidden sm:inline-flex"
-              icon={<SFArrowDownDocument size={14} className="text-emerald-600 dark:text-emerald-400" />}
-              title="Nhập file Excel vào hệ thống"
-            >
-              Nhập
-            </Button>
+            {location.pathname !== '/' && (
+              <Button
+                variant="liquiGlass"
+                size="sm"
+                onClick={() => setImportModalOpen(true)}
+                className="hidden sm:inline-flex"
+                icon={<SFArrowDownDocument size={14} className="text-emerald-600 dark:text-emerald-400" />}
+                title="Nhập file Excel vào hệ thống"
+              >
+                Nhập
+              </Button>
+            )}
 
             {/* Local Privacy Lock Button (When PIN lock enabled) */}
             {isLockEnabled && (
@@ -475,7 +477,7 @@ export const AppShell: React.FC = () => {
         </header>
 
         {/* Page Content Viewport */}
-        <main ref={mainRef} className="flex-1 p-4 sm:p-5 lg:p-6 overflow-y-auto overflow-x-hidden scroll-smooth">
+        <main ref={mainRef} className="flex-1 p-4 sm:p-5 lg:p-6 pb-24 sm:pb-24 lg:pb-24 overflow-y-auto overflow-x-hidden scroll-smooth">
           <div key={location.pathname} className="page-glide-enter">
             <Outlet />
           </div>

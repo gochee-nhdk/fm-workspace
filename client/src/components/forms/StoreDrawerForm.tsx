@@ -145,11 +145,11 @@ export const StoreDrawerForm: React.FC<StoreDrawerFormProps> = ({
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
           <label className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
-            Mã Cửa Hàng <span className="text-[#FF383C] font-bold ml-0.5">*</span>
+            Mã cửa hàng <span className="text-[#FF383C] font-bold ml-0.5">*</span>
           </label>
           <Input
             placeholder="vd: FM01, FM09, FM-DISTRICT7..."
-            className="uppercase"
+            className="uppercase placeholder:normal-case"
             value={storeCode}
             onChange={(e) => {
               setStoreCode(e.target.value);
@@ -230,18 +230,18 @@ export const StoreDrawerForm: React.FC<StoreDrawerFormProps> = ({
         </div>
 
         <AppleListbox
-          label="Phân loại Cửa Hàng"
+          label="Phân loại cửa hàng"
           headerTitle="Loại hình cơ sở"
           value={type}
           onChange={(newVal) => setType(newVal)}
           options={STORE_TYPE_OPTIONS}
         />
 
-        <div className="pt-4 border-t border-[#e0e0e0] dark:border-white/10 flex items-center justify-end gap-2.5">
+        <div className="pt-4 border-t border-black/[0.06] dark:border-white/10 flex items-center justify-end gap-2.5">
           <Button type="button" variant="glass" size="sm" onClick={handleClose} disabled={saving}>
             Hủy
           </Button>
-          <Button type="submit" variant="glassProminent" size="sm" loading={saving} icon={<SFMappinAndEllipse size={16} />}>
+          <Button type="submit" variant="glassProminent" size="sm" loading={saving}>
             {initialData ? 'Lưu thay đổi' : 'Thêm cửa hàng'}
           </Button>
         </div>

@@ -391,7 +391,7 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
                           aria-label="Chọn tất cả liên kết"
                         />
                       </th>
-                      <th className="w-10 px-2 py-3.5 text-center whitespace-nowrap" aria-label="Đánh dấu yêu thích" title="Đánh dấu yêu thích">⭐</th>
+                      <th className="w-10 px-2 py-3.5 text-center whitespace-nowrap" aria-label="Đánh dấu yêu thích" title="Đánh dấu yêu thích"><SFStarFill size={14} className="text-amber-500 mx-auto" /></th>
                       <th className="px-4 py-3.5 whitespace-nowrap min-w-[140px] max-w-[220px] text-[#1d1d1f] dark:text-white font-bold">Tên Hạng Mục</th>
                       <th className="px-3.5 py-3.5 whitespace-nowrap min-w-[130px] text-[#1d1d1f] dark:text-white font-bold">Đường Dẫn</th>
                       <th className="px-3.5 py-3.5 whitespace-nowrap min-w-[110px] text-[#1d1d1f] dark:text-white font-bold">Danh Mục</th>
@@ -565,7 +565,7 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
                               href={safeHref}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded-full text-[12.5px] font-semibold bg-[#0071e3]/12 text-[#0071e3] dark:text-[#2997ff] active:scale-95 touch-manipulation"
+                              className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded-full text-[12.5px] font-semibold bg-[#0071e3] text-white active:scale-95 touch-manipulation"
                             >
                               <span>Trang đăng nhập</span>
                               <SFArrowUpRightSquare size={12} />

@@ -185,7 +185,7 @@ export const AccountTableRow = React.memo<AccountTableRowProps>(({
               {copiedKey === `acc-link-${item.id}` ? (
                 <SFCheckmark size={14} className="text-[#34c759]" />
               ) : (
-                <SFSquareOnSquare size={12} className="opacity-70 hover:opacity-100 transition-opacity duration-150" />
+                <SFSquareOnSquare size={13} className="opacity-70 hover:opacity-100 transition-opacity duration-150" />
               )}
             </button>
           </div>

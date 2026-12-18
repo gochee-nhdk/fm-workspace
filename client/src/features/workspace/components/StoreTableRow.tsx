@@ -100,10 +100,11 @@ export const StoreTableRow = React.memo<StoreTableRowProps>(({
           >
             <SFLine3Horizontal size={13} />
           </span>
+          <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
           <button
             type="button"
             onClick={() => onCopy(item.storeCode || '', 'mã cửa hàng', `store-code-${item.id}`)}
-            className="inline-flex items-center gap-1.5 px-2 py-1 -ml-1 rounded-lg bg-transparent hover:bg-[#0066cc]/[0.08] dark:hover:bg-[#2997ff]/15 font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] hover:text-[#0066cc] dark:hover:text-[#2997ff] transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 active:scale-[0.97] active:bg-[#0066cc]/[0.15] dark:active:bg-[#2997ff]/25 cursor-pointer group/code max-w-full touch-manipulation"
+            className="inline-flex items-center gap-1.5 px-2 py-1 -ml-2 rounded-lg bg-transparent hover:bg-[#0066cc]/[0.08] dark:hover:bg-[#2997ff]/15 font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] hover:text-[#0066cc] dark:hover:text-[#2997ff] transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 active:scale-[0.97] active:bg-[#0066cc]/[0.15] dark:active:bg-[#2997ff]/25 cursor-pointer group/code max-w-full touch-manipulation"
             title={`Bấm để sao chép Mã cửa hàng: ${item.storeCode}`}
           >
             <span className="truncate">{item.storeCode}</span>
@@ -121,7 +122,7 @@ export const StoreTableRow = React.memo<StoreTableRowProps>(({
         <button
           type="button"
           onClick={() => onCopy(item.address || '', 'địa chỉ', `store-${item.id}`)}
-          className="inline-flex items-center gap-2 px-2.5 py-1 -ml-2.5 rounded-xl bg-transparent hover:bg-[#0066cc]/[0.08] dark:hover:bg-[#2997ff]/15 text-[#1d1d1f] dark:text-[#f5f5f7] hover:text-[#0066cc] dark:hover:text-[#2997ff] text-[13px] font-[450] transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 active:scale-[0.97] active:bg-[#0066cc]/[0.15] dark:active:bg-[#2997ff]/25 text-left cursor-pointer group/store max-w-full touch-manipulation"
+          className="inline-flex items-center gap-1.5 px-2 py-1 -ml-2 rounded-lg bg-transparent hover:bg-[#0066cc]/[0.08] dark:hover:bg-[#2997ff]/15 text-[#1d1d1f] dark:text-[#f5f5f7] hover:text-[#0066cc] dark:hover:text-[#2997ff] text-[13px] font-[450] transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 active:scale-[0.97] active:bg-[#0066cc]/[0.15] dark:active:bg-[#2997ff]/25 text-left cursor-pointer group/store max-w-full touch-manipulation"
           title={`Bấm để sao chép Địa chỉ: ${item.address}`}
         >
           <span className="truncate max-w-[480px]">
@@ -138,7 +139,7 @@ export const StoreTableRow = React.memo<StoreTableRowProps>(({
       {/* Type */}
       <td className="px-3.5 py-3 min-w-[110px]">
         {item.type ? (
-          <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-black/[0.04] dark:bg-white/[0.08] text-[#76767b] dark:text-[#a1a1a6] font-medium">
+          <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-black/[0.04] dark:bg-white/[0.08] text-[#76767b] dark:text-[#a1a1a6] font-medium border border-black/5 dark:border-white/10">
             {item.type}
           </span>
         ) : (
