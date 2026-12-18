@@ -46,9 +46,10 @@
   },
   "allowScripts": {
     "esbuild@0.25.12": true,
-    "esbuild@0.28.2": true
+    "esbuild@0.28.2": true,
+    "tesseract.js": false
   },
   "engines": {
-    "node": ">=20"
+    "node": "24.x"
   }
 }

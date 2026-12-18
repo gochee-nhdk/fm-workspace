@@ -6,7 +6,7 @@
   "private": true,
   "main": "src/index.js",
   "engines": {
-    "node": ">=20"
+    "node": "24.x"
   },
   "scripts": {
     "dev": "node --watch src/index.js",
