@@ -10,7 +10,6 @@ import {
   SFSquareGrid2x2,
   SFGearshapeFill,
   SFArrowRight,
-  SFSparkles,
   SFArrowDownDocument,
   SFMoonFill,
   SFSunMaxFill,
@@ -878,8 +877,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             aria-label="Tìm ghi chú, links, tài khoản, cửa hàng, cài đặt"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Tìm ghi chú, links, tài khoản, cửa hàng, cài đặt..."
-            className="w-full text-[15.5px] bg-transparent text-[#1d1d1f] dark:text-white placeholder:text-[#6e6e73] dark:placeholder:text-[#8e8e93] border-0 outline-none ring-0 p-0 shadow-none font-medium"
+            placeholder="Tìm kiếm trong FM Workspace..."
+            className="w-full text-[16.5px] tracking-[-0.015em] bg-transparent text-[#1d1d1f] dark:text-white placeholder:text-[#86868b] dark:placeholder:text-[#8e8e93] border-0 outline-none ring-0 p-0 shadow-none font-normal"
             style={{ outline: 'none', boxShadow: 'none', border: 'none', caretColor: '#0071e3' }}
           />
 
@@ -993,9 +992,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 </div>
               ) : (
                 <div>
-                  <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[#6e6e73] dark:text-[#98989f] mb-2">
-                    <SFSparkles size={12.5} className="text-amber-500" />
-                    Gợi ý nhanh
+                  <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[#86868b] dark:text-[#98989f] mb-2">
+                    Tìm kiếm phổ biến
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {popularTags.map((tag) => (
@@ -1012,8 +1010,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 </div>
               )}
 
-              <div className="border-t border-black/[0.06] dark:border-white/10 pt-2.5 text-[12px] font-semibold text-[#6e6e73] dark:text-[#98989f]">
-                {activeCategory === 'all' ? 'Đề xuất nhanh' : filterTabs.find((t) => t.id === activeCategory)?.label}
+              <div className="border-t border-black/[0.06] dark:border-white/10 pt-2.5 text-[11.5px] font-semibold text-[#86868b] dark:text-[#98989f]">
+                {activeCategory === 'all' ? 'Đề xuất hàng đầu' : filterTabs.find((t) => t.id === activeCategory)?.label}
               </div>
             </div>
           )}

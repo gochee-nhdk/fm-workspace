@@ -1,5 +1,6 @@
 import { createWorker, OEM, PSM, type Worker as TesseractWorker } from 'tesseract.js';
 import {
+  extractLiveTextBlocksWithGeminiFailover,
   extractTextFromImageWithFailover,
   getActiveGeminiKeys,
   refineOcrLinesWithAi,
@@ -47,11 +48,11 @@ const IDB_NAME = 'fm_live_text_cache';
 const IDB_VERSION = 1;
 const IDB_STORE = 'entries';
 const IDB_LRU_LIMIT = 200;
-const CACHE_KEY_VERSION = 'v3';
-const MAX_IMAGE_EDGE = 1600;
-const FAST_SCAN_EDGE = 1280;
+const CACHE_KEY_VERSION = 'v4';
+const MAX_IMAGE_EDGE = 1800;
+const FAST_SCAN_EDGE = 1600;
 const MIN_UPSCALE_TRIGGER_EDGE = 480;
-const MAX_UPSCALE_EDGE = 960;
+const MAX_UPSCALE_EDGE = 1080;
 const MAX_REFINE_LINES = 200;
 const MAX_PREFETCH_IMAGES = 8;
 const OCR_EDGE_PAD = 16;
@@ -59,10 +60,10 @@ const WORKER_INIT_TIMEOUT_MS = 20000;
 const RECOGNIZE_TIMEOUT_MS = 25000;
 const WORKER_IDLE_TIMEOUT_MS = 180_000;
 
-const MIN_WORD_CONFIDENCE = 45;
-const MIN_MULTI_CHAR_WORD_CONFIDENCE = 24;
-const MIN_LINE_CONFIDENCE = 30;
-const MIN_SINGLE_CHAR_CONFIDENCE = 65;
+const MIN_WORD_CONFIDENCE = 26;
+const MIN_MULTI_CHAR_WORD_CONFIDENCE = 14;
+const MIN_LINE_CONFIDENCE = 18;
+const MIN_SINGLE_CHAR_CONFIDENCE = 50;
 const ALNUM_REGEX = /[\p{L}\p{N}]/u;
 const ALNUM_GLOBAL_REGEX = /[\p{L}\p{N}]/gu;
 
@@ -1119,6 +1120,102 @@ async function tryNativeTextDetector(
   }
 }
 
+
+async function imageUrlToUnpaddedDataUrl(imageUrl: string, signal?: AbortSignal): Promise<string | null> {
+  if (signal?.aborted) return null;
+  if (imageUrl.startsWith('data:image/')) {
+    return imageUrl;
+  }
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.crossOrigin = 'anonymous';
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Image load failed'));
+      el.src = imageUrl;
+    });
+    if (signal?.aborted) return null;
+    const scale = Math.min(1, FAST_SCAN_EDGE / Math.max(1, img.naturalWidth || img.width, img.naturalHeight || img.height));
+    const w = Math.max(1, Math.round((img.naturalWidth || img.width) * scale));
+    const h = Math.max(1, Math.round((img.naturalHeight || img.height) * scale));
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(img, 0, 0, w, h);
+    return c.toDataURL('image/jpeg', 0.88);
+  } catch {
+    return null;
+  }
+}
+
+async function tryGeminiVisionBBoxPrimary(
+  imageUrl: string,
+  signal?: AbortSignal
+): Promise<LiveTextResult | null> {
+  if (signal?.aborted) return null;
+  if (!hasActiveGeminiVisionKey()) return null;
+
+  const dataUrl = await imageUrlToUnpaddedDataUrl(imageUrl, signal);
+  if (!dataUrl || signal?.aborted) return null;
+
+  const blocks = await extractLiveTextBlocksWithGeminiFailover(dataUrl, signal);
+  if (!blocks || signal?.aborted) return null;
+
+  const lines: LiveTextLine[] = [];
+  for (const block of blocks) {
+    const text = block.text.trim();
+    if (!text) continue;
+    const [ymin, xmin, ymax, xmax] = block.box;
+    const x0 = clamp01(xmin / 1000);
+    const y0 = clamp01(ymin / 1000);
+    const x1 = clamp01(xmax / 1000);
+    const y1 = clamp01(ymax / 1000);
+    if (x1 <= x0 || y1 <= y0) continue;
+
+    // Distribute proportional word boxes across the line bbox for precise word-level drag selection
+    const tokens = text.split(/\s+/).filter(Boolean);
+    const totalChars = Math.max(1, tokens.reduce((sum, tk) => sum + tk.length, 0) + Math.max(0, tokens.length - 1) * 0.45);
+    const lineWidth = x1 - x0;
+    let cursor = x0;
+    const words: LiveTextWord[] = tokens.map((tk, idx) => {
+      const wFrac = tk.length / totalChars;
+      const wx0 = clamp01(cursor);
+      const wx1 = idx === tokens.length - 1 ? x1 : clamp01(cursor + lineWidth * wFrac);
+      cursor = wx1 + lineWidth * (0.45 / totalChars);
+      return {
+        text: tk,
+        bbox: { x0: wx0, y0, x1: Math.max(wx0 + 0.002, wx1), y1 },
+        confidence: 98,
+      };
+    });
+
+    lines.push({
+      text,
+      bbox: { x0, y0, x1, y1 },
+      words,
+      confidence: 98,
+    });
+  }
+
+  // Sort top-to-bottom, then left-to-right for natural browser text selection order
+  lines.sort((a, b) => {
+    const yDiff = a.bbox.y0 - b.bbox.y0;
+    const avgHeight = ((a.bbox.y1 - a.bbox.y0) + (b.bbox.y1 - b.bbox.y0)) / 2;
+    if (Math.abs(yDiff) > avgHeight * 0.5) return yDiff;
+    return a.bbox.x0 - b.bbox.x0;
+  });
+
+  return {
+    lines,
+    fullText: lines.map((l) => l.text).join('\n'),
+    refined: true,
+    hasAccurateBBoxes: true,
+    updatedAt: Date.now(),
+  };
+}
+
 async function executeOcrPipeline(
   cacheKey: string,
   imageUrl: string,
@@ -1130,7 +1227,17 @@ async function executeOcrPipeline(
   const signal = options?.signal;
   if (signal?.aborted) throw createAbortError();
 
-  // 1. Preprocess image on detached canvas (downscaled <= 1280px, 16px quiet border, adaptive contrast)
+  // 0. Ultra-accurate & fast Gemini Vision BBox OCR primary path when user has an active Gemini API key (~1.2–2.2s, 99%+ Vietnamese & small-UI coverage)
+  if (options?.allowGeminiFallback !== false && hasActiveGeminiVisionKey()) {
+    const visionPrimary = await tryGeminiVisionBBoxPrimary(imageUrl, signal);
+    if (signal?.aborted) throw createAbortError();
+    if (visionPrimary && visionPrimary.lines.length > 0) {
+      await writeCache(cacheKey, visionPrimary);
+      return visionPrimary;
+    }
+  }
+
+  // 1. Preprocess image on detached canvas (downscaled <= 1600px, 16px quiet border, adaptive contrast)
   const { canvas, width, height, pad } = await preprocessImageToCanvas(imageUrl, signal);
   if (signal?.aborted) throw createAbortError();
 

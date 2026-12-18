@@ -89,10 +89,71 @@ export const PRESET_COLORS = [
   { name: 'Đen than chì', hex: '#1F2937' },
 ];
 
-export const FONT_FAMILIES = [
-  { label: 'SF Pro Display (Apple)', value: '"SF Pro Display", "SF Pro Text", "SF Pro", -apple-system, BlinkMacSystemFont, sans-serif' },
-  { label: 'SF Pro Text (Gọn nhẹ)', value: '"SF Pro Text", "SF Pro", -apple-system, BlinkMacSystemFont, sans-serif' },
-  { label: 'New York (Serif)', value: '"New York", Georgia, Cambria, "Times New Roman", serif' },
-  { label: 'SF Mono (Mã lệnh)', value: '"SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace' },
-  { label: 'Chữ viết tay (Script)', value: '"Snell Roundhand", "Segoe Script", "Brush Script MT", cursive' },
+export interface FontFamilyOption {
+  label: string;
+  category: string;
+  value: string;
+}
+
+export const FONT_FAMILIES: FontFamilyOption[] = [
+  {
+    label: 'SF Pro',
+    category: 'Hệ thống',
+    value: '-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Be Vietnam Pro", sans-serif',
+  },
+  {
+    label: 'Be Vietnam Pro',
+    category: 'Việt hóa',
+    value: '"Be Vietnam Pro", -apple-system, BlinkMacSystemFont, sans-serif',
+  },
+  {
+    label: 'Inter',
+    category: 'Tối giản',
+    value: '"Inter", "Be Vietnam Pro", -apple-system, sans-serif',
+  },
+  {
+    label: 'Plus Jakarta Sans',
+    category: 'Hiện đại',
+    value: '"Plus Jakarta Sans", "Be Vietnam Pro", sans-serif',
+  },
+  {
+    label: 'Montserrat',
+    category: 'Tiêu đề',
+    value: '"Montserrat", "Be Vietnam Pro", sans-serif',
+  },
+  {
+    label: 'Oswald',
+    category: 'Poster',
+    value: '"Oswald", "Be Vietnam Pro", sans-serif',
+  },
+  {
+    label: 'Playfair Display',
+    category: 'Sang trọng',
+    value: '"Playfair Display", Georgia, serif',
+  },
+  {
+    label: 'Lora',
+    category: 'Serif',
+    value: '"Lora", Georgia, serif',
+  },
+  {
+    label: 'Merriweather',
+    category: 'Báo chí',
+    value: '"Merriweather", Georgia, serif',
+  },
+  {
+    label: 'Dancing Script',
+    category: 'Viết tay',
+    value: '"Dancing Script", cursive',
+  },
+  {
+    label: 'Pacifico',
+    category: 'Cọ viết',
+    value: '"Pacifico", cursive',
+  },
+  {
+    label: 'JetBrains Mono',
+    category: 'Mono',
+    value: '"JetBrains Mono", "SF Mono", Menlo, monospace',
+  },
 ];

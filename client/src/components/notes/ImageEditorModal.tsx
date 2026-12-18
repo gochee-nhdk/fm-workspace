@@ -1974,6 +1974,14 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     toast.success('Đã sao chép ảnh vào clipboard!');
   };
 
+  // Clear imperative hover cursor on canvas whenever switching away from select/text modes
+  // (Must be placed BEFORE early `if (!shouldRender) return null;` to preserve React hook ordering!)
+  useEffect(() => {
+    if (activeTool !== 'select' && activeTool !== 'text' && canvasRef.current) {
+      canvasRef.current.style.cursor = '';
+    }
+  }, [activeTool]);
+
   if (!shouldRender) return null;
 
   // Compute exact 1:1 fitted canvas display dimensions inside the stage interior
@@ -2000,13 +2008,6 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
       h: Math.max(1, Math.round(ch * scale)),
     };
   })();
-
-  // Clear imperative hover cursor on canvas whenever switching away from select/text modes
-  useEffect(() => {
-    if (activeTool !== 'select' && activeTool !== 'text' && canvasRef.current) {
-      canvasRef.current.style.cursor = '';
-    }
-  }, [activeTool]);
 
   // Compute exact 1:1 canvas scale factor (used by both render and zero-rerender DOM dimension sync)
   const canvasScale =
@@ -2101,7 +2102,10 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
               ? { width: `${displaySize.w}px`, height: `${displaySize.h}px` }
               : undefined
           }
-          className="relative shrink-0 rounded-[11px] shadow-[0_20px_70px_rgba(0,0,0,0.85)] ring-1 ring-white/15"
+          className={cn(
+            "relative shrink-0 rounded-[11px] shadow-[0_20px_70px_rgba(0,0,0,0.85)] ring-1 ring-white/15 will-change-[transform,opacity]",
+            isExiting ? "apple-lightbox-stage-exit" : "apple-lightbox-stage-enter"
+          )}
         >
           <canvas
             ref={canvasRef}
@@ -3217,33 +3221,46 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                     {fontDropdownPresence.shouldRender && (
                       <div
                         className={cn(
-                          "absolute bottom-full mb-2.5 left-0 w-56 rounded-2xl bg-[#16161b]/95 backdrop-blur-3xl border border-white/15 shadow-[0_24px_60px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.16)] p-1.5 space-y-0.5 overflow-hidden z-50 text-white",
+                          "absolute bottom-full mb-2.5 left-0 w-64 rounded-[16px] bg-[#1c1c1e]/95 backdrop-blur-3xl border border-white/15 shadow-[0_24px_60px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.16)] p-1.5 z-50 text-white",
                           fontDropdownPresence.isExiting ? "apple-popover-close-bl" : "apple-popover-bl"
                         )}
                       >
-                        {FONT_FAMILIES.map((f) => {
-                          const isSelected = selectedFontFamily === f.value;
-                          return (
-                            <button
-                              key={f.value}
-                              type="button"
-                              onClick={() => {
-                                handleFontFamilyChange(f.value);
-                                setIsFontDropdownOpen(false);
-                              }}
-                              className={cn(
-                                "w-full text-left px-2.5 py-2 rounded-[10px] text-[12px] flex items-center justify-between gap-2 touch-manipulation transition-[background-color,color,transform] duration-150 ease-spring active:scale-[0.98] cursor-pointer",
-                                isSelected
-                                  ? "bg-[#007AFF] text-white font-medium shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]"
-                                  : "text-white/85 hover:bg-white/10"
-                              )}
-                              style={{ fontFamily: f.value }}
-                            >
-                              <span className="truncate">{f.label}</span>
-                              {isSelected && <SFCheckmark size={12} className="shrink-0" />}
-                            </button>
-                          );
-                        })}
+                        <div className="max-h-[272px] overflow-y-auto overscroll-contain space-y-0.5 pr-0.5 [scrollbar-width:thin] [&::-webkit-scrollbar]:w-1 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-white/20">
+                          {FONT_FAMILIES.map((f) => {
+                            const isSelected = selectedFontFamily === f.value;
+                            return (
+                              <button
+                                key={f.value}
+                                type="button"
+                                onClick={() => {
+                                  handleFontFamilyChange(f.value);
+                                  setIsFontDropdownOpen(false);
+                                }}
+                                className={cn(
+                                  "w-full text-left px-2.5 py-2 rounded-[10px] flex items-center justify-between gap-2 touch-manipulation transition-[background-color,color,transform] duration-150 ease-spring active:scale-[0.98] cursor-pointer",
+                                  isSelected
+                                    ? "bg-[#007AFF] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]"
+                                    : "text-white/90 hover:bg-white/10"
+                                )}
+                              >
+                                <span className="truncate text-[13px] leading-snug" style={{ fontFamily: f.value }}>
+                                  {f.label}
+                                </span>
+                                <span className="flex items-center gap-1.5 shrink-0">
+                                  <span
+                                    className={cn(
+                                      "text-[10px] font-medium px-1.5 py-0.5 rounded-md",
+                                      isSelected ? "bg-white/20 text-white" : "bg-white/[0.08] text-white/55"
+                                    )}
+                                  >
+                                    {f.category}
+                                  </span>
+                                  {isSelected && <SFCheckmark size={11.5} className="shrink-0" />}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
                     )}
                   </div>
@@ -3356,13 +3373,13 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                     {textEffectsPresence.shouldRender && (
                       <div
                         className={cn(
-                          "absolute bottom-full mb-2.5 right-0 w-[284px] rounded-[20px] bg-[#16161b]/95 backdrop-blur-3xl border border-white/15 shadow-[0_24px_64px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.18)] p-2.5 z-50 text-white",
+                          "absolute bottom-full mb-2.5 right-0 w-[292px] rounded-[18px] bg-[#1c1c1e]/95 backdrop-blur-3xl border border-white/14 shadow-[0_24px_64px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.16)] p-2.5 z-50 text-white",
                           textEffectsPresence.isExiting ? "apple-popover-close-br" : "apple-popover-br"
                         )}
                       >
-                        <div className="flex flex-col gap-2 text-[11.5px]">
+                        <div className="flex flex-col gap-2 text-[12px]">
                           {/* 1. Drop Shadow Controls */}
-                          <div className="flex flex-col gap-1.5 p-2.5 rounded-xl bg-white/[0.05] border border-white/10">
+                          <div className="flex flex-col gap-2 p-2.5 rounded-[12px] bg-white/[0.055] border border-white/[0.08]">
                             <div className="flex items-center justify-between font-medium text-white/95">
                               <span>Đổ bóng</span>
                               <AppleSwitch
@@ -3375,58 +3392,67 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                               />
                             </div>
                             {textEffects.shadowEnabled && (
-                              <div className="flex flex-col gap-2 pt-2 border-t border-white/10">
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="text-white/60 whitespace-nowrap">Độ nhòe:</span>
+                              <div className="flex flex-col gap-2.5 pt-2.5 border-t border-white/[0.08]">
+                                <div className="grid grid-cols-[80px_1fr_36px] items-center gap-2.5">
+                                  <span className="text-[11.5px] text-white/65 truncate">Độ nhòe</span>
                                   <input
                                     type="range"
                                     aria-label="Độ nhòe bóng chữ"
                                     min={0}
                                     max={20}
-                                    value={textEffects.shadowBlur || 4}
+                                    value={textEffects.shadowBlur ?? 6}
                                     onChange={(e) =>
                                       updateTextEffects((prev) => ({ ...prev, shadowBlur: Number(e.target.value) }))
                                     }
-                                    className="w-32 accent-[#0A84FF] h-1"
+                                    style={{
+                                      background: `linear-gradient(to right, #0A84FF 0%, #0A84FF ${Math.round(((textEffects.shadowBlur ?? 6) / 20) * 100)}%, rgba(255,255,255,0.20) ${Math.round(((textEffects.shadowBlur ?? 6) / 20) * 100)}%, rgba(255,255,255,0.20) 100%)`,
+                                    }}
+                                    className={cn("w-full", APPLE_SLIDER_CLASS)}
                                   />
-                                  <span className="font-mono text-white/80 w-6 text-right tabular-nums">{textEffects.shadowBlur || 4}</span>
+                                  <span className="text-[11px] font-mono text-white/85 text-right tabular-nums">{textEffects.shadowBlur ?? 6}px</span>
                                 </div>
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="text-white/60 whitespace-nowrap">Khoảng cách:</span>
+                                <div className="grid grid-cols-[80px_1fr_36px] items-center gap-2.5">
+                                  <span className="text-[11.5px] text-white/65 truncate">Khoảng cách</span>
                                   <input
                                     type="range"
                                     aria-label="Khoảng cách bóng chữ"
                                     min={0}
                                     max={15}
-                                    value={textEffects.shadowOffset || 2}
+                                    value={textEffects.shadowOffset ?? 2}
                                     onChange={(e) =>
                                       updateTextEffects((prev) => ({ ...prev, shadowOffset: Number(e.target.value) }))
                                     }
-                                    className="w-32 accent-[#0A84FF] h-1"
+                                    style={{
+                                      background: `linear-gradient(to right, #0A84FF 0%, #0A84FF ${Math.round(((textEffects.shadowOffset ?? 2) / 15) * 100)}%, rgba(255,255,255,0.20) ${Math.round(((textEffects.shadowOffset ?? 2) / 15) * 100)}%, rgba(255,255,255,0.20) 100%)`,
+                                    }}
+                                    className={cn("w-full", APPLE_SLIDER_CLASS)}
                                   />
-                                  <span className="font-mono text-white/80 w-6 text-right tabular-nums">{textEffects.shadowOffset || 2}</span>
+                                  <span className="text-[11px] font-mono text-white/85 text-right tabular-nums">{textEffects.shadowOffset ?? 2}px</span>
                                 </div>
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="text-white/60 whitespace-nowrap">Góc đổ (°):</span>
+                                <div className="grid grid-cols-[80px_1fr_36px] items-center gap-2.5">
+                                  <span className="text-[11.5px] text-white/65 truncate">Góc đổ</span>
                                   <input
                                     type="range"
                                     aria-label="Góc đổ bóng chữ"
                                     min={0}
                                     max={360}
-                                    value={textEffects.shadowAngle || 45}
+                                    value={textEffects.shadowAngle ?? 45}
                                     onChange={(e) =>
                                       updateTextEffects((prev) => ({ ...prev, shadowAngle: Number(e.target.value) }))
                                     }
-                                    className="w-32 accent-[#0A84FF] h-1"
+                                    style={{
+                                      background: `linear-gradient(to right, #0A84FF 0%, #0A84FF ${Math.round(((textEffects.shadowAngle ?? 45) / 360) * 100)}%, rgba(255,255,255,0.20) ${Math.round(((textEffects.shadowAngle ?? 45) / 360) * 100)}%, rgba(255,255,255,0.20) 100%)`,
+                                    }}
+                                    className={cn("w-full", APPLE_SLIDER_CLASS)}
                                   />
-                                  <span className="font-mono text-white/80 w-7 text-right tabular-nums">{textEffects.shadowAngle || 45}°</span>
+                                  <span className="text-[11px] font-mono text-white/85 text-right tabular-nums">{textEffects.shadowAngle ?? 45}°</span>
                                 </div>
                               </div>
                             )}
                           </div>
 
                           {/* 2. Text Outline / Stroke Controls */}
-                          <div className="flex flex-col gap-1.5 p-2.5 rounded-xl bg-white/[0.05] border border-white/10">
+                          <div className="flex flex-col gap-2 p-2.5 rounded-[12px] bg-white/[0.055] border border-white/[0.08]">
                             <div className="flex items-center justify-between font-medium text-white/95">
                               <span>Viền chữ</span>
                               <AppleSwitch
@@ -3439,40 +3465,48 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                               />
                             </div>
                             {textEffects.strokeEnabled && (
-                              <div className="flex flex-col gap-2 pt-2 border-t border-white/10">
-                                <div className="flex items-center justify-between">
-                                  <span className="text-white/60">Độ dày:</span>
+                              <div className="flex flex-col gap-2.5 pt-2.5 border-t border-white/[0.08]">
+                                <div className="grid grid-cols-[80px_1fr_36px] items-center gap-2.5">
+                                  <span className="text-[11.5px] text-white/65 truncate">Độ dày</span>
                                   <input
                                     type="range"
                                     aria-label="Độ dày viền chữ"
                                     min={1}
                                     max={8}
-                                    value={textEffects.strokeWidth || 2}
+                                    value={textEffects.strokeWidth ?? 2}
                                     onChange={(e) =>
                                       updateTextEffects((prev) => ({ ...prev, strokeWidth: Number(e.target.value) }))
                                     }
-                                    className="w-32 accent-[#0A84FF] h-1"
+                                    style={{
+                                      background: `linear-gradient(to right, #0A84FF 0%, #0A84FF ${Math.round((((textEffects.strokeWidth ?? 2) - 1) / 7) * 100)}%, rgba(255,255,255,0.20) ${Math.round((((textEffects.strokeWidth ?? 2) - 1) / 7) * 100)}%, rgba(255,255,255,0.20) 100%)`,
+                                    }}
+                                    className={cn("w-full", APPLE_SLIDER_CLASS)}
                                   />
-                                  <span className="font-mono text-white/80 w-6 text-right tabular-nums">{textEffects.strokeWidth || 2}px</span>
+                                  <span className="text-[11px] font-mono text-white/85 text-right tabular-nums">{textEffects.strokeWidth ?? 2}px</span>
                                 </div>
-                                <div className="flex items-center justify-between">
-                                  <span className="text-white/60">Màu viền:</span>
-                                  <input
-                                    type="color"
-                                    aria-label="Màu viền chữ"
-                                    value={textEffects.strokeColor || '#000000'}
-                                    onChange={(e) =>
-                                      updateTextEffects((prev) => ({ ...prev, strokeColor: e.target.value }))
-                                    }
-                                    className="w-6 h-6 rounded-md border border-white/25 bg-transparent cursor-pointer p-0 [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:border-0"
-                                  />
+                                <div className="grid grid-cols-[80px_1fr_36px] items-center gap-2.5">
+                                  <span className="text-[11.5px] text-white/65 truncate">Màu viền</span>
+                                  <span className="text-[11px] font-mono text-white/50 uppercase">
+                                    {textEffects.strokeColor || '#000000'}
+                                  </span>
+                                  <div className="flex justify-end">
+                                    <input
+                                      type="color"
+                                      aria-label="Màu viền chữ"
+                                      value={textEffects.strokeColor || '#000000'}
+                                      onChange={(e) =>
+                                        updateTextEffects((prev) => ({ ...prev, strokeColor: e.target.value }))
+                                      }
+                                      className="w-6 h-6 rounded-full border border-white/30 bg-transparent cursor-pointer p-0 overflow-hidden [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:border-0 [&::-webkit-color-swatch]:rounded-full"
+                                    />
+                                  </div>
                                 </div>
                               </div>
                             )}
                           </div>
 
                           {/* 3. Text Blur Controls */}
-                          <div className="flex flex-col gap-1.5 p-2.5 rounded-xl bg-white/[0.05] border border-white/10">
+                          <div className="flex flex-col gap-2 p-2.5 rounded-[12px] bg-white/[0.055] border border-white/[0.08]">
                             <div className="flex items-center justify-between font-medium text-white/95">
                               <span>Làm mờ</span>
                               <AppleSwitch
@@ -3485,20 +3519,23 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                               />
                             </div>
                             {textEffects.blurEnabled && (
-                              <div className="flex items-center justify-between pt-2 border-t border-white/10">
-                                <span className="text-white/60">Mức mờ:</span>
+                              <div className="grid grid-cols-[80px_1fr_36px] items-center gap-2.5 pt-2.5 border-t border-white/[0.08]">
+                                <span className="text-[11.5px] text-white/65 truncate">Mức mờ</span>
                                 <input
                                   type="range"
                                   aria-label="Mức làm mờ chữ"
                                   min={1}
                                   max={10}
-                                  value={textEffects.blurRadius || 2}
+                                  value={textEffects.blurRadius ?? 2}
                                   onChange={(e) =>
                                     updateTextEffects((prev) => ({ ...prev, blurRadius: Number(e.target.value) }))
                                   }
-                                  className="w-32 accent-[#0A84FF] h-1"
+                                  style={{
+                                    background: `linear-gradient(to right, #0A84FF 0%, #0A84FF ${Math.round((((textEffects.blurRadius ?? 2) - 1) / 9) * 100)}%, rgba(255,255,255,0.20) ${Math.round((((textEffects.blurRadius ?? 2) - 1) / 9) * 100)}%, rgba(255,255,255,0.20) 100%)`,
+                                  }}
+                                  className={cn("w-full", APPLE_SLIDER_CLASS)}
                                 />
-                                <span className="font-mono text-white/80 w-6 text-right tabular-nums">{textEffects.blurRadius || 2}px</span>
+                                <span className="text-[11px] font-mono text-white/85 text-right tabular-nums">{textEffects.blurRadius ?? 2}px</span>
                               </div>
                             )}
                           </div>

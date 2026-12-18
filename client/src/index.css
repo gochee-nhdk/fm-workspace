@@ -1970,10 +1970,10 @@ tbody td {
 .apple-img-wrapper .apple-img-delete-btn svg,
 .apple-img-delete-btn svg {
   display: block;
-  width: 13px;
-  height: 13px;
-  stroke: #ffffff;
-  stroke-width: 2.4;
+  width: 12px;
+  height: 12px;
+  stroke: currentColor;
+  stroke-width: 1.75;
   fill: none;
   pointer-events: none;
   flex-shrink: 0;
@@ -1983,25 +1983,26 @@ tbody td {
 .apple-img-delete-btn svg line,
 .apple-img-wrapper .apple-img-delete-btn svg path,
 .apple-img-delete-btn svg path {
-  stroke: #ffffff;
-  stroke-width: 2.4;
+  stroke: currentColor;
+  stroke-width: 1.75;
   fill: none;
   stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .apple-img-wrapper:hover .apple-img-delete-btn,
 .apple-img-wrapper:focus-within .apple-img-delete-btn {
-  opacity: 1;
-  transform: scale(1);
+  opacity: 1 !important;
+  transform: scale(1) !important;
 }
 
 .apple-img-wrapper .apple-img-delete-btn:hover,
 .apple-img-delete-btn:hover {
-  background: #ff3b30;
-  color: #ffffff;
-  border-color: #ffffff;
-  transform: scale(1.1);
-  box-shadow: 0 4px 14px rgba(255, 59, 48, 0.65);
+  background: rgba(255, 59, 48, 0.92) !important;
+  color: #ffffff !important;
+  border-color: rgba(255, 255, 255, 0.30) !important;
+  transform: scale(1.06) !important;
+  box-shadow: 0 4px 14px rgba(255, 59, 48, 0.42) !important;
 }
 
 .apple-img-wrapper .apple-img-delete-btn:hover svg,

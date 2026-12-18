@@ -60,7 +60,21 @@ export const AppShell: React.FC = () => {
     return acquireBodyScrollLock();
   }, [shouldRenderMobileMenu]);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [hasOpenedCommandPalette, setHasOpenedCommandPalette] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
+  const [hasOpenedImportModal, setHasOpenedImportModal] = useState(false);
+
+  useEffect(() => {
+    if (commandPaletteOpen && !hasOpenedCommandPalette) {
+      setHasOpenedCommandPalette(true);
+    }
+  }, [commandPaletteOpen, hasOpenedCommandPalette]);
+
+  useEffect(() => {
+    if (importModalOpen && !hasOpenedImportModal) {
+      setHasOpenedImportModal(true);
+    }
+  }, [importModalOpen, hasOpenedImportModal]);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
     const saved = localStorage.getItem('fm_sidebar_collapsed');
     if (saved !== null) return saved === 'true';
@@ -592,8 +606,8 @@ export const AppShell: React.FC = () => {
           document.body
         )}
 
-      {/* Global Command Palette (Lazy-loaded on open) */}
-      {commandPaletteOpen && (
+      {/* Global Command Palette (Lazy-loaded on first open, kept mounted so close animation completes) */}
+      {hasOpenedCommandPalette && (
         <React.Suspense fallback={null}>
           <CommandPalette
             isOpen={commandPaletteOpen}
@@ -603,8 +617,8 @@ export const AppShell: React.FC = () => {
         </React.Suspense>
       )}
 
-      {/* Excel Import Modal (Lazy-loaded on open) */}
-      {importModalOpen && (
+      {/* Excel Import Modal (Lazy-loaded on first open, kept mounted so close animation completes) */}
+      {hasOpenedImportModal && (
         <React.Suspense fallback={null}>
           <ExcelImportModal
             isOpen={importModalOpen}
