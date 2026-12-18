@@ -34,6 +34,7 @@ const MAX_WRAP_ITERATIONS = 2_000_000;
 const IV_BYTES = 12;
 
 const MANAGED_LOCALSTORAGE_SECRET_KEYS = [
+  'fm_gemini_api_keys_pool',
   'fm_gemini_keys_pool',
   'fm_gemini_api_key',
   'gemini_api_key',
@@ -46,11 +47,21 @@ const MANAGED_LOCALSTORAGE_SECRET_PREFIXES = ['fm_quick_notes_cache_'];
 
 function getManagedLocalStorageSecretKeys(): string[] {
   const keys = new Set<string>(MANAGED_LOCALSTORAGE_SECRET_KEYS);
-  if (typeof localStorage !== 'undefined') {
+  if (
+    typeof localStorage !== 'undefined' &&
+    typeof localStorage.length === 'number' &&
+    typeof localStorage.key === 'function'
+  ) {
     try {
       for (let i = 0; i < localStorage.length; i += 1) {
         const k = localStorage.key(i);
-        if (k && MANAGED_LOCALSTORAGE_SECRET_PREFIXES.some((prefix) => k.startsWith(prefix))) {
+        if (!k) continue;
+        if (MANAGED_LOCALSTORAGE_SECRET_PREFIXES.some((prefix) => k.startsWith(prefix))) {
+          keys.add(k);
+          continue;
+        }
+        const val = localStorage.getItem(k);
+        if (val && (val.startsWith(VAULT_V2_PREFIX) || val.startsWith(LEGACY_V1_PREFIX))) {
           keys.add(k);
         }
       }
@@ -66,6 +77,14 @@ let vaultLockedByPolicy = false;
 let initPromise: Promise<boolean> | null = null;
 const unlockedSecretCache = new Map<string, string>();
 const pendingWrites = new Set<Promise<void>>();
+const keyWriteVersions = new Map<string, number>();
+let vaultEpoch = 0;
+
+function bumpKeyWriteVersion(storageKey: string): number {
+  const next = (keyWriteVersions.get(storageKey) ?? 0) + 1;
+  keyWriteVersions.set(storageKey, next);
+  return next;
+}
 
 function getSubtle(): SubtleCrypto {
   if (typeof globalThis.crypto === 'undefined' || !globalThis.crypto.subtle) {
@@ -439,6 +458,7 @@ export async function vaultReady(): Promise<boolean> {
 }
 
 export function lockVault(): void {
+  vaultEpoch += 1;
   activeVaultKey = null;
   vaultLockedByPolicy = true;
   unlockedSecretCache.clear();
@@ -493,6 +513,16 @@ export async function unsealSecret(stored: string | null | undefined): Promise<s
 // Synchronous RAM Cache Layer for React UI Consumers (localStorage-backed)
 // Never writes plaintext or fmv1: to localStorage; writes fmv2: asynchronously.
 // ────────────────────────────────────────────────────────────────────────────
+export function hasSealedLocalSecret(storageKey: string): boolean {
+  if (typeof localStorage === 'undefined') return false;
+  try {
+    const raw = localStorage.getItem(storageKey);
+    return Boolean(raw && raw.startsWith(VAULT_V2_PREFIX));
+  } catch {
+    return false;
+  }
+}
+
 export function getCachedLocalSecret(storageKey: string): string {
   if (activeVaultKey && unlockedSecretCache.has(storageKey)) {
     return unlockedSecretCache.get(storageKey) || '';
@@ -518,10 +548,16 @@ export function setCachedLocalSecret(storageKey: string, plaintext: string): Pro
     removeCachedLocalSecret(storageKey);
     return Promise.resolve();
   }
+  const writeVersion = bumpKeyWriteVersion(storageKey);
+  const writeEpoch = vaultEpoch;
   unlockedSecretCache.set(storageKey, plaintext);
   const task = (async () => {
     try {
       const sealed = await sealSecret(plaintext);
+      // Guard against out-of-order async writes, concurrent deletes, or vault lock/wipe
+      if (vaultEpoch !== writeEpoch || keyWriteVersions.get(storageKey) !== writeVersion) {
+        return;
+      }
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem(storageKey, sealed);
       }
@@ -535,6 +571,7 @@ export function setCachedLocalSecret(storageKey: string, plaintext: string): Pro
 }
 
 export function removeCachedLocalSecret(storageKey: string): void {
+  bumpKeyWriteVersion(storageKey);
   unlockedSecretCache.delete(storageKey);
   if (typeof localStorage !== 'undefined') {
     try {
@@ -853,6 +890,8 @@ export async function unlockAndDisablePinWithRecovery(normalizedRecoveryKey: str
  * Completely destroy all vault keys and clear memory (called on Wipe & Reset).
  */
 export async function wipeVaultKeys(): Promise<void> {
+  vaultEpoch += 1;
+  keyWriteVersions.clear();
   activeVaultKey = null;
   vaultLockedByPolicy = false;
   unlockedSecretCache.clear();
@@ -863,6 +902,8 @@ export async function wipeVaultKeys(): Promise<void> {
  * Test-only reset helper to reset in-memory state between unit tests.
  */
 export function __resetVaultMemoryForTests(): void {
+  vaultEpoch += 1;
+  keyWriteVersions.clear();
   activeVaultKey = null;
   vaultLockedByPolicy = false;
   initPromise = null;

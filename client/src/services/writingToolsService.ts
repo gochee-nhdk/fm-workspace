@@ -13,6 +13,8 @@ import {
   getCachedLocalSecret,
   setCachedLocalSecret,
   removeCachedLocalSecret,
+  hasSealedLocalSecret,
+  isVaultUnlocked,
 } from './localSecretVault';
 
 export type WritingToolAction =
@@ -260,6 +262,11 @@ export const getGeminiKeysPool = (): GeminiKeyItem[] => {
     }
   } catch (_) {}
 
+  // Never overwrite an already-sealed fmv2: pool while vault is still initializing or locked
+  if (hasSealedLocalSecret(GEMINI_KEYS_POOL_STORAGE)) {
+    return [];
+  }
+
   const legacyKey = getCachedLocalSecret(GEMINI_KEY_STORAGE);
   if (legacyKey && legacyKey.trim()) {
     const initialPool: GeminiKeyItem[] = [
@@ -272,7 +279,9 @@ export const getGeminiKeysPool = (): GeminiKeyItem[] => {
         status: 'unchecked',
       },
     ];
-    saveGeminiKeysPool(initialPool);
+    if (isVaultUnlocked()) {
+      saveGeminiKeysPool(initialPool);
+    }
     return initialPool;
   }
 

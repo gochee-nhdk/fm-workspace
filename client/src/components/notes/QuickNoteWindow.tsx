@@ -3400,8 +3400,9 @@ export const QuickNoteWindow: React.FC = () => {
     return rows;
   }, [localChecklist, activeNote?.taskReminders]);
 
-  const checklistTotal = checklistRows.length;
-  const checklistCompleted = checklistRows.filter((r) => r.completed).length;
+  const checklistTasks = checklistRows.filter((row) => row.text.trim());
+  const checklistTotal = checklistTasks.length;
+  const checklistCompleted = checklistTasks.filter((row) => row.completed).length;
   const checklistPercent = checklistTotal > 0 ? Math.round((checklistCompleted / checklistTotal) * 100) : 0;
 
   // Toggle single checklist row directly in note
@@ -3412,7 +3413,7 @@ export const QuickNoteWindow: React.FC = () => {
     if (!targetLine) return;
 
     const match = targetLine.match(/^(?:-\s*)?\[([ xX])\][ \t]?(.*)$/);
-    if (match) {
+    if (match && match[2].trim()) {
       const isCurrentlyChecked = match[1].toLowerCase() === 'x';
       const newCheck = isCurrentlyChecked ? ' ' : 'x';
       lines[lineIndex] = `- [${newCheck}] ${match[2]}`;
@@ -3502,27 +3503,60 @@ export const QuickNoteWindow: React.FC = () => {
   // Insert a new checklist row below lineIndex or at end
   const handleInsertChecklistRowAfter = (lineIndex?: number) => {
     const lines = localChecklist.split('\n');
+    const isEmptyChecklistLine = (line: string) => {
+      const match = line.match(/^(?:-\s*)?\[([ xX])\][ \t]?(.*)$/);
+      return Boolean(match && !match[2].trim());
+    };
+    let focusLineIndex: number;
+    let contentChanged = false;
+
     if (lineIndex !== undefined && lineIndex >= 0) {
-      lines.splice(lineIndex + 1, 0, '- [ ] ');
-    } else {
-      if (lines.length === 1 && lines[0].trim() === '') {
-        lines[0] = '- [ ] ';
+      if (isEmptyChecklistLine(lines[lineIndex] || '')) {
+        focusLineIndex = lineIndex;
       } else {
-        lines.push('- [ ] ');
+        const existingEmptyIndex = lines.findIndex(
+          (line, index) => index > lineIndex && isEmptyChecklistLine(line)
+        );
+        if (existingEmptyIndex >= 0) {
+          focusLineIndex = existingEmptyIndex;
+        } else {
+          focusLineIndex = lineIndex + 1;
+          lines.splice(focusLineIndex, 0, '- [ ] ');
+          contentChanged = true;
+        }
+      }
+    } else {
+      const existingEmptyIndex = lines.map(isEmptyChecklistLine).lastIndexOf(true);
+      if (existingEmptyIndex >= 0) {
+        focusLineIndex = existingEmptyIndex;
+      } else {
+        if (lines.length === 1 && lines[0].trim() === '') {
+          lines[0] = '- [ ] ';
+          focusLineIndex = 0;
+        } else {
+          focusLineIndex = lines.length;
+          lines.push('- [ ] ');
+        }
+        contentChanged = true;
       }
     }
-    const newContent = lines.join('\n');
-    setLocalChecklist(newContent);
-    localChecklistRef.current = newContent;
-    if (activeNoteIdRef.current) {
-      updateNote(activeNoteIdRef.current, { checklistContent: newContent } as any);
+
+    if (contentChanged) {
+      const newContent = lines.join('\n');
+      setLocalChecklist(newContent);
+      localChecklistRef.current = newContent;
+      if (activeNoteIdRef.current) {
+        updateNote(activeNoteIdRef.current, { checklistContent: newContent } as any);
+      }
     }
 
-    // Focus newly created row
+    // Reuse an existing empty row so Enter and the add button never create duplicate blanks.
     setTimeout(() => {
       const inputs = document.querySelectorAll<HTMLInputElement>('.checklist-item-input');
-      const targetInput = lineIndex !== undefined ? inputs[lineIndex + 1] : inputs[inputs.length - 1];
-      targetInput?.focus();
+      const targetInputIndex = lines
+        .slice(0, focusLineIndex)
+        .filter((line) => /^(?:-\s*)?\[([ xX])\]/.test(line)).length;
+      inputs[targetInputIndex]?.focus();
     }, 50);
   };
 
@@ -3531,7 +3565,8 @@ export const QuickNoteWindow: React.FC = () => {
     const char = completed ? 'x' : ' ';
     const lines = localChecklist.split('\n');
     const updated = lines.map((line) => {
-      if (/^(?:-\s*)?\[([ xX])\]/.test(line)) {
+      const match = line.match(/^(?:-\s*)?\[([ xX])\][ \t]?(.*)$/);
+      if (match && match[2].trim()) {
         return line.replace(/^(?:-\s*)?\[([ xX])\]/, `- [${char}]`);
       }
       return line;
@@ -4095,10 +4130,15 @@ export const QuickNoteWindow: React.FC = () => {
                 if (isChecklistNote) {
                   const plain = (note.checklistContent || note.content || '').replace(/<[^>]+>/g, '\n');
                   const lines = plain.split('\n');
-                  checklistTotalCount = lines.filter((l) => /^(?:-\s*)?\[([ xX])\]/.test(l)).length;
-                  checklistDoneCount = lines.filter((l) => /^(?:-\s*)?\[[xX]\]/.test(l)).length;
+                  const checklistTasks = lines
+                    .map((line) => line.match(/^(?:-\s*)?\[([ xX])\][ \t]?(.*)$/))
+                    .filter((match): match is RegExpMatchArray => Boolean(match && match[2].trim()));
+                  checklistTotalCount = checklistTasks.length;
+                  checklistDoneCount = checklistTasks.filter((match) => match[1].toLowerCase() === 'x').length;
                   checklistPercentVal = checklistTotalCount > 0 ? Math.round((checklistDoneCount / checklistTotalCount) * 100) : 0;
-                  checklistSnippet = `${checklistDoneCount}/${checklistTotalCount} việc hoàn thành`;
+                  checklistSnippet = checklistTotalCount > 0
+                    ? `${checklistDoneCount}/${checklistTotalCount} việc hoàn thành`
+                    : '';
                 }
 
                   return (
@@ -4953,15 +4993,16 @@ export const QuickNoteWindow: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => handleToggleChecklistRow(row.lineIndex)}
+                            disabled={!row.text.trim()}
                             className={`w-5 h-5 rounded-full flex items-center justify-center transition-[transform,opacity,background-color,border-color] duration-200 ease-spring cursor-pointer shrink-0 active:scale-85 my-auto ${
                               row.completed
                                 ? 'bg-[#34c759] dark:bg-[#30d158] text-white shadow-xs border-transparent'
                                 : 'border-[1.5px] border-black/30 dark:border-white/35 hover:border-[#0071e3] dark:hover:border-[#2997ff] bg-transparent hover:bg-black/[0.03] dark:hover:bg-white/[0.05]'
-                            }`}
+                            } ${!row.text.trim() ? 'cursor-not-allowed opacity-40 hover:border-black/30 hover:bg-transparent dark:hover:border-white/35 dark:hover:bg-transparent' : ''}`}
                             role="checkbox"
                             aria-checked={row.completed}
-                            title={row.completed ? 'Đánh dấu chưa xong' : 'Đánh dấu đã hoàn thành'}
-                            aria-label={row.completed ? 'Đánh dấu chưa xong' : 'Đánh dấu đã hoàn thành'}
+                            title={row.text.trim() ? (row.completed ? 'Đánh dấu chưa xong' : 'Đánh dấu đã hoàn thành') : 'Nhập tên công việc trước'}
+                            aria-label={row.text.trim() ? (row.completed ? 'Đánh dấu chưa xong' : 'Đánh dấu đã hoàn thành') : 'Nhập tên công việc trước'}
                           >
                             <SFCheckmark
                               size={11}

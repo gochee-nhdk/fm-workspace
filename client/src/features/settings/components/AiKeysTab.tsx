@@ -18,7 +18,7 @@ import {
   setPrimaryKey,
   type GeminiKeyItem,
 } from '@/services/writingToolsService';
-import { VAULT_UNLOCKED_EVENT, VAULT_LOCKED_EVENT } from '@/services/localSecretVault';
+import { VAULT_UNLOCKED_EVENT, VAULT_LOCKED_EVENT, flushPendingVaultWrites } from '@/services/localSecretVault';
 import {
   probePoolItemRealtime,
   probeAllKeysRealtime,
@@ -79,6 +79,9 @@ export const AiKeysTab: React.FC = React.memo(() => {
     window.addEventListener(VAULT_LOCKED_EVENT, syncFromStorage);
     window.addEventListener('storage', syncFromStorage);
 
+    // Sync immediately on mount in case initVault() resolved between initial render and effect commit
+    syncFromStorage();
+
     // Tick relative timestamps every 15s
     const clockTimer = window.setInterval(() => setNowTick(Date.now()), 15_000);
 
@@ -113,12 +116,14 @@ export const AiKeysTab: React.FC = React.memo(() => {
     setIsAddingKey(true);
     try {
       const newItem = addGeminiKey(key);
+      await flushPendingVaultWrites();
       setGeminiKeys(getGeminiKeysPool());
       setNewKeyInput('');
       toast.success(`Đã thêm ${newItem.name} — Đang kiểm tra trạng thái thực tế...`);
 
       setTestingKeyId(newItem.id);
       const res = await probePoolItemRealtime(newItem.id);
+      await flushPendingVaultWrites();
       setGeminiKeys(getGeminiKeysPool());
       if (res?.status === 'active') {
         toast.success(`${newItem.name}: Sẵn sàng (${res.model || 'Gemini Flash'} • ${res.latencyMs}ms)`);

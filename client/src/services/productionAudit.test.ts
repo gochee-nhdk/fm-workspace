@@ -1,6 +1,7 @@
 import {
   detectProvider,
   addGeminiKey,
+  updateGeminiKey,
   deleteGeminiKey,
   getGeminiKeysPool,
   getStoredGeminiKey,
@@ -16,6 +17,10 @@ import {
 } from './geminiModelRegistry.js';
 import {
   initVault,
+  lockVault,
+  enablePinVaultProtection,
+  unlockVaultWithSecret,
+  disablePinVaultProtection,
   flushPendingVaultWrites,
   wipeVaultKeys,
   __resetVaultMemoryForTests,
@@ -37,6 +42,10 @@ function assert(condition: boolean, label: string) {
 function installMockLocalStorage() {
   const store = new Map<string, string>();
   (globalThis as any).localStorage = {
+    get length() {
+      return store.size;
+    },
+    key: (i: number) => Array.from(store.keys())[i] ?? null,
     getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
     setItem: (k: string, v: string) => store.set(k, String(v)),
     removeItem: (k: string) => store.delete(k),
@@ -94,6 +103,56 @@ async function runTests() {
   assert(getGeminiKeysPool().length === 0, 'C2.1: Deleting last key empties pool immediately');
   assert(getStoredGeminiKey() === '', 'C2.2: Deleting last key clears fm_gemini_api_key fallback');
   assert(getGeminiKeysPool().length === 0, 'C2.3: Re-reading pool never resurrects deleted key');
+
+  // C2.4: Multi-key pool reload persistence (guards against MANAGED_LOCALSTORAGE_SECRET_KEYS mismatch)
+  const pk1 = addGeminiKey('AQ.Ab8_PrimaryKey_j0pA', 'Khóa chính (Mặc định)');
+  const pk2 = addGeminiKey('AIzaSy_BackupKey1_g0OQ');
+  const pk3 = addGeminiKey('AIzaSy_BackupKey2_TvHw');
+  updateGeminiKey(pk1.id, { status: 'active', model: 'gemini-3.5-flash-lite', latencyMs: 120 });
+  updateGeminiKey(pk2.id, { status: 'active', model: 'gemini-3.5-flash-lite', latencyMs: 180 });
+  updateGeminiKey(pk3.id, { status: 'active', model: 'gemini-3.5-flash-lite', latencyMs: 210 });
+  await flushPendingVaultWrites();
+
+  const rawPoolCiphertext = store.get('fm_gemini_api_keys_pool') || '';
+  assert(rawPoolCiphertext.startsWith(VAULT_V2_PREFIX), 'C2.4a: fm_gemini_api_keys_pool is encrypted with fmv2:');
+
+  // Simulate full browser reload: RAM cache cleared, localStorage + IndexedDB key preserved
+  __resetVaultMemoryForTests();
+  // Calling getGeminiKeysPool() BEFORE initVault() must NOT overwrite the sealed pool with legacyKey
+  const preInitPool = getGeminiKeysPool();
+  assert(preInitPool.length === 0, 'C2.4b: Pre-init getGeminiKeysPool returns empty without clobbering sealed pool');
+  assert(
+    store.get('fm_gemini_api_keys_pool') === rawPoolCiphertext,
+    'C2.4c: Sealed fm_gemini_api_keys_pool remains untouched before vault unlock'
+  );
+
+  await initVault({ isLockEnabled: false });
+  const reloadedPool = getGeminiKeysPool();
+  assert(reloadedPool.length === 3, 'C2.4d: All 3 Gemini API keys survive full page reload');
+  assert(
+    reloadedPool[0]?.key === 'AQ.Ab8_PrimaryKey_j0pA' &&
+      reloadedPool[1]?.key === 'AIzaSy_BackupKey1_g0OQ' &&
+      reloadedPool[2]?.key === 'AIzaSy_BackupKey2_TvHw' &&
+      reloadedPool.every((k) => k.status === 'active'),
+    'C2.4e: Reloaded API keys preserve exact keys, order, and active health statuses'
+  );
+
+  // C2.5: Multi-key pool survives PIN lock -> lock -> unlock cycle (re-encryption includes fm_gemini_api_keys_pool)
+  await enablePinVaultProtection('246810', 'pin', 100_000);
+  lockVault();
+  assert(getGeminiKeysPool().length === 0, 'C2.5a: Locked vault hides API key pool');
+  const unlockedOk = await unlockVaultWithSecret('246810');
+  assert(unlockedOk, 'C2.5b: PIN unlock succeeds');
+  const pinReloadedPool = getGeminiKeysPool();
+  assert(
+    pinReloadedPool.length === 3 &&
+      pinReloadedPool[1]?.key === 'AIzaSy_BackupKey1_g0OQ' &&
+      pinReloadedPool[2]?.key === 'AIzaSy_BackupKey2_TvHw',
+    'C2.5c: All 3 API keys survive PIN re-encryption, lock, and unlock'
+  );
+  await disablePinVaultProtection('246810');
+  saveGeminiKeysPool([]);
+  await flushPendingVaultWrites();
 
   // C3: Attachment download uses isolated temp blob URL (does not revoke cached preview URL)
   const createdUrls: string[] = [];

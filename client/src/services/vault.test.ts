@@ -8,6 +8,7 @@ import {
   unsealSecret,
   getCachedLocalSecret,
   setCachedLocalSecret,
+  removeCachedLocalSecret,
   flushPendingVaultWrites,
   migrateLegacySecrets,
   enablePinVaultProtection,
@@ -51,6 +52,10 @@ function makeLegacyV1Ciphertext(plaintext: string): string {
 function installMockLocalStorage() {
   const store = new Map<string, string>();
   (globalThis as any).localStorage = {
+    get length() {
+      return store.size;
+    },
+    key: (i: number) => Array.from(store.keys())[i] ?? null,
     getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
     setItem: (k: string, v: string) => store.set(k, String(v)),
     removeItem: (k: string) => store.delete(k),
@@ -189,6 +194,21 @@ async function runTests() {
   await enablePinVaultProtection('135790', 'pin', 100_000);
   assert(!(await disablePinVaultProtection('000000')), '9.1: Wrong PIN cannot disable lock');
   assert(await disablePinVaultProtection('135790'), '9.2: Correct PIN unwraps and restores device master key');
+
+  // 10. Rapid concurrent writes & delete-vs-write race protection + dynamic fmv2: hydration
+  void setCachedLocalSecret('fm_custom_secret_test', 'v1_stale');
+  void setCachedLocalSecret('fm_custom_secret_test', 'v2_latest');
+  void setCachedLocalSecret('fm_delete_race_test', 'should_not_resurrect');
+  removeCachedLocalSecret('fm_delete_race_test');
+  await flushPendingVaultWrites();
+
+  assert(!store.has('fm_delete_race_test'), '10.1: Pending async write cannot resurrect a removed key');
+  __resetVaultMemoryForTests();
+  await initVault({ isLockEnabled: false });
+  assert(
+    getCachedLocalSecret('fm_custom_secret_test') === 'v2_latest',
+    '10.2: Latest concurrent write wins and dynamically hydrates on reload'
+  );
 
   await wipeVaultKeys();
   __resetVaultMemoryForTests();

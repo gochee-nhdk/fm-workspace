@@ -270,9 +270,7 @@ export const useNoteStore = create<NoteStoreState>((set, get) => ({
 
   createNote: async (type: 'note' | 'checklist' = 'note', initialContent?: string) => {
     const isChecklist = type === 'checklist';
-    const defaultChecklist = isChecklist
-      ? (initialContent ?? '- [ ] Việc cần làm 1\n- [ ] Việc cần làm 2')
-      : '';
+    const defaultChecklist = isChecklist ? (initialContent ?? '') : '';
     const defaultContent = isChecklist ? '<p><br></p>' : (initialContent ?? '');
     const defaultTitle = isChecklist ? 'Danh sách việc mới' : 'Ghi chú mới';
 

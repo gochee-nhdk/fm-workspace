@@ -16,6 +16,7 @@ import {
   isVertexExpressKey,
   getGeminiGenerateContentEndpoints,
 } from './geminiModelRegistry';
+import { VAULT_UNLOCKED_EVENT } from './localSecretVault';
 
 export interface KeyProbeResult {
   success: boolean;
@@ -514,13 +515,21 @@ export function startApiKeyHealthMonitor(): () => void {
     }
   };
 
+  const handleVaultUnlocked = () => {
+    if (getGeminiKeysPool().length > 0) {
+      probeAllKeysRealtime({ onlyActive: true, onlyStale: true }).catch(() => {});
+    }
+  };
+
   document.addEventListener('visibilitychange', handleVisibility);
   window.addEventListener('online', handleOnline);
+  window.addEventListener(VAULT_UNLOCKED_EVENT, handleVaultUnlocked);
 
   return () => {
     window.clearTimeout(bootTimer);
     document.removeEventListener('visibilitychange', handleVisibility);
     window.removeEventListener('online', handleOnline);
+    window.removeEventListener(VAULT_UNLOCKED_EVENT, handleVaultUnlocked);
   };
 }
 

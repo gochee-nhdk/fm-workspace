@@ -1938,7 +1938,6 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
       const cleanName = originalName.replace(/\.[^/.]+$/, '') + '_edited.png';
 
       await onSave(res.dataUrl, cleanName, res.size);
-      toast.success('Đã lưu chỉnh sửa ảnh vào ghi chú!');
       onClose();
     } catch (err: any) {
       toast.error(err.message || 'Lỗi khi lưu ảnh');
