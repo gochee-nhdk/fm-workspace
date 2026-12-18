@@ -511,11 +511,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         const lines = (n.checklistContent || n.content || '')
           .replace(/<[^>]+>/g, '\n')
           .split('\n');
-        const total = lines.filter((l) => /^(?:-\s*)?\[([ xX])\]/.test(l)).length;
-        const done = lines.filter((l) => /^(?:-\s*)?\[[xX]\]/.test(l)).length;
-        const previewItems = lines
-          .map((l) => l.replace(/^(?:-\s*)?\[[ xX]\]\s*/, '').trim())
-          .filter(Boolean)
+        const checklistTasks = lines
+          .map((line) => line.match(/^(?:-\s*)?\[([ xX])\][ \t]?(.*)$/))
+          .filter((match): match is RegExpMatchArray => Boolean(match && match[2].trim()));
+        const total = checklistTasks.length;
+        const done = checklistTasks.filter((match) => match[1].toLowerCase() === 'x').length;
+        const previewItems = checklistTasks
+          .map((match) => match[2].trim())
           .slice(0, 2)
           .join(' • ');
         sub =

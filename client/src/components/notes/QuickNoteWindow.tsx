@@ -4566,7 +4566,9 @@ export const QuickNoteWindow: React.FC = () => {
                 <div className="flex items-center gap-2 whitespace-nowrap min-w-0">
                   {editorMode === 'checklist' ? (
                     <span className="font-medium text-[#86868b] dark:text-[#a1a1a6] truncate">
-                      {checklistCompleted}/{checklistTotal} việc hoàn thành ({checklistPercent}%)
+                      {checklistTotal > 0
+                        ? `${checklistCompleted}/${checklistTotal} việc hoàn thành (${checklistPercent}%)`
+                        : 'Chưa có việc nào'}
                     </span>
                   ) : (
                     <span className="font-medium text-[#86868b] dark:text-[#a1a1a6] truncate">
