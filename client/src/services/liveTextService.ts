@@ -75,6 +75,7 @@ const MIN_MULTI_CHAR_WORD_CONFIDENCE = 14;
 const MIN_LINE_CONFIDENCE = 18;
 const MIN_SINGLE_CHAR_CONFIDENCE = 50;
 const ALNUM_REGEX = /[\p{L}\p{N}]/u;
+const MASKED_DOTS_ONLY_REGEX = /^[•●*·.]{2,}$/;
 const ALNUM_GLOBAL_REGEX = /[\p{L}\p{N}]/gu;
 
 const SELF_HOSTED_WORKER_PATH = '/ocr/worker.min.js';
@@ -1090,7 +1091,7 @@ async function tryNativeTextDetector(
     for (const item of detected) {
       const text = (item?.rawValue || '').replace(/\s+/g, ' ').trim();
       const box = item?.boundingBox;
-      if (!text || !box || box.width <= 0 || box.height <= 0) continue;
+      if (!text || MASKED_DOTS_ONLY_REGEX.test(text) || !box || box.width <= 0 || box.height <= 0) continue;
       if (!ALNUM_REGEX.test(text)) continue;
 
       const x0 = clamp01(Math.max(0, box.x - pad) / normWidth);

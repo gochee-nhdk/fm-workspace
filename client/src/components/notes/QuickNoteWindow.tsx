@@ -58,13 +58,30 @@ import {
 } from '@/services/noteImageService';
 import { SnippingToolOverlay } from '@/components/notes/SnippingToolOverlay';
 import { LiveTextOverlay, type LiveTextStatus } from '@/components/notes/LiveTextOverlay';
-import { SFListBulletClipboard, SFMessage } from 'sf-symbols-lib';
+import {
+  SFListBulletClipboard,
+  SFMessage,
+  SFCalendar,
+  SFFlag,
+  SFMoon,
+  SFPerson2,
+  SFSunMax,
+  SFSunrise,
+  SFTag,
+  SFCart,
+  SFArrowLeftArrowRight,
+} from 'sf-symbols-lib';
 import { WritingToolDraftPanel } from './quick-note/WritingToolDraftPanel';
 import { FilePreviewLightbox } from './quick-note/FilePreviewLightbox';
 import {
-  QUICK_NOTE_TEMPLATES,
   formatNoteForZaloMessage,
+  getTemplatesForMode,
+  loadCustomNoteTemplates,
+  saveCustomNoteTemplate,
+  deleteCustomNoteTemplate,
   type QuickNoteTemplate,
+  type QuickNoteTemplateIcon,
+  type ZaloMessageStyle,
 } from './quick-note/noteTemplates';
 
 const ImageEditorModal = React.lazy(() =>
@@ -145,9 +162,27 @@ export const QuickNoteWindow: React.FC = () => {
   const [typeFilter, setTypeFilter] = useState<'all' | 'note' | 'checklist'>('all');
   const [copied, setCopied] = useState(false);
   const [copiedZalo, setCopiedZalo] = useState(false);
+  const [showZaloMenu, setShowZaloMenu] = useState(false);
+  const zaloMenuPresence = useAnimatedPresence(showZaloMenu, 180);
   const [showTemplatesMenu, setShowTemplatesMenu] = useState(false);
   const templatesPresence = useAnimatedPresence(showTemplatesMenu, 180);
   const templatesMenuRef = useRef<HTMLDivElement>(null);
+  const [customTemplates, setCustomTemplates] = useState<QuickNoteTemplate[]>(() => loadCustomNoteTemplates());
+  const [showCustomTemplateModal, setShowCustomTemplateModal] = useState(false);
+  const [templateDraft, setTemplateDraft] = useState<{
+    id?: string;
+    name: string;
+    subtitle: string;
+    noteType: 'note' | 'checklist';
+    title: string;
+    bodyText: string;
+  }>({
+    name: '',
+    subtitle: '',
+    noteType: 'note',
+    title: '',
+    bodyText: '',
+  });
   const [editorMode, setEditorMode] = useState<'text' | 'checklist'>('text');
 
   // Main reminder modal state
@@ -252,16 +287,20 @@ export const QuickNoteWindow: React.FC = () => {
     return () => document.removeEventListener('mousedown', handleOutsideClick);
   }, [showCompactAiMenu]);
 
-  // Auto-close Note Templates popover when clicking outside or pressing Escape
+  // Auto-close Note Templates & Zalo Copy popovers when clicking outside or pressing Escape
   useEffect(() => {
-    if (!showTemplatesMenu) return;
+    if (!showTemplatesMenu && !showZaloMenu) return;
     const handleOutsideClick = (e: MouseEvent) => {
       if (templatesMenuRef.current && !templatesMenuRef.current.contains(e.target as Node)) {
         setShowTemplatesMenu(false);
+        setShowZaloMenu(false);
       }
     };
     const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setShowTemplatesMenu(false);
+      if (e.key === 'Escape') {
+        setShowTemplatesMenu(false);
+        setShowZaloMenu(false);
+      }
     };
     document.addEventListener('mousedown', handleOutsideClick);
     window.addEventListener('keydown', handleEsc);
@@ -269,7 +308,7 @@ export const QuickNoteWindow: React.FC = () => {
       document.removeEventListener('mousedown', handleOutsideClick);
       window.removeEventListener('keydown', handleEsc);
     };
-  }, [showTemplatesMenu]);
+  }, [showTemplatesMenu, showZaloMenu]);
 
   const handleToggleCompactMode = () => {
     if (!isCompactWindow) {
@@ -556,6 +595,13 @@ export const QuickNoteWindow: React.FC = () => {
     fullText: '',
     lineCount: 0,
   });
+  const [showOcrPanel, setShowOcrPanel] = useState(false);
+  const ocrPanelPresence = useAnimatedPresence(showOcrPanel, 180);
+  const [ocrDraftText, setOcrDraftText] = useState('');
+
+  useEffect(() => {
+    setOcrDraftText(liveTextStatus.fullText || '');
+  }, [liveTextStatus.fullText]);
   const lightboxPanStartRef = useRef<{ startX: number; startY: number; originX: number; originY: number } | null>(null);
   const [snippingSnapshot, setSnippingSnapshot] = useState<string | null>(null);
   const [filePreviewModal, setFilePreviewModal] = useState<{
@@ -3628,12 +3674,16 @@ export const QuickNoteWindow: React.FC = () => {
     }
   };
 
-  // 1-Click Copy Clean Message for Zalo / Email
-  const handleCopyZaloMessage = async () => {
+  // Pro Zalo Message Copy (supports 'work' standard & 'compact' styles, with To-do progress & reminder times)
+  const handleCopyZaloMessage = async (style: ZaloMessageStyle = 'work') => {
     if (!activeNote) return;
-    const title = localTitle.trim() || activeNote.title || 'Ghi chú';
+    setShowZaloMenu(false);
+    const title = localTitle.trim() || activeNote.title || (editorMode === 'checklist' ? 'Danh sách công việc' : 'Ghi chú');
     const rawContent = editorMode === 'checklist' ? localChecklist : localContent;
-    const cleanText = formatNoteForZaloMessage(title, rawContent, editorMode === 'checklist');
+    const cleanText = formatNoteForZaloMessage(title, rawContent, editorMode === 'checklist', {
+      style,
+      taskReminders: activeNote.taskReminders,
+    });
     if (!cleanText.trim()) {
       toast.error('Ghi chú chưa có nội dung để sao chép.');
       return;
@@ -3641,18 +3691,146 @@ export const QuickNoteWindow: React.FC = () => {
     try {
       await navigator.clipboard.writeText(cleanText);
       setCopiedZalo(true);
-      toast.success('Đã sao chép tin nhắn chuẩn Zalo / Email!', { id: 'note-copied-zalo' });
+      toast.success(
+        style === 'work'
+          ? 'Đã chép tin nhắn chuẩn Zalo công việc!'
+          : 'Đã chép bản tin nhắn gọn nhanh!',
+        { id: 'note-copied-zalo' }
+      );
       setTimeout(() => setCopiedZalo(false), 2000);
     } catch {
       toast.error('Trình duyệt từ chối quyền sao chép nội dung.', { id: 'note-copied-zalo' });
     }
   };
 
-  // Apply built-in work template
-  const handleApplyTemplate = (template: QuickNoteTemplate) => {
-    if (!activeNote) return;
-    setShowTemplatesMenu(false);
+  // Render SF Symbol icon for template row
+  const renderTemplateIcon = (icon: QuickNoteTemplateIcon, color: QuickNoteTemplate['color']) => {
+    const colorClass =
+      color === 'amber'
+        ? 'bg-amber-500/12 text-amber-600 dark:text-amber-400'
+        : color === 'emerald'
+        ? 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400'
+        : color === 'purple'
+        ? 'bg-purple-500/12 text-purple-600 dark:text-purple-400'
+        : color === 'rose'
+        ? 'bg-rose-500/12 text-rose-600 dark:text-rose-400'
+        : 'bg-[#0071e3]/12 text-[#0071e3] dark:text-[#2997ff]';
+    const IconEl =
+      icon === 'calendar' ? (
+        <SFCalendar size={13.5} />
+      ) : icon === 'transfer' ? (
+        <SFArrowLeftArrowRight size={13.5} />
+      ) : icon === 'cart' ? (
+        <SFCart size={13.5} />
+      ) : icon === 'tag' ? (
+        <SFTag size={13.5} />
+      ) : icon === 'sparkles' ? (
+        <SFSparkles size={13.5} />
+      ) : icon === 'meeting' ? (
+        <SFPerson2 size={13.5} />
+      ) : icon === 'sunrise' ? (
+        <SFSunrise size={13.5} />
+      ) : icon === 'checklist' ? (
+        <SFCheckmarkSquare size={13.5} />
+      ) : icon === 'flag' ? (
+        <SFFlag size={13.5} />
+      ) : (
+        <SFDocument size={13.5} />
+      );
+    return (
+      <span className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${colorClass}`}>
+        {IconEl}
+      </span>
+    );
+  };
 
+  // Data-safe template application:
+  // - NEVER mutates activeNote.noteType or deletes taskReminders
+  // - In 'smart' mode: fills in place ONLY if current same-type page is empty & has no reminders;
+  //   otherwise creates a brand-new Note/To-do so existing content & reminders are 100% preserved.
+  // - In 'append' mode: safely appends template blocks to the bottom of the current same-type page.
+  const handleApplyTemplate = async (
+    template: QuickNoteTemplate,
+    strategy: 'smart' | 'append' = 'smart'
+  ) => {
+    setShowTemplatesMenu(false);
+    const tplType: 'note' | 'checklist' = template.noteType === 'checklist' ? 'checklist' : 'note';
+    const activeType: 'note' | 'checklist' =
+      activeNote?.noteType === 'checklist' || editorMode === 'checklist' ? 'checklist' : 'note';
+
+    const hasReminders = Boolean(activeNote?.taskReminders && activeNote.taskReminders.length > 0);
+    const hasExistingChecklist =
+      localChecklist
+        .split('\n')
+        .map((l) => l.replace(/^(?:-\s*)?\[[ xX]?\]\s*/, '').trim())
+        .filter(Boolean).length > 0;
+    const hasExistingNoteText = extractPlainText(localContent).trim().length > 0;
+    const hasExistingContent =
+      activeType === 'checklist' ? hasExistingChecklist || hasReminders : hasExistingNoteText;
+
+    // Append mode (only allowed when activeNote matches template type)
+    if (strategy === 'append' && activeNote && activeType === tplType) {
+      if (tplType === 'checklist') {
+        const tplChecklist = (template.checklistContent || '').trim();
+        const existing = localChecklist.trim();
+        const nextChecklist = existing ? `${existing}\n${tplChecklist}` : tplChecklist;
+        setLocalChecklist(nextChecklist);
+        localChecklistRef.current = nextChecklist;
+        updateNote(activeNote.id, { checklistContent: nextChecklist });
+        toast.success(`Đã nối thêm mẫu "${template.name}" vào cuối danh sách`, { id: 'note-template' });
+        return;
+      }
+
+      const safeTemplateHtml = sanitizeNoteHTML(template.contentHtml);
+      const nextHtml = hasExistingNoteText
+        ? `${localContent}<p><br></p>${safeTemplateHtml}`
+        : safeTemplateHtml;
+      setLocalContent(nextHtml);
+      localContentRef.current = nextHtml;
+      if (editorRef.current) {
+        editorRef.current.innerHTML = nextHtml;
+      }
+      updateNote(activeNote.id, { content: nextHtml });
+      toast.success(`Đã nối thêm mẫu "${template.name}" vào cuối ghi chú`, { id: 'note-template' });
+      return;
+    }
+
+    // Smart mode: if no activeNote, or type mismatch, or activeNote already has content/reminders -> create a NEW page
+    if (!activeNote || activeType !== tplType || hasExistingContent) {
+      const initialPayload =
+        tplType === 'checklist'
+          ? template.checklistContent || '- [ ] '
+          : sanitizeNoteHTML(template.contentHtml);
+      const created = await createNote(tplType, initialPayload);
+      setEditorMode(tplType === 'checklist' ? 'checklist' : 'text');
+      setLocalTitle(template.title);
+      localTitleRef.current = template.title;
+      if (tplType === 'checklist') {
+        setLocalChecklist(initialPayload);
+        localChecklistRef.current = initialPayload;
+        updateNote(created.id, {
+          title: template.title,
+          checklistContent: initialPayload,
+        });
+      } else {
+        setLocalContent(initialPayload);
+        localContentRef.current = initialPayload;
+        if (editorRef.current) {
+          editorRef.current.innerHTML = initialPayload;
+        }
+        updateNote(created.id, {
+          title: template.title,
+          content: initialPayload,
+        });
+      }
+      toast.success(
+        `Đã tạo ${tplType === 'checklist' ? 'To-do' : 'ghi chú'} mới từ mẫu "${template.name}" (dữ liệu cũ vẫn nguyên vẹn)`,
+        { id: 'note-template' }
+      );
+      return;
+    }
+
+    // Active page is same type & completely empty (no content, no reminders): fill cleanly in place
     const currentTitle = localTitle.trim();
     const shouldReplaceTitle =
       !currentTitle ||
@@ -3660,44 +3838,161 @@ export const QuickNoteWindow: React.FC = () => {
       currentTitle === 'Danh sách việc mới';
     const nextTitle = shouldReplaceTitle ? template.title : localTitle;
 
-    if (template.isChecklist) {
-      setEditorMode('checklist');
-      const tplChecklist = template.checklistContent || '';
-      const existing = localChecklist.trim();
-      const nextChecklist = existing ? `${existing}\n${tplChecklist}` : tplChecklist;
+    if (tplType === 'checklist') {
+      const tplChecklist = template.checklistContent || '- [ ] ';
       setLocalTitle(nextTitle);
       localTitleRef.current = nextTitle;
-      setLocalChecklist(nextChecklist);
-      localChecklistRef.current = nextChecklist;
+      setLocalChecklist(tplChecklist);
+      localChecklistRef.current = tplChecklist;
       updateNote(activeNote.id, {
         title: nextTitle,
-        noteType: 'checklist',
-        checklistContent: nextChecklist,
-      } as any);
+        checklistContent: tplChecklist,
+      });
       toast.success(`Đã áp dụng mẫu "${template.name}"`, { id: 'note-template' });
       return;
     }
 
-    setEditorMode('text');
     const safeTemplateHtml = sanitizeNoteHTML(template.contentHtml);
-    const hasExistingText = extractPlainText(localContent).trim().length > 0;
-    const nextHtml = hasExistingText
-      ? `${localContent}<p><br></p>${safeTemplateHtml}`
-      : safeTemplateHtml;
-
     setLocalTitle(nextTitle);
     localTitleRef.current = nextTitle;
-    setLocalContent(nextHtml);
-    localContentRef.current = nextHtml;
+    setLocalContent(safeTemplateHtml);
+    localContentRef.current = safeTemplateHtml;
     if (editorRef.current) {
-      editorRef.current.innerHTML = nextHtml;
+      editorRef.current.innerHTML = safeTemplateHtml;
     }
     updateNote(activeNote.id, {
       title: nextTitle,
-      noteType: 'note',
-      content: nextHtml,
+      content: safeTemplateHtml,
     });
     toast.success(`Đã áp dụng mẫu "${template.name}"`, { id: 'note-template' });
+  };
+
+  // Custom Template CRUD handlers
+  const handleOpenSaveCurrentAsTemplate = () => {
+    setShowTemplatesMenu(false);
+    const currentType: 'note' | 'checklist' = editorMode === 'checklist' ? 'checklist' : 'note';
+    const currentTitle = localTitle.trim() || (currentType === 'checklist' ? 'Mẫu To-do của tôi' : 'Mẫu ghi chú của tôi');
+    const bodyText =
+      currentType === 'checklist'
+        ? localChecklist
+            .split('\n')
+            .map((l) => l.replace(/^(?:-\s*)?\[[ xX]?\]\s*/, '').trim())
+            .filter(Boolean)
+            .join('\n')
+        : extractPlainText(localContent).trim();
+    setTemplateDraft({
+      name: currentTitle,
+      subtitle: currentType === 'checklist' ? 'Mẫu danh sách việc tự tạo' : 'Mẫu ghi chú tự tạo',
+      noteType: currentType,
+      title: currentTitle,
+      bodyText,
+    });
+    setShowCustomTemplateModal(true);
+  };
+
+  const handleOpenNewCustomTemplate = () => {
+    setShowTemplatesMenu(false);
+    const currentType: 'note' | 'checklist' = editorMode === 'checklist' ? 'checklist' : 'note';
+    setTemplateDraft({
+      name: '',
+      subtitle: '',
+      noteType: currentType,
+      title: '',
+      bodyText: '',
+    });
+    setShowCustomTemplateModal(true);
+  };
+
+  const handleSaveTemplateDraft = () => {
+    const cleanName = templateDraft.name.trim();
+    const cleanBody = templateDraft.bodyText.trim();
+    if (!cleanName) {
+      toast.error('Vui lòng nhập tên mẫu.');
+      return;
+    }
+    if (!cleanBody) {
+      toast.error('Vui lòng nhập nội dung mẫu.');
+      return;
+    }
+    const cleanTitle = templateDraft.title.trim() || cleanName;
+    const cleanSubtitle =
+      templateDraft.subtitle.trim() ||
+      (templateDraft.noteType === 'checklist' ? 'Mẫu To-do tùy chỉnh' : 'Mẫu ghi chú tùy chỉnh');
+
+    const checklistContent =
+      templateDraft.noteType === 'checklist'
+        ? cleanBody
+            .split('\n')
+            .map((l) => l.replace(/^(?:-\s*)?\[[ xX]?\]\s*/, '').trim())
+            .filter(Boolean)
+            .map((l) => `- [ ] ${l}`)
+            .join('\n')
+        : undefined;
+
+    const contentHtml =
+      templateDraft.noteType === 'note'
+        ? sanitizeNoteHTML(cleanBody.split('\n').map((line) => line.trim() ? `<p>${line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</p>` : '<p><br></p>').join(''))
+        : '';
+
+    const updated = saveCustomNoteTemplate({
+      id: templateDraft.id,
+      name: cleanName,
+      subtitle: cleanSubtitle,
+      icon: templateDraft.noteType === 'checklist' ? 'checklist' : 'custom',
+      color: templateDraft.noteType === 'checklist' ? 'emerald' : 'blue',
+      noteType: templateDraft.noteType,
+      title: cleanTitle,
+      contentHtml,
+      checklistContent,
+    });
+    setCustomTemplates(updated);
+    setShowCustomTemplateModal(false);
+    toast.success(`Đã lưu mẫu "${cleanName}"!`, { id: 'custom-template-saved' });
+  };
+
+  const handleDeleteCustomTemplate = (tpl: QuickNoteTemplate, e: React.MouseEvent) => {
+    e.stopPropagation();
+    const updated = deleteCustomNoteTemplate(tpl.id);
+    setCustomTemplates(updated);
+    toast.success(`Đã xóa mẫu "${tpl.name}"`, { id: 'custom-template-deleted' });
+  };
+
+  // Insert OCR extracted text into active Note or To-do
+  const handleInsertOcrIntoActiveNote = () => {
+    if (!activeNote) return;
+    const textToInsert = (ocrDraftText || liveTextStatus.fullText || '').trim();
+    if (!textToInsert) {
+      toast.error('Chưa có nội dung chữ để chèn.');
+      return;
+    }
+    if (editorMode === 'checklist' || activeNote.noteType === 'checklist') {
+      const newLines = textToInsert
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .map((l) => `- [ ] ${l}`)
+        .join('\n');
+      const existing = localChecklist.trim();
+      const nextChecklist = existing ? `${existing}\n${newLines}` : newLines;
+      setLocalChecklist(nextChecklist);
+      localChecklistRef.current = nextChecklist;
+      updateNote(activeNote.id, { checklistContent: nextChecklist });
+      toast.success('Đã chèn nội dung vào danh sách To-do!', { id: 'ocr-insert-note' });
+    } else {
+      const blocksHtml = sanitizeNoteHTML(textToInsert.split('\n').map((line) => line.trim() ? `<p>${line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</p>` : '<p><br></p>').join(''));
+      const hasExisting = extractPlainText(localContent).trim().length > 0;
+      const nextHtml = hasExisting ? `${localContent}<p><br></p>${blocksHtml}` : blocksHtml;
+      setLocalContent(nextHtml);
+      localContentRef.current = nextHtml;
+      if (editorRef.current) {
+        editorRef.current.innerHTML = nextHtml;
+      }
+      updateNote(activeNote.id, { content: nextHtml });
+      toast.success('Đã chèn nội dung trích xuất vào ghi chú!', { id: 'ocr-insert-note' });
+    }
+    setShowOcrPanel(false);
+    setLightboxImage(null);
+    handleResetLightboxZoom();
   };
 
   // ──────── Individual Task Reminder Handlers ────────
@@ -5769,60 +6064,128 @@ export const QuickNoteWindow: React.FC = () => {
                 <div className="inline-flex items-center gap-1 p-0.5 rounded-full bg-black/[0.04] dark:bg-white/[0.06] border border-black/[0.05] dark:border-white/[0.08] shrink-0 shadow-2xs relative" ref={templatesMenuRef}>
                   <button
                     type="button"
-                    onClick={() => setShowTemplatesMenu((prev) => !prev)}
+                    onClick={() => {
+                      setShowZaloMenu(false);
+                      setShowTemplatesMenu((prev) => !prev);
+                    }}
                     className={`h-8 px-2.5 rounded-full inline-flex items-center gap-1.5 text-[11.5px] font-semibold transition-[transform,opacity,background-color,color,box-shadow] duration-150 ease-spring touch-manipulation cursor-pointer active:scale-95 ${
                       showTemplatesMenu
                         ? 'bg-[#0071e3]/15 text-[#0066cc] dark:text-[#2997ff]'
                         : 'text-[#555558] dark:text-[#d1d1d6] hover:text-[#1d1d1f] dark:hover:text-white hover:bg-white dark:hover:bg-[#2c2c2e] hover:shadow-xs'
                     }`}
-                    title="Chèn nhanh mẫu ghi chú công việc (Báo date, Điều chuyển, Checklist...)"
-                    aria-label="Mẫu ghi chú nhanh"
+                    title={editorMode === 'checklist' ? 'Chọn mẫu To-do công việc hoặc tự tạo mẫu' : 'Chọn mẫu ghi chú công việc hoặc tự tạo mẫu'}
+                    aria-label="Mẫu ghi chú và To-do"
                     aria-expanded={showTemplatesMenu}
                   >
                     <SFListBulletClipboard size={13.5} className="text-[#0066cc] dark:text-[#2997ff]" />
                     <span className="hidden sm:inline">Mẫu</span>
                   </button>
 
-                  {templatesPresence.shouldRender && (
-                    <div className={`absolute right-0 bottom-full mb-2 w-72 max-w-[calc(100vw-2rem)] rounded-2xl bg-white/96 dark:bg-[#1c1c24]/96 backdrop-blur-xl border border-black/10 dark:border-white/15 p-1.5 shadow-[0_20px_48px_-6px_rgba(0,0,0,0.28),0_6px_16px_rgba(0,0,0,0.1)] z-[10020] ${templatesPresence.isExiting ? 'apple-popover-close-br pointer-events-none' : 'apple-popover-br'}`}>
-                      <div className="px-2.5 py-1.5 text-[11px] font-bold uppercase tracking-wider text-[#6e6e73] dark:text-[#98989f]">
-                        Mẫu ghi chú nhanh
-                      </div>
-                      <div className="space-y-0.5">
-                        {QUICK_NOTE_TEMPLATES.map((tpl) => (
-                          <button
-                            key={tpl.id}
-                            type="button"
-                            onClick={() => handleApplyTemplate(tpl)}
-                            className="w-full text-left px-2.5 py-2 rounded-xl hover:bg-[#0071e3]/10 dark:hover:bg-[#2997ff]/15 transition-colors cursor-pointer group/tpl"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-[12.5px] font-semibold text-[#1d1d1f] dark:text-white group-hover/tpl:text-[#0066cc] dark:group-hover/tpl:text-[#4da6ff]">
-                                {tpl.name}
-                              </span>
-                              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-black/[0.05] dark:bg-white/10 text-[#6e6e73] dark:text-[#a1a1a6] font-medium shrink-0">
-                                {tpl.isChecklist ? 'To-do' : 'Ghi chú'}
-                              </span>
+                  {templatesPresence.shouldRender && (() => {
+                    const currentModeType: 'note' | 'checklist' = editorMode === 'checklist' ? 'checklist' : 'note';
+                    const modeTemplates = getTemplatesForMode(currentModeType, customTemplates);
+                    return (
+                      <div
+                        data-testid="templates-popover"
+                        className={`absolute right-0 bottom-full mb-2 w-[312px] max-w-[calc(100vw-2rem)] rounded-[20px] bg-white/96 dark:bg-[#1c1c24]/96 backdrop-blur-2xl border border-black/[0.08] dark:border-white/14 p-1.5 shadow-[0_22px_50px_-8px_rgba(0,0,0,0.24),0_4px_14px_rgba(0,0,0,0.08)] z-[10020] ${templatesPresence.isExiting ? 'apple-popover-close-br pointer-events-none' : 'apple-popover-br'}`}
+                      >
+                        <div className="max-h-[292px] overflow-y-auto space-y-0.5 pr-0.5">
+                          {modeTemplates.map((tpl) => (
+                            <div
+                              key={tpl.id}
+                              className="group/tpl flex items-center gap-1 rounded-[13px] hover:bg-[#0071e3]/[0.08] dark:hover:bg-[#2997ff]/14 transition-colors pr-1"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => void handleApplyTemplate(tpl, 'smart')}
+                                className="flex-1 min-w-0 flex items-center gap-2.5 text-left px-2 py-2 cursor-pointer"
+                                title={`Tạo ${currentModeType === 'checklist' ? 'To-do' : 'ghi chú'} mới từ mẫu "${tpl.name}" (không làm mất dữ liệu hiện tại)`}
+                              >
+                                {renderTemplateIcon(tpl.icon, tpl.color)}
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="text-[12.5px] font-semibold text-[#1d1d1f] dark:text-white group-hover/tpl:text-[#0066cc] dark:group-hover/tpl:text-[#4da6ff] truncate">
+                                      {tpl.name}
+                                    </span>
+                                    {tpl.isCustom && (
+                                      <span className="text-[9.5px] px-1.5 py-0.5 rounded-full bg-[#0071e3]/10 text-[#0066cc] dark:text-[#64d2ff] font-semibold shrink-0">
+                                        Của tôi
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="text-[11px] text-[#6e6e73] dark:text-[#98989f] truncate mt-0.5">
+                                    {tpl.subtitle}
+                                  </p>
+                                </div>
+                              </button>
+
+                              <div className="flex items-center gap-0.5 shrink-0 opacity-75 group-hover/tpl:opacity-100 transition-opacity">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void handleApplyTemplate(tpl, 'append');
+                                  }}
+                                  className="w-6 h-6 rounded-full flex items-center justify-center text-[#6e6e73] dark:text-[#a1a1a6] hover:text-[#0066cc] dark:hover:text-[#4da6ff] hover:bg-white/90 dark:hover:bg-white/10 transition-colors cursor-pointer"
+                                  title="Chèn nối tiếp vào cuối trang hiện tại (giữ nguyên dữ liệu cũ)"
+                                  aria-label={`Chèn nối tiếp mẫu ${tpl.name}`}
+                                >
+                                  <SFPlus size={11.5} />
+                                </button>
+                                {tpl.isCustom && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => handleDeleteCustomTemplate(tpl, e)}
+                                    className="w-6 h-6 rounded-full flex items-center justify-center text-[#86868b] hover:text-rose-500 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                                    title="Xóa mẫu tùy chỉnh này"
+                                    aria-label={`Xóa mẫu ${tpl.name}`}
+                                  >
+                                    <SFTrash size={11} />
+                                  </button>
+                                )}
+                              </div>
                             </div>
-                            <p className="text-[11px] text-[#6e6e73] dark:text-[#98989f] mt-0.5 line-clamp-1">
-                              {tpl.subtitle}
-                            </p>
+                          ))}
+                        </div>
+
+                        <div className="mt-1.5 pt-1.5 border-t border-black/[0.06] dark:border-white/10 grid grid-cols-2 gap-1">
+                          <button
+                            type="button"
+                            onClick={handleOpenSaveCurrentAsTemplate}
+                            className="h-8 px-2.5 rounded-[11px] inline-flex items-center justify-center gap-1.5 text-[11.5px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
+                          >
+                            <SFDocumentOnDocument size={12} className="text-[#0071e3] dark:text-[#2997ff]" />
+                            <span>Lưu làm mẫu</span>
                           </button>
-                        ))}
+                          <button
+                            type="button"
+                            onClick={handleOpenNewCustomTemplate}
+                            className="h-8 px-2.5 rounded-[11px] inline-flex items-center justify-center gap-1.5 text-[11.5px] font-semibold text-[#0066cc] dark:text-[#4da6ff] bg-[#0071e3]/[0.08] hover:bg-[#0071e3]/[0.15] transition-colors cursor-pointer"
+                          >
+                            <SFPlus size={11.5} />
+                            <span>Tạo mẫu mới</span>
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  )}
+                    );
+                  })()}
 
                   <button
                     type="button"
-                    onClick={handleCopyZaloMessage}
+                    onClick={() => {
+                      setShowTemplatesMenu(false);
+                      setShowZaloMenu((prev) => !prev);
+                    }}
                     className={`w-8 h-8 rounded-full flex items-center justify-center transition-[transform,opacity,background-color,color,box-shadow] duration-150 ease-spring touch-manipulation cursor-pointer hover:scale-105 active:scale-90 ${
                       copiedZalo
                         ? 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 shadow-xs scale-105'
+                        : showZaloMenu
+                        ? 'bg-[#0071e3]/15 text-[#0066cc] dark:text-[#2997ff]'
                         : 'text-[#0066cc] dark:text-[#2997ff] hover:bg-white dark:hover:bg-[#2c2c2e] hover:shadow-xs'
                     }`}
-                    title={copiedZalo ? 'Đã sao chép tin nhắn chuẩn Zalo!' : 'Sao chép tin nhắn sạch gửi Zalo / Email'}
+                    title={copiedZalo ? 'Đã sao chép tin nhắn chuẩn Zalo!' : 'Sao chép tin nhắn chuẩn Zalo công việc'}
                     aria-label="Sao chép tin nhắn chuẩn Zalo"
+                    aria-expanded={showZaloMenu}
                   >
                     {copiedZalo ? (
                       <SFCheckmark size={14.5} className="text-[#34c759]" />
@@ -5830,6 +6193,43 @@ export const QuickNoteWindow: React.FC = () => {
                       <SFMessage size={14.5} />
                     )}
                   </button>
+
+                  {zaloMenuPresence.shouldRender && (
+                    <div
+                      data-testid="zalo-copy-popover"
+                      className={`absolute right-0 bottom-full mb-2 w-64 max-w-[calc(100vw-2rem)] rounded-[18px] bg-white/96 dark:bg-[#1c1c24]/96 backdrop-blur-2xl border border-black/[0.08] dark:border-white/14 p-1.5 shadow-[0_20px_48px_-8px_rgba(0,0,0,0.24),0_4px_12px_rgba(0,0,0,0.08)] z-[10020] ${zaloMenuPresence.isExiting ? 'apple-popover-close-br pointer-events-none' : 'apple-popover-br'}`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyZaloMessage('work')}
+                        className="w-full text-left px-2.5 py-2 rounded-[12px] hover:bg-[#0071e3]/[0.08] dark:hover:bg-[#2997ff]/15 transition-colors cursor-pointer group/zalo"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[12.5px] font-semibold text-[#1d1d1f] dark:text-white group-hover/zalo:text-[#0066cc] dark:group-hover/zalo:text-[#4da6ff]">
+                            Tin nhắn Zalo công việc
+                          </span>
+                          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-[#0071e3]/12 text-[#0066cc] dark:text-[#4da6ff]">
+                            Chuẩn
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-[#6e6e73] dark:text-[#98989f] mt-0.5">
+                          Có tiêu đề ngày, tiến độ, giờ hẹn &amp; lời kết lịch sự
+                        </p>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyZaloMessage('compact')}
+                        className="w-full text-left px-2.5 py-2 rounded-[12px] hover:bg-black/[0.04] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
+                      >
+                        <div className="text-[12.5px] font-semibold text-[#1d1d1f] dark:text-white">
+                          Bản gọn nhanh
+                        </div>
+                        <p className="text-[11px] text-[#6e6e73] dark:text-[#98989f] mt-0.5">
+                          Chỉ tiêu đề &amp; nội dung sạch, dán gửi ngay
+                        </p>
+                      </button>
+                    </div>
+                  )}
 
                   <button
                     type="button"
@@ -6176,171 +6576,331 @@ export const QuickNoteWindow: React.FC = () => {
         )}
       </AppleLiquidDialog>
 
-      {/* ─────────────────── Dedicated Apple Liquid Glass To-do Item Reminder Modal ─────────────────── */}
+      {/* ─────────────────── Dedicated Apple HIG To-do Item Reminder Modal ─────────────────── */}
       <AppleLiquidDialog
         isOpen={Boolean(todoReminderTarget)}
         onClose={() => setTodoReminderTarget(null)}
         zIndex={10006}
-        title="Hẹn giờ việc cần làm"
+        title="Hẹn giờ nhắc việc"
         overlayClassName="p-4"
-        contentClassName="w-full max-w-[380px] flex flex-col bg-white/95 dark:bg-[#1c1c24]/95 backdrop-blur-2xl rounded-[26px] border border-white/60 dark:border-white/12 shadow-[0_24px_60px_rgba(0,0,0,0.16),0_2px_8px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.8)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.7),0_2px_8px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,255,255,0.1)] overflow-hidden text-left"
+        contentClassName="w-full max-w-[392px] flex flex-col bg-white/95 dark:bg-[#1c1c24]/95 backdrop-blur-2xl rounded-[26px] border border-white/60 dark:border-white/12 shadow-[0_24px_60px_rgba(0,0,0,0.16),0_2px_8px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.8)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.7),0_2px_8px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,255,255,0.1)] overflow-hidden text-left"
       >
-        {todoReminderTarget && (
-          <>
-            {/* Header */}
-            <div className="p-4 sm:px-5 border-b border-black/[0.06] dark:border-white/10 flex items-center justify-between shrink-0 bg-black/[0.01] dark:bg-white/[0.02]">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-8 h-8 rounded-xl bg-gradient-to-b from-[#0071e3]/20 to-[#0071e3]/10 text-[#0071e3] dark:text-[#2997ff] flex items-center justify-center border border-[#0071e3]/20 shadow-2xs shrink-0">
-                  <SFCheckmarkSquare size={16} />
-                </div>
-                <div className="min-w-0">
-                  <h4 className="font-semibold text-[14.5px] text-[#1d1d1f] dark:text-white leading-tight truncate">
-                    Hẹn Giờ Nhắc Việc
-                  </h4>
-                  <p className="text-[11.5px] text-[#6e6e73] dark:text-[#a1a1a6] truncate mt-0.5 max-w-[240px]">
-                    To-do: {todoReminderTarget.taskText || 'Việc cần làm'}
-                  </p>
-                </div>
-              </div>
-              <CloseButton
-                onClick={() => setTodoReminderTarget(null)}
-                size="sm"
-              />
-            </div>
+        {todoReminderTarget && (() => {
+          const buildEvening = () => {
+            const d = new Date();
+            d.setHours(18, 0, 0, 0);
+            if (d.getTime() <= Date.now()) d.setHours(21, 0, 0, 0);
+            return toDatetimeLocal(d);
+          };
+          const buildTomorrowMorning = () => {
+            const d = new Date();
+            d.setDate(d.getDate() + 1);
+            d.setHours(9, 0, 0, 0);
+            return toDatetimeLocal(d);
+          };
+          const buildTomorrowAfternoon = () => {
+            const d = new Date();
+            d.setDate(d.getDate() + 1);
+            d.setHours(14, 0, 0, 0);
+            return toDatetimeLocal(d);
+          };
+          const buildInOneHour = () => toDatetimeLocal(new Date(Date.now() + 60 * 60 * 1000));
 
-            {/* Body */}
-            <div className="p-4 sm:p-5 space-y-3.5">
-              {/* Task Title Preview Pill */}
-              <div className="px-3.5 py-2.5 rounded-2xl bg-black/[0.03] dark:bg-white/[0.04] border border-black/[0.06] dark:border-white/10 flex items-center gap-2.5">
-                <span className="w-2 h-2 rounded-full bg-[#0071e3] shrink-0" />
-                <span className="text-[13px] font-medium text-[#1d1d1f] dark:text-white truncate">
-                  {todoReminderTarget.taskText || '(Chưa nhập tên công việc)'}
-                </span>
-              </div>
+          const eveningVal = buildEvening();
+          const tomorrowMorningVal = buildTomorrowMorning();
+          const tomorrowAfternoonVal = buildTomorrowAfternoon();
+          const eveningLabel = eveningVal.slice(11, 16);
 
-              {/* Quick Preset Buttons (Apple Reminders 1-tap presets) */}
-              <div className="space-y-1.5">
-                <div className="text-[11.5px] font-bold text-[#1d1d1f] dark:text-white">
-                  Gợi ý nhanh
-                </div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const d = new Date();
-                      d.setHours(18, 0, 0, 0);
-                      if (d.getTime() <= Date.now()) d.setHours(21, 0, 0, 0);
-                      setTodoReminderTarget((prev) => (prev ? { ...prev, reminderAt: toDatetimeLocal(d) } : null));
-                    }}
-                    className="px-2.5 py-1.5 rounded-xl bg-black/[0.03] dark:bg-white/[0.05] hover:bg-[#0071e3]/10 dark:hover:bg-[#0071e3]/20 hover:text-[#0071e3] dark:hover:text-[#2997ff] border border-black/[0.05] dark:border-white/10 text-[11.5px] font-medium text-left transition-colors cursor-pointer"
-                  >
-                    🌇 Tối nay (18:00)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const d = new Date();
-                      d.setDate(d.getDate() + 1);
-                      d.setHours(9, 0, 0, 0);
-                      setTodoReminderTarget((prev) => (prev ? { ...prev, reminderAt: toDatetimeLocal(d) } : null));
-                    }}
-                    className="px-2.5 py-1.5 rounded-xl bg-black/[0.03] dark:bg-white/[0.05] hover:bg-[#0071e3]/10 dark:hover:bg-[#0071e3]/20 hover:text-[#0071e3] dark:hover:text-[#2997ff] border border-black/[0.05] dark:border-white/10 text-[11.5px] font-medium text-left transition-colors cursor-pointer"
-                  >
-                    🌅 Sáng mai (09:00)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const d = new Date();
-                      d.setDate(d.getDate() + 1);
-                      d.setHours(14, 0, 0, 0);
-                      setTodoReminderTarget((prev) => (prev ? { ...prev, reminderAt: toDatetimeLocal(d) } : null));
-                    }}
-                    className="px-2.5 py-1.5 rounded-xl bg-black/[0.03] dark:bg-white/[0.05] hover:bg-[#0071e3]/10 dark:hover:bg-[#0071e3]/20 hover:text-[#0071e3] dark:hover:text-[#2997ff] border border-black/[0.05] dark:border-white/10 text-[11.5px] font-medium text-left transition-colors cursor-pointer"
-                  >
-                    ☀️ Chiều mai (14:00)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const d = new Date(Date.now() + 60 * 60 * 1000);
-                      setTodoReminderTarget((prev) => (prev ? { ...prev, reminderAt: toDatetimeLocal(d) } : null));
-                    }}
-                    className="px-2.5 py-1.5 rounded-xl bg-black/[0.03] dark:bg-white/[0.05] hover:bg-[#0071e3]/10 dark:hover:bg-[#0071e3]/20 hover:text-[#0071e3] dark:hover:text-[#2997ff] border border-black/[0.05] dark:border-white/10 text-[11.5px] font-medium text-left transition-colors cursor-pointer"
-                  >
-                    ⏱️ Sau 1 giờ nữa
-                  </button>
-                </div>
-              </div>
+          const quickPresets = [
+            {
+              key: 'evening',
+              label: 'Tối nay',
+              time: eveningLabel,
+              icon: <SFMoon size={14} />,
+              active: todoReminderTarget.reminderAt === eveningVal,
+              onSelect: () =>
+                setTodoReminderTarget((prev) => (prev ? { ...prev, reminderAt: buildEvening() } : null)),
+            },
+            {
+              key: 'morning',
+              label: 'Sáng mai',
+              time: '09:00',
+              icon: <SFSunrise size={14} />,
+              active: todoReminderTarget.reminderAt === tomorrowMorningVal,
+              onSelect: () =>
+                setTodoReminderTarget((prev) => (prev ? { ...prev, reminderAt: buildTomorrowMorning() } : null)),
+            },
+            {
+              key: 'afternoon',
+              label: 'Chiều mai',
+              time: '14:00',
+              icon: <SFSunMax size={14} />,
+              active: todoReminderTarget.reminderAt === tomorrowAfternoonVal,
+              onSelect: () =>
+                setTodoReminderTarget((prev) => (prev ? { ...prev, reminderAt: buildTomorrowAfternoon() } : null)),
+            },
+            {
+              key: 'one-hour',
+              label: 'Sau 1 giờ',
+              time: '+60 phút',
+              icon: <SFClock size={14} />,
+              active: false,
+              onSelect: () =>
+                setTodoReminderTarget((prev) => (prev ? { ...prev, reminderAt: buildInOneHour() } : null)),
+            },
+          ];
 
-              {/* Date & Time Picker */}
-              <div className="space-y-1.5 pt-1">
-                <label className="text-[12.5px] font-semibold text-[#1d1d1f] dark:text-white flex items-center gap-1.5">
-                  <SFClock size={12} className="text-[#0071e3]" />
-                  <span>Chọn ngày & giờ tùy chỉnh:</span>
-                </label>
-                <AppleDateTimePicker
-                  value={todoReminderTarget.reminderAt}
-                  onChange={(newVal) =>
-                    setTodoReminderTarget((prev) => (prev ? { ...prev, reminderAt: newVal } : null))
-                  }
+          return (
+            <>
+              {/* Header */}
+              <div className="px-5 py-4 border-b border-black/[0.06] dark:border-white/10 flex items-center justify-between gap-3 shrink-0 bg-black/[0.01] dark:bg-white/[0.02]">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-2xl bg-[#0071e3]/12 text-[#0071e3] dark:text-[#2997ff] flex items-center justify-center border border-[#0071e3]/15 shrink-0">
+                    <SFBell size={16.5} />
+                  </div>
+                  <div className="min-w-0">
+                    <h4 className="font-semibold text-[15px] tracking-[-0.01em] text-[#1d1d1f] dark:text-white leading-tight truncate">
+                      Hẹn giờ nhắc việc
+                    </h4>
+                    <p className="flex items-center gap-1.5 text-[12px] text-[#6e6e73] dark:text-[#a1a1a6] truncate mt-0.5 max-w-[248px]">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#0071e3] dark:bg-[#2997ff] shrink-0" />
+                      <span className="truncate">{todoReminderTarget.taskText || 'Việc cần làm'}</span>
+                    </p>
+                  </div>
+                </div>
+                <CloseButton
+                  onClick={() => setTodoReminderTarget(null)}
+                  size="sm"
                 />
               </div>
-            </div>
 
-            {/* Footer Actions */}
-            <div className="p-4 sm:px-5 border-t border-black/[0.06] dark:border-white/10 flex items-center justify-between shrink-0 bg-black/[0.01] dark:bg-white/[0.02]">
-              {todoReminderTarget.reminderAt ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    handleSaveIndividualTaskReminder(
-                      todoReminderTarget.lineIndex,
-                      todoReminderTarget.taskId,
-                      todoReminderTarget.taskText,
-                      null
-                    );
-                    setTodoReminderTarget(null);
-                  }}
-                  className="text-[12px] font-medium text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
-                >
-                  Xóa lịch nhắc
-                </button>
-              ) : <div />}
+              {/* Body */}
+              <div className="px-5 py-4 space-y-4">
+                {/* Quick Preset Tiles (Apple Reminders SF Symbols) */}
+                <div className="space-y-2">
+                  <div className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#86868b] dark:text-[#98989f] px-0.5">
+                    Gợi ý nhanh
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {quickPresets.map((preset) => (
+                      <button
+                        key={preset.key}
+                        type="button"
+                        onClick={preset.onSelect}
+                        className={`flex items-center gap-2.5 px-3 py-2.5 rounded-[14px] border text-left transition-[transform,background-color,border-color,color] duration-150 ease-spring active:scale-[0.98] cursor-pointer ${
+                          preset.active
+                            ? 'bg-[#0071e3]/12 dark:bg-[#2997ff]/20 border-[#0071e3]/35 dark:border-[#2997ff]/45 text-[#0066cc] dark:text-[#64d2ff]'
+                            : 'bg-black/[0.025] dark:bg-white/[0.045] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] border-black/[0.06] dark:border-white/10 text-[#1d1d1f] dark:text-white'
+                        }`}
+                      >
+                        <span
+                          className={`w-7 h-7 rounded-xl flex items-center justify-center shrink-0 ${
+                            preset.active
+                              ? 'bg-[#0071e3] text-white'
+                              : 'bg-white dark:bg-white/10 text-[#0071e3] dark:text-[#2997ff] shadow-2xs'
+                          }`}
+                        >
+                          {preset.icon}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-[12.5px] font-semibold leading-tight truncate">
+                            {preset.label}
+                          </span>
+                          <span className="block text-[11px] tabular-nums text-[#6e6e73] dark:text-[#98989f] mt-0.5">
+                            {preset.time}
+                          </span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setTodoReminderTarget(null)}
-                  className="px-3.5 py-1.5 rounded-full text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] bg-black/[0.04] dark:bg-white/[0.08] hover:bg-black/[0.08] dark:hover:bg-white/[0.14] border border-black/5 dark:border-white/10 transition-colors cursor-pointer active:scale-95"
-                >
-                  Hủy
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!todoReminderTarget.reminderAt) {
-                      toast.error('Vui lòng chọn thời gian nhắc việc!');
-                      return;
+                {/* Date & Time Picker */}
+                <div className="space-y-2">
+                  <label className="block text-[11px] font-semibold uppercase tracking-[0.04em] text-[#86868b] dark:text-[#98989f] px-0.5">
+                    Ngày &amp; giờ tùy chỉnh
+                  </label>
+                  <AppleDateTimePicker
+                    value={todoReminderTarget.reminderAt}
+                    onChange={(newVal) =>
+                      setTodoReminderTarget((prev) => (prev ? { ...prev, reminderAt: newVal } : null))
                     }
-                    handleSaveIndividualTaskReminder(
-                      todoReminderTarget.lineIndex,
-                      todoReminderTarget.taskId,
-                      todoReminderTarget.taskText,
-                      todoReminderTarget.reminderAt,
-                      activeNote?.reminderEmail || reminderEmail,
-                      activeNote?.reminderNotifyEmail ?? reminderNotifyEmail
-                    );
-                    setTodoReminderTarget(null);
-                  }}
-                  className="px-4 py-1.5 rounded-full text-[12px] font-semibold bg-[#0071e3] hover:bg-[#0077ed] text-white shadow-xs transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer active:scale-95 whitespace-nowrap"
-                >
-                  Lưu hẹn giờ
-                </button>
+                  />
+                </div>
               </div>
+
+              {/* Footer Actions */}
+              <div className="px-5 py-3.5 border-t border-black/[0.06] dark:border-white/10 flex items-center justify-between gap-2 shrink-0 bg-black/[0.01] dark:bg-white/[0.02]">
+                {todoReminderTarget.reminderAt ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleSaveIndividualTaskReminder(
+                        todoReminderTarget.lineIndex,
+                        todoReminderTarget.taskId,
+                        todoReminderTarget.taskText,
+                        null
+                      );
+                      setTodoReminderTarget(null);
+                    }}
+                    className="px-3 py-1.5 rounded-full text-[12px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer active:scale-95"
+                  >
+                    Xóa lịch nhắc
+                  </button>
+                ) : <div />}
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setTodoReminderTarget(null)}
+                    className="px-3.5 py-1.5 rounded-full text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] bg-black/[0.045] dark:bg-white/[0.08] hover:bg-black/[0.08] dark:hover:bg-white/[0.14] border border-black/5 dark:border-white/10 transition-colors cursor-pointer active:scale-95"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!todoReminderTarget.reminderAt) {
+                        toast.error('Vui lòng chọn thời gian nhắc việc!');
+                        return;
+                      }
+                      handleSaveIndividualTaskReminder(
+                        todoReminderTarget.lineIndex,
+                        todoReminderTarget.taskId,
+                        todoReminderTarget.taskText,
+                        todoReminderTarget.reminderAt,
+                        activeNote?.reminderEmail || reminderEmail,
+                        activeNote?.reminderNotifyEmail ?? reminderNotifyEmail
+                      );
+                      setTodoReminderTarget(null);
+                    }}
+                    className="px-4 py-1.5 rounded-full text-[12px] font-semibold bg-[#0071e3] hover:bg-[#0077ed] text-white shadow-xs transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer active:scale-95 whitespace-nowrap"
+                  >
+                    Lưu lịch nhắc
+                  </button>
+                </div>
+              </div>
+            </>
+          );
+        })()}
+      </AppleLiquidDialog>
+
+      {/* ─────────────────── Apple Liquid Glass Custom Template Editor Modal ─────────────────── */}
+      <AppleLiquidDialog
+        isOpen={showCustomTemplateModal}
+        onClose={() => setShowCustomTemplateModal(false)}
+        zIndex={10008}
+        title={templateDraft.id ? 'Chỉnh sửa mẫu' : 'Tạo mẫu tùy chỉnh'}
+        overlayClassName="p-4"
+        contentClassName="w-full max-w-[440px] flex flex-col bg-white/95 dark:bg-[#1c1c24]/95 backdrop-blur-2xl rounded-[26px] border border-white/60 dark:border-white/12 shadow-[0_24px_60px_rgba(0,0,0,0.18),0_2px_8px_rgba(0,0,0,0.06)] overflow-hidden text-left"
+      >
+        <div className="px-5 py-4 border-b border-black/[0.06] dark:border-white/10 flex items-center justify-between gap-3 bg-black/[0.01] dark:bg-white/[0.02]">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-2xl bg-[#0071e3]/12 text-[#0071e3] dark:text-[#2997ff] flex items-center justify-center border border-[#0071e3]/15 shrink-0">
+              <SFListBulletClipboard size={16.5} />
             </div>
-          </>
-        )}
+            <div className="min-w-0">
+              <h4 className="font-semibold text-[15px] tracking-[-0.01em] text-[#1d1d1f] dark:text-white leading-tight truncate">
+                {templateDraft.id ? 'Chỉnh sửa mẫu' : 'Lưu mẫu tùy chỉnh'}
+              </h4>
+              <p className="text-[12px] text-[#6e6e73] dark:text-[#a1a1a6] truncate mt-0.5">
+                Dùng lại nhanh cho các công việc lặp lại
+              </p>
+            </div>
+          </div>
+          <CloseButton onClick={() => setShowCustomTemplateModal(false)} size="sm" />
+        </div>
+
+        <div className="px-5 py-4 space-y-3.5">
+          {/* Segmented Type Selector */}
+          <div className="space-y-1.5">
+            <label className="block text-[11px] font-semibold uppercase tracking-[0.04em] text-[#86868b] dark:text-[#98989f] px-0.5">
+              Loại mẫu
+            </label>
+            <div className="grid grid-cols-2 p-1 rounded-full bg-black/[0.05] dark:bg-white/[0.07] border border-black/[0.05] dark:border-white/10">
+              {(['note', 'checklist'] as const).map((typeOpt) => {
+                const active = templateDraft.noteType === typeOpt;
+                return (
+                  <button
+                    key={typeOpt}
+                    type="button"
+                    onClick={() => setTemplateDraft((prev) => ({ ...prev, noteType: typeOpt }))}
+                    className={`h-8 rounded-full text-[12px] font-semibold transition-all cursor-pointer ${
+                      active
+                        ? 'bg-white dark:bg-[#2c2c34] text-[#0071e3] dark:text-[#4da6ff] shadow-xs'
+                        : 'text-[#6e6e73] dark:text-[#a1a1a6] hover:text-[#1d1d1f] dark:hover:text-white'
+                    }`}
+                  >
+                    {typeOpt === 'note' ? 'Ghi chú' : 'To-do'}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className="space-y-1">
+              <label className="block text-[11px] font-semibold uppercase tracking-[0.04em] text-[#86868b] dark:text-[#98989f] px-0.5">
+                Tên mẫu
+              </label>
+              <input
+                type="text"
+                value={templateDraft.name}
+                onChange={(e) => setTemplateDraft((prev) => ({ ...prev, name: e.target.value }))}
+                placeholder="VD: Báo cáo tồn đầu tuần"
+                className="w-full h-9 px-3 rounded-xl bg-black/[0.03] dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/12 text-[13px] text-[#1d1d1f] dark:text-white placeholder:text-[#86868b] focus:outline-none focus:ring-2 focus:ring-[#0071e3]/35 focus:border-[#0071e3]"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="block text-[11px] font-semibold uppercase tracking-[0.04em] text-[#86868b] dark:text-[#98989f] px-0.5">
+                Mô tả ngắn
+              </label>
+              <input
+                type="text"
+                value={templateDraft.subtitle}
+                onChange={(e) => setTemplateDraft((prev) => ({ ...prev, subtitle: e.target.value }))}
+                placeholder="Hiển thị trong menu Mẫu"
+                className="w-full h-9 px-3 rounded-xl bg-black/[0.03] dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/12 text-[13px] text-[#1d1d1f] dark:text-white placeholder:text-[#86868b] focus:outline-none focus:ring-2 focus:ring-[#0071e3]/35 focus:border-[#0071e3]"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <label className="block text-[11px] font-semibold uppercase tracking-[0.04em] text-[#86868b] dark:text-[#98989f] px-0.5">
+              {templateDraft.noteType === 'checklist'
+                ? 'Danh sách đầu việc (mỗi dòng 1 việc)'
+                : 'Nội dung mẫu'}
+            </label>
+            <textarea
+              rows={5}
+              value={templateDraft.bodyText}
+              onChange={(e) => setTemplateDraft((prev) => ({ ...prev, bodyText: e.target.value }))}
+              placeholder={
+                templateDraft.noteType === 'checklist'
+                  ? 'Kiểm tra tồn kho 7 ngày\nGửi PO cho NCC trước 11h\nXác nhận lịch giao với cửa hàng'
+                  : 'Nhà cung cấp:\nMã SP / Tên SP:\nGhi chú xử lý:'
+              }
+              className="w-full p-3 rounded-2xl bg-black/[0.03] dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/12 text-[13px] leading-relaxed text-[#1d1d1f] dark:text-white placeholder:text-[#86868b] focus:outline-none focus:ring-2 focus:ring-[#0071e3]/35 focus:border-[#0071e3] resize-none"
+            />
+          </div>
+        </div>
+
+        <div className="px-5 py-3.5 border-t border-black/[0.06] dark:border-white/10 flex items-center justify-end gap-2 bg-black/[0.01] dark:bg-white/[0.02]">
+          <button
+            type="button"
+            onClick={() => setShowCustomTemplateModal(false)}
+            className="px-3.5 py-1.5 rounded-full text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] bg-black/[0.045] dark:bg-white/[0.08] hover:bg-black/[0.08] dark:hover:bg-white/[0.14] border border-black/5 dark:border-white/10 transition-colors cursor-pointer active:scale-95"
+          >
+            Hủy
+          </button>
+          <button
+            type="button"
+            onClick={handleSaveTemplateDraft}
+            className="px-4 py-1.5 rounded-full text-[12px] font-semibold bg-[#0071e3] hover:bg-[#0077ed] text-white shadow-xs transition-all cursor-pointer active:scale-95"
+          >
+            Lưu mẫu
+          </button>
+        </div>
       </AppleLiquidDialog>
 
       {/* ─────────────────── Apple PIN Lock Config Modal (Apple Liquid Glass Blur & Translucency) ─────────────────── */}
@@ -6828,35 +7388,42 @@ export const QuickNoteWindow: React.FC = () => {
                     )}
                   </button>
 
-                  {/* Copy All Recognized Live Text (or retry if OCR errored) */}
+                  {/* Unified Apple Photos-style OCR Extractor Trigger */}
                   <button
                     type="button"
-                    onClick={handleCopyLiveText}
+                    onClick={() => {
+                      if (liveTextError) {
+                        setLiveTextRetryToken((t) => t + 1);
+                        return;
+                      }
+                      if (liveTextHasText) {
+                        setShowOcrPanel((prev) => !prev);
+                      }
+                    }}
                     disabled={liveTextScanning || (!liveTextHasText && !liveTextError)}
+                    aria-expanded={showOcrPanel}
                     className={cn(
-                      "h-8 px-2.5 rounded-full flex items-center gap-1.5 transition-[transform,background-color,color,opacity] duration-180 ease-spring active:scale-95 touch-manipulation cursor-pointer shrink-0 text-[12px] font-medium tracking-[-0.01em] disabled:opacity-45 disabled:cursor-not-allowed",
-                      liveTextCopied
-                        ? "bg-emerald-500/25 text-emerald-300"
-                        : liveTextError
-                        ? "bg-amber-500/22 hover:bg-amber-500/32 text-amber-300"
+                      "h-8 px-3 rounded-full flex items-center gap-1.5 transition-[transform,background-color,color,opacity] duration-180 ease-spring active:scale-95 touch-manipulation cursor-pointer shrink-0 text-[12px] font-semibold tracking-[-0.01em] disabled:opacity-45 disabled:cursor-not-allowed",
+                      liveTextError
+                        ? "bg-amber-500/24 hover:bg-amber-500/34 text-amber-200"
+                        : showOcrPanel && liveTextHasText
+                        ? "bg-[#0A84FF] text-white shadow-[0_2px_10px_rgba(10,132,255,0.4)]"
                         : liveTextHasText
-                        ? "bg-[#0A84FF]/25 hover:bg-[#0A84FF]/38 text-[#8AC4FF]"
-                        : "bg-white/[0.07] text-white/70"
+                        ? "bg-[#0A84FF]/24 hover:bg-[#0A84FF]/36 text-[#8AC4FF]"
+                        : "bg-white/[0.07] text-white/65"
                     )}
                     title={
                       liveTextScanning
                         ? 'Đang nhận diện chữ trong ảnh...'
                         : liveTextError
-                        ? `${liveTextStatus.error || 'Lỗi nhận diện chữ'} — Bấm để thử lại`
+                        ? `${liveTextStatus.error || 'Lỗi nhận diện chữ'} — Bấm để quét lại`
                         : liveTextHasText
-                        ? `Sao chép toàn bộ ${liveTextStatus.lineCount} dòng chữ nhận diện được (Ctrl+Shift+C)`
+                        ? `Mở bảng trích xuất ${liveTextStatus.lineCount} dòng chữ, bảng Excel & liên kết`
                         : 'Không tìm thấy chữ trong ảnh này'
                     }
                   >
                     {liveTextScanning ? (
                       <SFArrowClockwise size={12} className="animate-spin shrink-0" />
-                    ) : liveTextCopied ? (
-                      <SFCheckmark size={12} className="shrink-0" />
                     ) : liveTextError ? (
                       <SFArrowClockwise size={12} className="shrink-0" />
                     ) : (
@@ -6865,42 +7432,13 @@ export const QuickNoteWindow: React.FC = () => {
                     <span className="hidden sm:inline whitespace-nowrap">
                       {liveTextScanning
                         ? 'Đang đọc...'
-                        : liveTextCopied
-                        ? 'Đã chép'
                         : liveTextError
-                        ? 'Thử lại'
+                        ? 'Quét lại'
                         : liveTextHasText && liveTextStatus.lineCount > 0
-                        ? `Chép chữ (${liveTextStatus.lineCount})`
-                        : 'Chép chữ'}
+                        ? `Trích xuất (${liveTextStatus.lineCount})`
+                        : 'Trích xuất'}
                     </span>
                   </button>
-
-                  {liveTextHasText && !liveTextScanning && (
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const tabular = (liveTextStatus.tabularText || liveTextStatus.fullText || '').trim();
-                        if (!tabular) return;
-                        try {
-                          await navigator.clipboard.writeText(tabular);
-                          toast.success('Đã chép dạng bảng (dán thẳng vào Excel / Sheets)!', {
-                            id: 'live-text-table-copy',
-                          });
-                        } catch {
-                          toast.error('Không thể sao chép vào Clipboard.');
-                        }
-                      }}
-                      className="h-8 px-2.5 rounded-full flex items-center gap-1.5 bg-emerald-500/20 hover:bg-emerald-500/32 text-emerald-300 transition-[transform,background-color] duration-180 ease-spring active:scale-95 touch-manipulation cursor-pointer shrink-0 text-[12px] font-medium"
-                      title={`Sao chép dữ liệu theo hàng/cột (Tab) để dán thẳng vào Excel${liveTextStatus.engine === 'gemini' ? ' · AI Vision' : ' · Offline OCR'}`}
-                    >
-                      <span className="whitespace-nowrap">Chép bảng</span>
-                      {liveTextStatus.engine === 'gemini' && (
-                        <span className="px-1.5 py-0.5 rounded-full text-[9.5px] font-bold bg-emerald-400/25 text-emerald-200 leading-none">
-                          AI
-                        </span>
-                      )}
-                    </button>
-                  )}
 
                   <span className="w-px h-4 bg-white/12 mx-0.5 shrink-0" />
 
@@ -6940,6 +7478,7 @@ export const QuickNoteWindow: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => {
+                      setShowOcrPanel(false);
                       setLightboxImage(null);
                       handleResetLightboxZoom();
                     }}
@@ -6952,48 +7491,162 @@ export const QuickNoteWindow: React.FC = () => {
                 </div>
               </header>
 
-              {liveTextHasText && liveTextStatus.smartChips && liveTextStatus.smartChips.length > 0 && (
+              {/* Apple Photos / macOS Preview Dark Liquid Glass OCR Extractor Sheet */}
+              {ocrPanelPresence.shouldRender && liveTextHasText && (
                 <div
+                  data-testid="ocr-extractor-panel"
                   onClick={(e) => e.stopPropagation()}
-                  className="flex items-center justify-center gap-1.5 flex-wrap px-4 pt-2 pb-0.5 z-20 pointer-events-auto"
+                  className={cn(
+                    "fixed top-[72px] right-4 sm:right-6 w-[356px] max-w-[calc(100vw-2rem)] rounded-[22px] bg-[#16161d]/92 backdrop-blur-2xl border border-white/14 shadow-[0_24px_60px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.12)] text-white z-30 pointer-events-auto overflow-hidden",
+                    ocrPanelPresence.isExiting ? "apple-popover-close-tr pointer-events-none" : "apple-popover-tr"
+                  )}
                 >
-                  {liveTextStatus.smartChips.map((chip) => (
-                    <button
-                      key={`${chip.type}-${chip.value}`}
-                      type="button"
-                      onClick={async (e) => {
-                        e.stopPropagation();
-                        if (chip.type === 'url') {
-                          window.open(chip.value, '_blank', 'noopener,noreferrer');
-                          return;
-                        }
-                        try {
-                          await navigator.clipboard.writeText(chip.value);
-                          toast.success(
-                            chip.type === 'store'
-                              ? `Đã chép mã cửa hàng ${chip.value}!`
-                              : `Đã chép SĐT ${chip.label}!`,
-                            { id: 'ocr-smart-chip' }
-                          );
-                        } catch {
-                          toast.error('Không thể sao chép.');
-                        }
-                      }}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11.5px] font-medium bg-[#181820]/85 hover:bg-[#0A84FF]/30 text-white/90 hover:text-white border border-white/15 backdrop-blur-xl shadow-sm active:scale-95 transition-[transform,background-color,color] duration-150 ease-spring cursor-pointer"
-                      title={
-                        chip.type === 'url'
-                          ? `Mở nhanh ${chip.value}`
-                          : chip.type === 'store'
-                          ? `Sao chép mã cửa hàng ${chip.value}`
-                          : `Sao chép số điện thoại ${chip.label}`
-                      }
-                    >
-                      <span className="text-[10px] font-bold uppercase tracking-wide text-[#64D2FF]">
-                        {chip.type === 'url' ? 'Link' : chip.type === 'store' ? 'CH' : 'SĐT'}
+                  <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-[13px] font-semibold tracking-[-0.01em] text-white truncate">
+                        Trích xuất văn bản
                       </span>
-                      <span className="max-w-[160px] truncate">{chip.label}</span>
-                    </button>
-                  ))}
+                      <span
+                        className={cn(
+                          "px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0",
+                          liveTextStatus.engine === 'gemini'
+                            ? "bg-[#0A84FF]/25 text-[#7CC4FF]"
+                            : "bg-white/12 text-white/75"
+                        )}
+                      >
+                        {liveTextStatus.engine === 'gemini' ? 'AI Vision' : 'Offline OCR'}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setLiveTextRetryToken((t) => t + 1)}
+                        className="w-7 h-7 rounded-full flex items-center justify-center text-white/70 hover:text-white hover:bg-white/12 transition-colors cursor-pointer"
+                        title="Quét lại ảnh này"
+                        aria-label="Quét lại OCR"
+                      >
+                        <SFArrowClockwise size={12.5} className={liveTextScanning ? 'animate-spin' : ''} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowOcrPanel(false)}
+                        className="w-7 h-7 rounded-full flex items-center justify-center text-white/70 hover:text-white hover:bg-white/12 transition-colors cursor-pointer"
+                        title="Đóng bảng trích xuất"
+                        aria-label="Đóng bảng trích xuất"
+                      >
+                        <SFXmark size={11.5} />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="p-3.5 space-y-3">
+                    <textarea
+                      rows={6}
+                      value={ocrDraftText}
+                      onChange={(e) => setOcrDraftText(e.target.value)}
+                      className="w-full p-3 rounded-2xl bg-black/35 border border-white/12 text-[12.5px] leading-relaxed text-white/92 placeholder:text-white/40 focus:outline-none focus:ring-2 focus:ring-[#0A84FF]/50 resize-none font-normal"
+                      placeholder="Nội dung nhận diện từ ảnh..."
+                    />
+
+                    {liveTextStatus.smartChips && liveTextStatus.smartChips.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="text-[10.5px] font-semibold uppercase tracking-[0.04em] text-white/50 px-0.5">
+                          Thông tin nhận diện nhanh
+                        </div>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {liveTextStatus.smartChips.map((chip) => (
+                            <button
+                              key={`${chip.type}-${chip.value}`}
+                              type="button"
+                              onClick={async (e) => {
+                                e.stopPropagation();
+                                if (chip.type === 'url') {
+                                  window.open(chip.value, '_blank', 'noopener,noreferrer');
+                                  return;
+                                }
+                                try {
+                                  await navigator.clipboard.writeText(chip.value);
+                                  toast.success(
+                                    chip.type === 'store'
+                                      ? `Đã chép mã cửa hàng ${chip.value}!`
+                                      : `Đã chép SĐT ${chip.label}!`,
+                                    { id: 'ocr-smart-chip' }
+                                  );
+                                } catch {
+                                  toast.error('Không thể sao chép.');
+                                }
+                              }}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-white/[0.08] hover:bg-[#0A84FF]/30 text-white/90 hover:text-white border border-white/12 active:scale-95 transition-[transform,background-color,color] duration-150 ease-spring cursor-pointer"
+                              title={
+                                chip.type === 'url'
+                                  ? `Mở nhanh ${chip.value}`
+                                  : chip.type === 'store'
+                                  ? `Sao chép mã cửa hàng ${chip.value}`
+                                  : `Sao chép số điện thoại ${chip.label}`
+                              }
+                            >
+                              <span className="text-[9.5px] font-bold uppercase tracking-wide text-[#64D2FF]">
+                                {chip.type === 'url' ? 'Link' : chip.type === 'store' ? 'CH' : 'SĐT'}
+                              </span>
+                              <span className="max-w-[150px] truncate">{chip.label}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-3 gap-1.5 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const content = (ocrDraftText || liveTextStatus.fullText || '').trim();
+                          if (!content) return;
+                          try {
+                            await navigator.clipboard.writeText(content);
+                            setLiveTextCopied(true);
+                            toast.success('Đã sao chép toàn bộ chữ!', { id: 'live-text-copy' });
+                            if (liveTextCopiedTimerRef.current) clearTimeout(liveTextCopiedTimerRef.current);
+                            liveTextCopiedTimerRef.current = setTimeout(() => setLiveTextCopied(false), 1600);
+                          } catch {
+                            toast.error('Không thể sao chép vào Clipboard.');
+                          }
+                        }}
+                        className="h-8.5 px-2.5 rounded-full bg-[#0A84FF] hover:bg-[#1a8dff] text-white text-[11.5px] font-semibold flex items-center justify-center gap-1 active:scale-95 transition-all cursor-pointer"
+                      >
+                        {liveTextCopied ? <SFCheckmark size={11.5} /> : <SFDocumentOnDocument size={11.5} />}
+                        <span>{liveTextCopied ? 'Đã chép' : 'Chép chữ'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const tabular = (liveTextStatus.tabularText || ocrDraftText || liveTextStatus.fullText || '').trim();
+                          if (!tabular) return;
+                          try {
+                            await navigator.clipboard.writeText(tabular);
+                            toast.success('Đã chép dạng bảng (dán thẳng vào Excel / Sheets)!', {
+                              id: 'live-text-table-copy',
+                            });
+                          } catch {
+                            toast.error('Không thể sao chép vào Clipboard.');
+                          }
+                        }}
+                        className="h-8.5 px-2.5 rounded-full bg-white/10 hover:bg-white/18 text-white/90 text-[11.5px] font-medium flex items-center justify-center gap-1 active:scale-95 transition-all cursor-pointer"
+                        title="Sao chép theo cột (Tab) để dán vào Excel / Sheets"
+                      >
+                        <span>Chép bảng</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleInsertOcrIntoActiveNote}
+                        className="h-8.5 px-2.5 rounded-full bg-emerald-500/22 hover:bg-emerald-500/34 text-emerald-200 text-[11.5px] font-semibold flex items-center justify-center gap-1 active:scale-95 transition-all cursor-pointer"
+                        title="Chèn trực tiếp văn bản vào ghi chú hiện tại"
+                      >
+                        <span>Chèn Note</span>
+                      </button>
+                    </div>
+                  </div>
                 </div>
               )}
 

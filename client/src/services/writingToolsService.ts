@@ -2121,14 +2121,51 @@ export interface GeminiLiveTextBlock {
   box: [number, number, number, number];
 }
 
+const MASKED_DOTS_ONLY_REGEX = /^[•●*·.]{2,}$/;
+
+const normalizeLiveTextBlockEntry = (entry: any): GeminiLiveTextBlock | null => {
+  const text = typeof entry?.t === 'string'
+    ? entry.t.trim()
+    : typeof entry?.text === 'string'
+    ? entry.text.trim()
+    : '';
+  const rawBox = Array.isArray(entry?.b)
+    ? entry.b
+    : Array.isArray(entry?.box)
+    ? entry.box
+    : Array.isArray(entry?.box_2d)
+    ? entry.box_2d
+    : null;
+  if (!text || MASKED_DOTS_ONLY_REGEX.test(text) || !rawBox || rawBox.length !== 4) return null;
+  const nums = rawBox.map((v: any) => Number(v));
+  if (nums.some((n: number) => !Number.isFinite(n))) return null;
+
+  const ymin = Math.max(0, Math.min(1000, nums[0]));
+  const xmin = Math.max(0, Math.min(1000, nums[1]));
+  const ymax = Math.max(0, Math.min(1000, nums[2]));
+  const xmax = Math.max(0, Math.min(1000, nums[3]));
+  if (xmax <= xmin || ymax <= ymin) return null;
+
+  return { text, box: [ymin, xmin, ymax, xmax] };
+};
+
 const parseGeminiLiveTextBlocksResponse = (rawText: string): GeminiLiveTextBlock[] | null => {
   if (!rawText || typeof rawText !== 'string') return null;
   let cleaned = rawText.trim();
-  if (cleaned.startsWith('```') && cleaned.endsWith('```')) {
+  if (cleaned.startsWith('```')) {
     cleaned = cleaned.replace(/^```[a-zA-Z]*\n?/, '').replace(/\n?```$/, '').trim();
   }
+
+  // Extract JSON array slice if model wrapped it with surrounding text
+  const firstBracket = cleaned.indexOf('[');
+  const lastBracket = cleaned.lastIndexOf(']');
+  const candidateJson =
+    firstBracket >= 0 && lastBracket > firstBracket
+      ? cleaned.slice(firstBracket, lastBracket + 1)
+      : cleaned;
+
   try {
-    const parsed = JSON.parse(cleaned);
+    const parsed = JSON.parse(candidateJson);
     const arr = Array.isArray(parsed)
       ? parsed
       : Array.isArray(parsed?.lines)
@@ -2136,38 +2173,35 @@ const parseGeminiLiveTextBlocksResponse = (rawText: string): GeminiLiveTextBlock
       : Array.isArray(parsed?.items)
       ? parsed.items
       : null;
-    if (!arr) return null;
-
-    const blocks: GeminiLiveTextBlock[] = [];
-    for (const entry of arr) {
-      const text = typeof entry?.t === 'string'
-        ? entry.t.trim()
-        : typeof entry?.text === 'string'
-        ? entry.text.trim()
-        : '';
-      const rawBox = Array.isArray(entry?.b)
-        ? entry.b
-        : Array.isArray(entry?.box)
-        ? entry.box
-        : Array.isArray(entry?.box_2d)
-        ? entry.box_2d
-        : null;
-      if (!text || !rawBox || rawBox.length !== 4) continue;
-      const nums = rawBox.map((v: any) => Number(v));
-      if (nums.some((n: number) => !Number.isFinite(n))) continue;
-
-      const ymin = Math.max(0, Math.min(1000, nums[0]));
-      const xmin = Math.max(0, Math.min(1000, nums[1]));
-      const ymax = Math.max(0, Math.min(1000, nums[2]));
-      const xmax = Math.max(0, Math.min(1000, nums[3]));
-      if (xmax <= xmin || ymax <= ymin) continue;
-
-      blocks.push({ text, box: [ymin, xmin, ymax, xmax] });
+    if (arr) {
+      const blocks: GeminiLiveTextBlock[] = [];
+      for (const entry of arr) {
+        const block = normalizeLiveTextBlockEntry(entry);
+        if (block) blocks.push(block);
+      }
+      return blocks;
     }
-    return blocks;
   } catch {
-    return null;
+    // Fall through to resilient partial-JSON recovery for truncated dense screenshots
   }
+
+  // Resilient partial-JSON recovery: salvage all complete {"t":"...","b":[n,n,n,n]} items
+  const recovered: GeminiLiveTextBlock[] = [];
+  const objRegex = /\{\s*"(?:t|text)"\s*:\s*"((?:\\.|[^"\\])*)"\s*,\s*"(?:b|box|box_2d)"\s*:\s*\[\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*\]\s*\}/g;
+  let match: RegExpExecArray | null;
+  while ((match = objRegex.exec(cleaned)) !== null) {
+    try {
+      const decodedText = JSON.parse(`"${match[1]}"`);
+      const block = normalizeLiveTextBlockEntry({
+        t: decodedText,
+        b: [Number(match[2]), Number(match[3]), Number(match[4]), Number(match[5])],
+      });
+      if (block) recovered.push(block);
+    } catch {
+      // Skip malformed entry
+    }
+  }
+  return recovered.length > 0 ? recovered : null;
 };
 
 /**
@@ -2190,7 +2224,12 @@ export const extractLiveTextBlocksWithGeminiFailover = async (
   const visionKeys = activeKeys.filter(isGeminiVisionKey);
   if (visionKeys.length === 0) return null;
 
-  const preparedImageDataUrl = await prepareOcrImageDataUrl(imageDataUrl, 1600, 1.8 * 1024 * 1024);
+  const isAlreadyCompact =
+    (imageDataUrl.startsWith('data:image/jpeg') || imageDataUrl.startsWith('data:image/webp')) &&
+    imageDataUrl.length <= 360_000;
+  const preparedImageDataUrl = isAlreadyCompact
+    ? imageDataUrl
+    : await prepareOcrImageDataUrl(imageDataUrl, 1280, 1.2 * 1024 * 1024);
   if (signal?.aborted) return null;
 
   const dataUrlMatch = preparedImageDataUrl.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/s);
@@ -2217,34 +2256,44 @@ export const extractLiveTextBlocksWithGeminiFailover = async (
           if (signal?.aborted) return null;
           try {
             const url = buildUrl(model);
-            const res = await fetch(url, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'x-goog-api-key': keyObj.key.trim(),
-              },
-              body: JSON.stringify({
-                contents: [
-                  {
-                    parts: [
-                      { text: bboxPrompt },
-                      {
-                        inlineData: {
-                          mimeType,
-                          data: base64Data,
+            const reqController = new AbortController();
+            const onOuterAbort = () => reqController.abort();
+            signal?.addEventListener('abort', onOuterAbort, { once: true });
+            const reqTimer = setTimeout(() => reqController.abort(), 12000);
+            let res: Response;
+            try {
+              res = await fetch(url, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'x-goog-api-key': keyObj.key.trim(),
+                },
+                body: JSON.stringify({
+                  contents: [
+                    {
+                      parts: [
+                        { text: bboxPrompt },
+                        {
+                          inlineData: {
+                            mimeType,
+                            data: base64Data,
+                          },
                         },
-                      },
-                    ],
-                  },
-                ],
-                generationConfig: buildGeminiGenerationConfig(model, {
-                  temperature: 0.05,
-                  maxOutputTokens: 8192,
-                  responseMimeType: 'application/json',
+                      ],
+                    },
+                  ],
+                  generationConfig: buildGeminiGenerationConfig(model, {
+                    temperature: 0.05,
+                    maxOutputTokens: 8192,
+                    responseMimeType: 'application/json',
+                  }),
                 }),
-              }),
-              signal,
-            });
+                signal: reqController.signal,
+              });
+            } finally {
+              clearTimeout(reqTimer);
+              signal?.removeEventListener('abort', onOuterAbort);
+            }
             if (!res.ok) continue;
             const data = await res.json();
             const rawText = extractGeminiCandidateText(data);
