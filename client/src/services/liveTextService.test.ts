@@ -13,6 +13,7 @@ const {
   getCachedLiveTextSync,
   prefetchImagesLiveText,
   splitWordsIntoLineSegments,
+  snapLineAndWordsToPixels,
 } = await import('./liveTextService');
 
 // Minimal browser shims for testing runtime behavior in Node/tsx
@@ -170,3 +171,68 @@ assert.ok(smartChips.some((c) => c.type === 'code' && c.value === 'PO-20261219')
 assert.ok(smartChips.some((c) => c.type === 'code' && c.value === '8934567890123'), 'Detects EAN-13 barcode');
 assert.ok(smartChips.some((c) => c.type === 'code' && c.value === 'SKU-FM998'), 'Detects SKU code');
 console.log('✓ v6 Smart Entity extraction (Money, Bank/MST, Date, SKU/PO/EAN-13) passed!');
+
+// Pixel-accurate local ink-contrast snapping & per-word gap segmentation
+{
+  const W = 200;
+  const H = 60;
+  const makeDarkCanvas = () => {
+    const buf = new Uint8ClampedArray(W * H * 4);
+    for (let i = 0; i < W * H; i += 1) {
+      buf[i * 4] = 28;
+      buf[i * 4 + 1] = 29;
+      buf[i * 4 + 2] = 34;
+      buf[i * 4 + 3] = 255;
+    }
+    return buf;
+  };
+  const paintRect = (buf: Uint8ClampedArray, x0: number, y0: number, x1: number, y1: number) => {
+    for (let y = y0; y <= y1; y += 1) {
+      for (let x = x0; x <= x1; x += 1) {
+        const idx = (y * W + x) * 4;
+        buf[idx] = 220;
+        buf[idx + 1] = 222;
+        buf[idx + 2] = 228;
+      }
+    }
+  };
+
+  // Case A: "To-do" shifted right with trailing overhang + adjacent checkbox icon on the left
+  const todoBuf = makeDarkCanvas();
+  paintRect(todoBuf, 12, 20, 24, 34); // checkbox icon separated by 14px gap
+  paintRect(todoBuf, 38, 20, 44, 34); // 'T'
+  paintRect(todoBuf, 47, 22, 54, 34); // 'o'
+  paintRect(todoBuf, 57, 27, 61, 29); // '-'
+  paintRect(todoBuf, 64, 20, 71, 34); // 'd'
+  paintRect(todoBuf, 74, 22, 82, 34); // 'o'
+
+  const snappedTodo = snapLineAndWordsToPixels(todoBuf, W, H, 'To-do', {
+    x0: 46 / W,
+    y0: 20 / H,
+    x1: 106 / W,
+    y1: 34 / H,
+  });
+  assert.ok(snappedTodo.bbox.x0 * W >= 35 && snappedTodo.bbox.x0 * W <= 39, `Expected To-do x0 near 37, got ${snappedTodo.bbox.x0 * W}`);
+  assert.ok(snappedTodo.bbox.x1 * W >= 82 && snappedTodo.bbox.x1 * W <= 86, `Expected To-do x1 near 84, got ${snappedTodo.bbox.x1 * W}`);
+  assert.strictEqual(snappedTodo.words.length, 1);
+
+  // Case B: "Giao diện" multi-word with clipped edges + Vietnamese under-dot on 'ệ'
+  const vnBuf = makeDarkCanvas();
+  paintRect(vnBuf, 40, 20, 76, 34); // 'Giao'
+  paintRect(vnBuf, 85, 20, 122, 34); // 'diện' body (9px gap between words)
+  paintRect(vnBuf, 104, 37, 107, 38); // under-dot of 'ệ' (2px gap below baseline)
+
+  const snappedVn = snapLineAndWordsToPixels(vnBuf, W, H, 'Giao diện', {
+    x0: 44 / W,
+    y0: 20 / H,
+    x1: 118 / W,
+    y1: 34 / H,
+  });
+  assert.ok(snappedVn.bbox.x0 * W <= 41, `Expected Giao diện x0 <= 41, got ${snappedVn.bbox.x0 * W}`);
+  assert.ok(snappedVn.bbox.x1 * W >= 122, `Expected Giao diện x1 >= 122, got ${snappedVn.bbox.x1 * W}`);
+  assert.ok(snappedVn.bbox.y1 * H >= 39, `Expected Giao diện y1 to include under-dot (>=39), got ${snappedVn.bbox.y1 * H}`);
+  assert.strictEqual(snappedVn.words.length, 2);
+  assert.ok(snappedVn.words[0].bbox.x1 * W <= 79, `Expected word 0 ('Giao') x1 <= 79, got ${snappedVn.words[0].bbox.x1 * W}`);
+  assert.ok(snappedVn.words[1].bbox.x0 * W >= 83, `Expected word 1 ('diện') x0 >= 83, got ${snappedVn.words[1].bbox.x0 * W}`);
+  console.log('✓ snapLineAndWordsToPixels aligns To-do overhang, excludes icons, keeps VN under-dots & snaps per-word boxes!');
+}

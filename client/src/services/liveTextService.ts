@@ -43,6 +43,8 @@ export interface LiveTextResult {
   hasAccurateBBoxes?: boolean;
   /** True when Gemini Vision box_2d coordinates were produced with calibrated native spatial grounding. */
   bboxCalibrated?: boolean;
+  /** True when line & word bounding boxes were pixel-snapped to actual rendered glyph ink. */
+  wordPixelSnapped?: boolean;
   /** Which OCR engine produced this result. */
   engine?: LiveTextEngine;
 }
@@ -1146,15 +1148,327 @@ async function tryNativeTextDetector(
 
 const GEMINI_FAST_VISION_EDGE = 1920;
 
-async function imageUrlToUnpaddedDataUrl(imageUrl: string, signal?: AbortSignal): Promise<string | null> {
-  if (signal?.aborted) return null;
-  // Fast-pass already compact WebP/JPEG data URLs under ~450KB without lossy re-encoding
-  if (
-    (imageUrl.startsWith('data:image/webp') || imageUrl.startsWith('data:image/jpeg')) &&
-    imageUrl.length <= 600_000
-  ) {
-    return imageUrl;
+interface ImagePixelBuffer {
+  data: Uint8ClampedArray;
+  width: number;
+  height: number;
+}
+
+function buildProportionalWords(text: string, bbox: LiveTextBBox): LiveTextWord[] {
+  const tokens = text.split(/\s+/).filter(Boolean);
+  const totalChars = Math.max(
+    1,
+    tokens.reduce((sum, tk) => sum + tk.length, 0) + Math.max(0, tokens.length - 1) * 0.45
+  );
+  const lineWidth = Math.max(0.002, bbox.x1 - bbox.x0);
+  let cursor = bbox.x0;
+  return tokens.map((tk, idx) => {
+    const wFrac = tk.length / totalChars;
+    const wx0 = clamp01(cursor);
+    const wx1 = idx === tokens.length - 1 ? bbox.x1 : clamp01(cursor + lineWidth * wFrac);
+    cursor = wx1 + lineWidth * (0.45 / totalChars);
+    return {
+      text: tk,
+      bbox: { x0: wx0, y0: bbox.y0, x1: Math.max(wx0 + 0.001, wx1), y1: bbox.y1 },
+      confidence: 98,
+    };
+  });
+}
+
+function medianChannel(values: number[]): number {
+  if (values.length === 0) return 0;
+  values.sort((a, b) => a - b);
+  return values[values.length >> 1];
+}
+
+/**
+ * Pure local ink-contrast pixel snapper & per-word gap segmenter.
+ * Refines approximate LLM 0..1000 bounding boxes onto real glyph pixels on Dark/Light/colored UIs,
+ * preserving Vietnamese diacritics (ệ, ấ, ộ), trimming empty overhang, and avoiding adjacent icons.
+ */
+export function snapLineAndWordsToPixels(
+  rgba: Uint8ClampedArray,
+  imgW: number,
+  imgH: number,
+  text: string,
+  approxBBox: LiveTextBBox
+): { bbox: LiveTextBBox; words: LiveTextWord[] } {
+  const fallback = () => ({ bbox: approxBBox, words: buildProportionalWords(text, approxBBox) });
+  if (!rgba || imgW < 8 || imgH < 8 || rgba.length < imgW * imgH * 4) return fallback();
+
+  const bx0 = Math.max(0, Math.min(imgW - 1, Math.round(approxBBox.x0 * imgW)));
+  const by0 = Math.max(0, Math.min(imgH - 1, Math.round(approxBBox.y0 * imgH)));
+  const bx1 = Math.max(bx0 + 1, Math.min(imgW - 1, Math.round(approxBBox.x1 * imgW)));
+  const by1 = Math.max(by0 + 1, Math.min(imgH - 1, Math.round(approxBBox.y1 * imgH)));
+  const bw = Math.max(4, bx1 - bx0);
+  const bh = Math.max(4, by1 - by0);
+
+  const padX = Math.max(8, Math.min(Math.round(bh * 1.4), Math.round(bw * 0.38)));
+  const padY = Math.max(4, Math.min(18, Math.round(bh * 0.48)));
+  const rx0 = Math.max(0, bx0 - padX);
+  const ry0 = Math.max(0, by0 - padY);
+  const rx1 = Math.min(imgW - 1, bx1 + padX);
+  const ry1 = Math.min(imgH - 1, by1 + padY);
+
+  // Estimate local background RGB from the top & bottom rows of the search window
+  const bgRs: number[] = [];
+  const bgGs: number[] = [];
+  const bgBs: number[] = [];
+  const stepX = Math.max(1, Math.floor((rx1 - rx0 + 1) / 48));
+  for (const rowY of [ry0, ry1]) {
+    for (let x = rx0; x <= rx1; x += stepX) {
+      const idx = (rowY * imgW + x) * 4;
+      bgRs.push(rgba[idx]);
+      bgGs.push(rgba[idx + 1]);
+      bgBs.push(rgba[idx + 2]);
+    }
   }
+  const bgR = medianChannel(bgRs);
+  const bgG = medianChannel(bgGs);
+  const bgB = medianChannel(bgBs);
+
+  const inkDist = (x: number, y: number): number => {
+    const idx = (y * imgW + x) * 4;
+    const dr = Math.abs(rgba[idx] - bgR);
+    const dg = Math.abs(rgba[idx + 1] - bgG);
+    const db = Math.abs(rgba[idx + 2] - bgB);
+    return dr * 0.3 + dg * 0.59 + db * 0.11 + Math.max(dr, dg, db) * 0.35;
+  };
+
+  // Measure peak ink contrast inside the core LLM box
+  let maxDist = 0;
+  for (let y = by0; y <= by1; y += 1) {
+    for (let x = bx0; x <= bx1; x += 1) {
+      const d = inkDist(x, y);
+      if (d > maxDist) maxDist = d;
+    }
+  }
+  if (maxDist < 20) return fallback();
+  const inkThresh = Math.max(18, Math.min(48, maxDist * 0.32));
+
+  // 1. Vertical ink projection: expand outward from core center, bridging Vietnamese diacritic gaps
+  const coreX0 = Math.max(rx0, bx0 - Math.round(bh * 0.45));
+  const coreX1 = Math.min(rx1, bx1 + Math.round(bh * 0.45));
+  const winH = ry1 - ry0 + 1;
+  const rowInk = new Int32Array(winH);
+  for (let y = ry0; y <= ry1; y += 1) {
+    let count = 0;
+    for (let x = coreX0; x <= coreX1; x += 1) {
+      if (inkDist(x, y) >= inkThresh) count += 1;
+    }
+    rowInk[y - ry0] = count;
+  }
+
+  // Find vertical seed inside [by0..by1]
+  let peakRow = -1;
+  let peakCount = 0;
+  for (let y = by0; y <= by1; y += 1) {
+    const c = rowInk[y - ry0];
+    if (c > peakCount) {
+      peakCount = c;
+      peakRow = y;
+    }
+  }
+  if (peakRow < 0 || peakCount === 0) return fallback();
+
+  const maxVertGap = Math.max(3, Math.round(bh * 0.28));
+  let sy0 = peakRow;
+  let gap = 0;
+  for (let y = peakRow - 1; y >= ry0; y -= 1) {
+    if (rowInk[y - ry0] >= 1) {
+      sy0 = y;
+      gap = 0;
+    } else {
+      gap += 1;
+      if (gap > maxVertGap) break;
+    }
+  }
+  let sy1 = peakRow;
+  gap = 0;
+  for (let y = peakRow + 1; y <= ry1; y += 1) {
+    if (rowInk[y - ry0] >= 1) {
+      sy1 = y;
+      gap = 0;
+    } else {
+      gap += 1;
+      if (gap > maxVertGap) break;
+    }
+  }
+  const snappedH = Math.max(4, sy1 - sy0 + 1);
+
+  // 2. Horizontal ink projection inside [sy0..sy1]
+  const winW = rx1 - rx0 + 1;
+  const colInk = new Int32Array(winW);
+  for (let x = rx0; x <= rx1; x += 1) {
+    let count = 0;
+    for (let y = sy0; y <= sy1; y += 1) {
+      if (inkDist(x, y) >= inkThresh) count += 1;
+    }
+    colInk[x - rx0] = count;
+  }
+
+  // Collect contiguous horizontal ink runs
+  const runs: Array<{ x0: number; x1: number }> = [];
+  let runStart = -1;
+  for (let x = rx0; x <= rx1; x += 1) {
+    if (colInk[x - rx0] >= 1) {
+      if (runStart < 0) runStart = x;
+    } else if (runStart >= 0) {
+      runs.push({ x0: runStart, x1: x - 1 });
+      runStart = -1;
+    }
+  }
+  if (runStart >= 0) runs.push({ x0: runStart, x1: rx1 });
+  if (runs.length === 0) return fallback();
+
+  // Seed with runs overlapping the original LLM box; expand across small char gaps only (avoids adjacent icons)
+  const included = new Array<boolean>(runs.length).fill(false);
+  let anySeed = false;
+  for (let i = 0; i < runs.length; i += 1) {
+    if (runs[i].x1 >= bx0 && runs[i].x0 <= bx1) {
+      included[i] = true;
+      anySeed = true;
+    }
+  }
+  if (!anySeed) return fallback();
+
+  const maxCharExtendGap = Math.max(4, Math.round(snappedH * 0.55));
+  // Expand left for clipped leading letters (e.g. 'T' in 'To-do', 'G' in 'Giao diện')
+  for (let i = runs.length - 2; i >= 0; i -= 1) {
+    if (!included[i] && included[i + 1]) {
+      if (runs[i + 1].x0 - runs[i].x1 <= maxCharExtendGap) {
+        included[i] = true;
+      }
+    }
+  }
+  // Expand right for clipped trailing letters (e.g. 'n' in 'Giao diện')
+  for (let i = 1; i < runs.length; i += 1) {
+    if (!included[i] && included[i - 1]) {
+      if (runs[i].x0 - runs[i - 1].x1 <= maxCharExtendGap) {
+        included[i] = true;
+      }
+    }
+  }
+
+  let sx0 = imgW;
+  let sx1 = -1;
+  for (let i = 0; i < runs.length; i += 1) {
+    if (included[i]) {
+      if (runs[i].x0 < sx0) sx0 = runs[i].x0;
+      if (runs[i].x1 > sx1) sx1 = runs[i].x1;
+    }
+  }
+  if (sx1 <= sx0) return fallback();
+
+  // Guardrail: never collapse a line to a tiny noise speck
+  const snappedW = sx1 - sx0 + 1;
+  if (snappedW < bw * 0.25 || snappedH < bh * 0.4) return fallback();
+
+  const pad = 1;
+  const finalX0 = clamp01((sx0 - pad) / imgW);
+  const finalY0 = clamp01((sy0 - pad) / imgH);
+  const finalX1 = clamp01((sx1 + 1 + pad) / imgW);
+  const finalY1 = clamp01((sy1 + 1 + pad) / imgH);
+  const snappedLineBBox: LiveTextBBox = { x0: finalX0, y0: finalY0, x1: finalX1, y1: finalY1 };
+
+  const tokens = text.split(/\s+/).filter(Boolean);
+  if (tokens.length <= 1) {
+    return {
+      bbox: snappedLineBBox,
+      words: [
+        {
+          text: tokens[0] || text,
+          bbox: snappedLineBBox,
+          confidence: 98,
+        },
+      ],
+    };
+  }
+
+  // 3. Per-word ink-gap segmentation inside [sx0..sx1]
+  const valleys: Array<{ start: number; end: number; width: number; center: number }> = [];
+  let vStart = -1;
+  for (let x = sx0; x <= sx1; x += 1) {
+    if (colInk[x - rx0] === 0) {
+      if (vStart < 0) vStart = x;
+    } else if (vStart >= 0) {
+      const vEnd = x - 1;
+      valleys.push({ start: vStart, end: vEnd, width: vEnd - vStart + 1, center: (vStart + vEnd) / 2 });
+      vStart = -1;
+    }
+  }
+
+  const totalChars = Math.max(
+    1,
+    tokens.reduce((sum, tk) => sum + tk.length, 0) + (tokens.length - 1) * 0.45
+  );
+  const searchRadius = Math.max(10, Math.round(snappedW * 0.18));
+  const splitCols: number[] = [];
+  let accChars = 0;
+  let prevSplitX = sx0;
+  let allSplitsMatched = true;
+
+  for (let i = 0; i < tokens.length - 1; i += 1) {
+    accChars += tokens[i].length + 0.225;
+    const expectedX = sx0 + (accChars / totalChars) * snappedW;
+    accChars += 0.225;
+
+    let bestValley: (typeof valleys)[number] | null = null;
+    let bestScore = -Infinity;
+    for (const v of valleys) {
+      if (v.start <= prevSplitX || v.end >= sx1) continue;
+      if (v.width < 2) continue;
+      const dist = Math.abs(v.center - expectedX);
+      if (dist > searchRadius) continue;
+      // Prefer wider valleys closer to the expected character-proportion split
+      const score = v.width * 2.5 - dist * 0.35;
+      if (score > bestScore) {
+        bestScore = score;
+        bestValley = v;
+      }
+    }
+    if (!bestValley) {
+      allSplitsMatched = false;
+      break;
+    }
+    splitCols.push(Math.round(bestValley.center));
+    prevSplitX = bestValley.end;
+  }
+
+  if (!allSplitsMatched) {
+    return { bbox: snappedLineBBox, words: buildProportionalWords(text, snappedLineBBox) };
+  }
+
+  const bounds = [sx0, ...splitCols, sx1 + 1];
+  const words: LiveTextWord[] = tokens.map((tk, i) => {
+    let wx0 = bounds[i];
+    let wx1 = bounds[i + 1] - 1;
+    while (wx0 < wx1 && colInk[wx0 - rx0] === 0) wx0 += 1;
+    while (wx1 > wx0 && colInk[wx1 - rx0] === 0) wx1 -= 1;
+    return {
+      text: tk,
+      bbox: {
+        x0: clamp01((wx0 - pad) / imgW),
+        y0: finalY0,
+        x1: Math.max(clamp01((wx0 - pad) / imgW) + 0.001, clamp01((wx1 + 1 + pad) / imgW)),
+        y1: finalY1,
+      },
+      confidence: 98,
+    };
+  });
+
+  return { bbox: snappedLineBBox, words };
+}
+
+async function loadImageForVisionAndPixels(
+  imageUrl: string,
+  signal?: AbortSignal
+): Promise<{ dataUrl: string | null; pixels: ImagePixelBuffer | null }> {
+  if (signal?.aborted) return { dataUrl: null, pixels: null };
+  const canFastPassDataUrl =
+    (imageUrl.startsWith('data:image/webp') || imageUrl.startsWith('data:image/jpeg')) &&
+    imageUrl.length <= 600_000;
+
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image();
@@ -1164,7 +1478,7 @@ async function imageUrlToUnpaddedDataUrl(imageUrl: string, signal?: AbortSignal)
       el.onerror = () => reject(new Error('Image load failed'));
       el.src = imageUrl;
     });
-    if (signal?.aborted) return null;
+    if (signal?.aborted) return { dataUrl: null, pixels: null };
     const maxDim = Math.max(1, img.naturalWidth || img.width, img.naturalHeight || img.height);
     const scale = Math.min(1, GEMINI_FAST_VISION_EDGE / maxDim);
     const w = Math.max(1, Math.round((img.naturalWidth || img.width) * scale));
@@ -1172,17 +1486,33 @@ async function imageUrlToUnpaddedDataUrl(imageUrl: string, signal?: AbortSignal)
     const c = document.createElement('canvas');
     c.width = w;
     c.height = h;
-    const ctx = c.getContext('2d');
-    if (!ctx) return imageUrl.startsWith('data:image/') ? imageUrl : null;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    if (!ctx) {
+      return { dataUrl: imageUrl.startsWith('data:image/') ? imageUrl : null, pixels: null };
+    }
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, w, h);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(img, 0, 0, w, h);
-    const webp = c.toDataURL('image/webp', 0.88);
-    return webp.startsWith('data:image/webp') ? webp : c.toDataURL('image/jpeg', 0.9);
+
+    let pixels: ImagePixelBuffer | null = null;
+    try {
+      const imgData = ctx.getImageData(0, 0, w, h);
+      pixels = { data: imgData.data, width: w, height: h };
+    } catch {
+      pixels = null;
+    }
+
+    const dataUrl = canFastPassDataUrl
+      ? imageUrl
+      : (() => {
+          const webp = c.toDataURL('image/webp', 0.88);
+          return webp.startsWith('data:image/webp') ? webp : c.toDataURL('image/jpeg', 0.9);
+        })();
+    return { dataUrl, pixels };
   } catch {
-    return imageUrl.startsWith('data:image/') ? imageUrl : null;
+    return { dataUrl: imageUrl.startsWith('data:image/') ? imageUrl : null, pixels: null };
   }
 }
 
@@ -1194,10 +1524,12 @@ async function tryGeminiVisionBBoxPrimary(
   if (!hasActiveGeminiVisionKey()) return null;
 
   let blocks: Awaited<ReturnType<typeof extractLiveTextBlocksWithGeminiFailover>> = null;
+  let pixels: ImagePixelBuffer | null = null;
   try {
-    const dataUrl = await imageUrlToUnpaddedDataUrl(imageUrl, signal);
-    if (!dataUrl || signal?.aborted) return null;
-    blocks = await extractLiveTextBlocksWithGeminiFailover(dataUrl, signal);
+    const loaded = await loadImageForVisionAndPixels(imageUrl, signal);
+    if (!loaded.dataUrl || signal?.aborted) return null;
+    pixels = loaded.pixels;
+    blocks = await extractLiveTextBlocksWithGeminiFailover(loaded.dataUrl, signal);
   } catch (err) {
     if (signal?.aborted || isAbortError(err)) throw err;
     return null;
@@ -1215,27 +1547,15 @@ async function tryGeminiVisionBBoxPrimary(
     const y1 = clamp01(ymax / 1000);
     if (x1 <= x0 || y1 <= y0) continue;
 
-    // Distribute proportional word boxes across the line bbox for precise word-level drag selection
-    const tokens = text.split(/\s+/).filter(Boolean);
-    const totalChars = Math.max(1, tokens.reduce((sum, tk) => sum + tk.length, 0) + Math.max(0, tokens.length - 1) * 0.45);
-    const lineWidth = x1 - x0;
-    let cursor = x0;
-    const words: LiveTextWord[] = tokens.map((tk, idx) => {
-      const wFrac = tk.length / totalChars;
-      const wx0 = clamp01(cursor);
-      const wx1 = idx === tokens.length - 1 ? x1 : clamp01(cursor + lineWidth * wFrac);
-      cursor = wx1 + lineWidth * (0.45 / totalChars);
-      return {
-        text: tk,
-        bbox: { x0: wx0, y0, x1: Math.max(wx0 + 0.002, wx1), y1 },
-        confidence: 98,
-      };
-    });
+    const approxBBox: LiveTextBBox = { x0, y0, x1, y1 };
+    const snapped = pixels
+      ? snapLineAndWordsToPixels(pixels.data, pixels.width, pixels.height, text, approxBBox)
+      : { bbox: approxBBox, words: buildProportionalWords(text, approxBBox) };
 
     lines.push({
       text,
-      bbox: { x0, y0, x1, y1 },
-      words,
+      bbox: snapped.bbox,
+      words: snapped.words,
       confidence: 98,
     });
   }
@@ -1254,6 +1574,7 @@ async function tryGeminiVisionBBoxPrimary(
     refined: true,
     hasAccurateBBoxes: true,
     bboxCalibrated: true,
+    wordPixelSnapped: Boolean(pixels),
     engine: 'gemini',
     updatedAt: Date.now(),
   };
@@ -1569,7 +1890,7 @@ export async function recognizeImageLiveText(
     if (signal?.aborted) throw createAbortError();
     if (cached && (cached.lines.length > 0 || cached.fullText.trim().length > 0)) {
       options?.onRawResult?.(cached);
-      if ((cached.engine !== 'gemini' || !cached.bboxCalibrated) && hasActiveGeminiVisionKey()) {
+      if ((cached.engine !== 'gemini' || !cached.bboxCalibrated || !cached.wordPixelSnapped) && hasActiveGeminiVisionKey()) {
         void upgradeCachedOfflineWithGemini(cacheKey, imageUrl, options);
       } else if (!cached.refined && cached.lines.length > 0) {
         void tryRefineLinesWithAi(cached, cacheKey, options);

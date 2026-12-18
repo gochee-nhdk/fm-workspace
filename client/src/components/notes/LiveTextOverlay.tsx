@@ -164,29 +164,23 @@ const LIVE_TEXT_SCOPED_STYLES = `
 }
 
 .fm-live-text-layer ::selection {
-  background: rgba(10, 132, 255, 0.36);
+  background: rgba(10, 132, 255, 0.42);
   color: transparent;
 }
 
 .fm-live-text-layer ::-moz-selection {
-  background: rgba(10, 132, 255, 0.36);
+  background: rgba(10, 132, 255, 0.42);
   color: transparent;
 }
 
 .fm-live-text-line {
   box-sizing: border-box;
-  border-radius: 5px;
-  border: 1px solid transparent;
-  transition: background-color ${motionTokens.duration.micro}ms ${motionTokens.easing.smooth}, border-color ${motionTokens.duration.micro}ms ${motionTokens.easing.smooth}, box-shadow ${motionTokens.duration.micro}ms ease;
-}
-
-.fm-live-text-layer[data-interactive="true"] .fm-live-text-line:hover {
-  background-color: rgba(255, 255, 255, 0.08);
-  border-color: rgba(255, 255, 255, 0.16);
+  border-radius: 3px;
+  transition: background-color ${motionTokens.duration.micro}ms ${motionTokens.easing.smooth};
 }
 
 .fm-live-text-layer[data-interactive="true"] .fm-live-text-line[data-copied="true"] {
-  background-color: rgba(48, 209, 88, 0.22);
+  background-color: rgba(48, 209, 88, 0.24);
 }
 
 @keyframes fmLiveTextScanSweep {
@@ -205,7 +199,7 @@ const LIVE_TEXT_SCOPED_STYLES = `
 }
 `;
 
-const SPOTLIGHT_PAD_PX = 4;
+const SPOTLIGHT_PAD_PX = 2;
 
 export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
   imageId,
@@ -318,7 +312,7 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
       // 0ms instant hydration — zero "Đang đọc..." flash
       setResult(syncCached);
       emitStatus(statusFromLiveTextResult(syncCached));
-      if (syncCached.refined && (syncCached.engine !== 'gemini' || syncCached.bboxCalibrated)) {
+      if (syncCached.refined && (syncCached.engine !== 'gemini' || (syncCached.bboxCalibrated && syncCached.wordPixelSnapped))) {
         return () => {
           controller.abort();
         };
