@@ -1,12 +1,10 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import {
   SFDocument,
   SFPlus,
   SFPin,
-  SFPinSlash,
   SFMinus,
   SFXmark,
   SFTrash,
@@ -20,19 +18,14 @@ import {
   SFClock,
   SFBell,
   SFBellBadge,
-  SFCamera,
   SFPhoto,
   SFPhotoBadgePlus,
   SFArrowDownToLine,
   SFChevronLeft,
   SFChevronRight,
   SFChevronDown,
-  SFChevronUp,
   SFWandAndSparkles,
   SFSparkles,
-  SFKey,
-  SFKeyFill,
-  SFChecklist,
   SFListBullet,
   SFListNumber,
   SFTextQuote,
@@ -50,17 +43,14 @@ import {
   SFArrowUpLeftAndArrowDownRight,
   SFArrowDownRightAndArrowUpLeft,
   SFScissors,
-  SFEye,
-  SFEyeSlash,
   AppleNotesBadge,
   SFTextBelowPhoto,
 } from '@/components/ui/AppleIcon';
 import { useNoteStore } from '@/stores/note-store';
-import { QuickNoteColor, QuickNoteItem, TaskReminder, NoteImageAttachment } from '@/types/workspace';
+import { QuickNoteColor, QuickNoteItem, NoteImageAttachment } from '@/types/workspace';
 import { reminderService, playAppleChime } from '@/services/reminderService';
 import {
   compressImageFile,
-  captureScreenViaMedia,
   captureScreenSnapshot,
   downloadImage,
   copyImageToClipboard,
@@ -105,7 +95,6 @@ import {
   formatWritingToolPlainText,
   convertTextToNoteBlocks,
   getStrictSelectionLineRects,
-  getAppleDocSvg,
   generateInlineImageHtml,
   generateFileCardHtml,
   ensureHtml,
@@ -117,9 +106,7 @@ import {
   type ExcelSheetPreview,
   type DocxBlock,
   type PptxSlide,
-  decodeDataUrlText,
   dataUrlToBlob,
-  parseExcelFromDataUrl,
   parseDocxFromDataUrl,
   parsePptxFromDataUrl,
 } from './quick-note/documentParsers';
@@ -128,7 +115,6 @@ export const QuickNoteWindow: React.FC = () => {
   const {
     isOpen,
     isMinimized,
-    isPinned,
     activeNoteId,
     activeTextNoteId,
     activeChecklistId,
@@ -136,7 +122,6 @@ export const QuickNoteWindow: React.FC = () => {
     loadNotes,
     closeNote,
     setMinimized,
-    togglePinned,
     createNote,
     selectNote,
     updateNote,
@@ -191,7 +176,6 @@ export const QuickNoteWindow: React.FC = () => {
   const [lockCurrentPassword, setLockCurrentPassword] = useState('');
   const [lockNewPassword, setLockNewPassword] = useState('');
   const [lockConfirmPassword, setLockConfirmPassword] = useState('');
-  const [showLockNewPassword, setShowLockNewPassword] = useState(false);
 
   // 6-digit Passcode removal modal state (Strictly requires current PIN)
   const [showLockRemoveModal, setShowLockRemoveModal] = useState(false);
@@ -559,8 +543,7 @@ export const QuickNoteWindow: React.FC = () => {
   const attachmentInputRef = useRef<HTMLInputElement>(null);
   const [lockConfigMismatch, setLockConfigMismatch] = useState(false);
 
-  // Smart Tags & AI Writing Tools states (In-place draft directly in active note)
-  const [activeTagFilter, setActiveTagFilter] = useState<string | null>(null);
+  // AI Writing Tools states (In-place draft directly in active note)
   const [showWritingToolsMenu, setShowWritingToolsMenu] = useState(false);
   const [writingToolLoading, setWritingToolLoading] = useState(false);
   const [currentWritingAction, setCurrentWritingAction] = useState<WritingToolAction | null>(null);
@@ -692,20 +675,6 @@ export const QuickNoteWindow: React.FC = () => {
     }
   }, [notes, activeTextNoteId, activeChecklistId, activeNoteId, editorMode]);
   const isNoteLocked = Boolean(activeNote?.isLocked && !unlockedNoteIds.includes(activeNote?.id || ''));
-
-  // ──────── Auto-extract unique #tags across all notes ────────
-  const allUniqueTags = useMemo(() => {
-    const tagSet = new Set<string>();
-    const regex = /#([a-zA-Z0-9_\u00C0-\u1EF9]+)/g;
-    notes.forEach((n) => {
-      const text = `${n.title || ''} ${n.content || ''}`;
-      let match;
-      while ((match = regex.exec(text)) !== null) {
-        tagSet.add(match[1].toLowerCase());
-      }
-    });
-    return Array.from(tagSet);
-  }, [notes]);
 
   // ──────── Ultra-fast memoized character count (zero DOM reflow) ────────
   const localCharCount = useMemo(() => {
@@ -1441,38 +1410,6 @@ export const QuickNoteWindow: React.FC = () => {
     }
   };
 
-  const handleUnlockActiveNote = async (e?: React.FormEvent) => {
-    e?.preventDefault();
-    if (!activeNote || !activeNote.password) return;
-    const { valid, needsUpgrade } = await verifyNotePassword(unlockPasscode, activeNote.password);
-    if (valid) {
-      if (needsUpgrade) {
-        const upgradedHash = await hashNotePasswordV2(unlockPasscode);
-        updateActiveNote({ password: upgradedHash });
-      }
-      const noteContent = activeNote.content || '';
-      const html = ensureHtml(noteContent, activeNote.images);
-      setLocalContent(html);
-      localContentRef.current = html;
-
-      setUnlockedNoteIds((prev) => [...prev, activeNote.id]);
-      setUnlockPasscode('');
-      setUnlockError('');
-      playAppleChime();
-      toast.success('Đã mở khóa ghi chú', { id: 'note-unlock-success' });
-    } else {
-      setUnlockShake(true);
-      setTimeout(() => {
-        setUnlockShake(false);
-        setUnlockPasscode('');
-        setUnlockError('');
-        const input = document.getElementById('note-unlock-pin-hidden') as HTMLInputElement | null;
-        input?.focus();
-      }, 500);
-      setUnlockError('Mã PIN không đúng. Vui lòng thử lại!');
-    }
-  };
-
   // Lock active note back
   const handleLockActiveNoteImmediately = () => {
     if (!activeNote) return;
@@ -1524,20 +1461,6 @@ export const QuickNoteWindow: React.FC = () => {
     setLockConfigMismatch(false);
     playAppleChime();
     toast.success('Đã cài mật khẩu 6 số bảo vệ ghi chú thành công!', { id: 'note-lock-set' });
-  };
-
-  // Remove lock password
-  const handleRemoveLockPassword = () => {
-    if (!activeNote) return;
-    // Security check: cannot remove password if note is currently locked without PIN
-    if (activeNote.isLocked && !unlockedNoteIds.includes(activeNote.id)) {
-      toast.error('Ghi chú đang bị khóa. Bạn phải mở khóa trước khi gỡ mã PIN!');
-      return;
-    }
-    updateActiveNote({ isLocked: false, password: '' });
-    setUnlockedNoteIds((prev) => prev.filter((id) => id !== activeNote.id));
-    setShowLockConfigModal(false);
-    toast.success('Đã gỡ bỏ mật khẩu ghi chú', { id: 'note-lock-removed' });
   };
 
   /** Returns heading level (1–3) for the node at the current cursor position, 0 if not a heading */
@@ -2668,28 +2591,6 @@ export const QuickNoteWindow: React.FC = () => {
     await createNote(type);
   };
 
-  const handleSetTypeFilter = (filter: 'all' | 'note' | 'checklist') => {
-    setTypeFilter(filter);
-    if (filter === 'all') return;
-
-    // Check if active note matches the new filter; if not, switch to first matching note
-    if (activeNote) {
-      const isChecklist = activeNote.noteType === 'checklist';
-      const isMatch = filter === 'note' ? !isChecklist : isChecklist;
-      if (isMatch) return;
-    }
-
-    const matching = notes.find((n) => {
-      const isChecklist = n.noteType === 'checklist';
-      return filter === 'note' ? !isChecklist : isChecklist;
-    });
-
-    if (matching) {
-      savePendingDraft(activeNoteIdRef.current);
-      selectNote(matching.id);
-    }
-  };
-
   const handleSelectNote = (id: string) => {
     if (id === activeNote?.id) return;
     if (writingToolAbortControllerRef.current) {
@@ -2818,7 +2719,6 @@ export const QuickNoteWindow: React.FC = () => {
         activeNoteIdRef.current = activeNote.id;
         const initialTitle = activeNote?.title || '';
         const initialContent = activeNote?.content || '';
-        const initialChecklist = (activeNote as any).checklistContent || '';
 
         setLocalTitle(initialTitle);
         localTitleRef.current = initialTitle;
@@ -2937,10 +2837,6 @@ export const QuickNoteWindow: React.FC = () => {
         if (typeFilter === 'note' && isChecklist) return false;
         if (typeFilter === 'checklist' && !isChecklist) return false;
 
-        if (activeTagFilter) {
-          const text = `${n.title || ''} ${n.content || ''}`.toLowerCase();
-          if (!text.includes(`#${activeTagFilter.toLowerCase()}`)) return false;
-        }
         if (!searchTerm.trim()) return true;
         const q = searchTerm.toLowerCase();
         return (
@@ -2955,10 +2851,7 @@ export const QuickNoteWindow: React.FC = () => {
         if (!aPinned && bPinned) return 1;
         return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
       });
-  }, [notes, typeFilter, activeTagFilter, searchTerm]);
-
-  const countNotes = notes.filter((n) => n.noteType !== 'checklist').length;
-  const countChecklists = notes.filter((n) => n.noteType === 'checklist').length;
+  }, [notes, typeFilter, searchTerm]);
 
   const handleTitleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = e.target.value;
@@ -3497,7 +3390,6 @@ export const QuickNoteWindow: React.FC = () => {
   const checklistTotal = checklistRows.length;
   const checklistCompleted = checklistRows.filter((r) => r.completed).length;
   const checklistPercent = checklistTotal > 0 ? Math.round((checklistCompleted / checklistTotal) * 100) : 0;
-  const activeTaskRemindersCount = (activeNote?.taskReminders || []).filter((tr) => !tr.reminderCompleted).length;
 
   // Toggle single checklist row directly in note
   const handleToggleChecklistRow = (lineIndex: number) => {
@@ -3657,7 +3549,7 @@ export const QuickNoteWindow: React.FC = () => {
 
   // ──────── Individual Task Reminder Handlers ────────
   const handleSaveIndividualTaskReminder = async (
-    lineIndex: number,
+    _lineIndex: number,
     taskId: string,
     taskText: string,
     datetimeStr: string | null,
@@ -3875,7 +3767,6 @@ export const QuickNoteWindow: React.FC = () => {
   // Only render if opened and not currently minimized (unless minimizing/closing animation is running)
   if (!isOpen || (isMinimized && !isWindowMinimizing && !isWindowClosing)) return null;
 
-  const currentColorConfig = COLOR_MAP[activeNote?.color || 'amber'];
   const currentW = isCompactWindow
     ? compactSize.width
     : windowSize.width;
@@ -5009,7 +4900,7 @@ export const QuickNoteWindow: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => handleToggleChecklistRow(row.lineIndex)}
-                            className={`w-[19px] h-[19px] rounded-full flex items-center justify-center transition-[transform,opacity] duration-200 ease-spring cursor-pointer shrink-0 active:scale-85 my-auto ${
+                            className={`w-5 h-5 rounded-full flex items-center justify-center transition-[transform,opacity,background-color,border-color] duration-200 ease-spring cursor-pointer shrink-0 active:scale-85 my-auto ${
                               row.completed
                                 ? 'bg-[#34c759] dark:bg-[#30d158] text-white shadow-xs border-transparent'
                                 : 'border-[1.5px] border-black/30 dark:border-white/35 hover:border-[#0071e3] dark:hover:border-[#2997ff] bg-transparent hover:bg-black/[0.03] dark:hover:bg-white/[0.05]'
@@ -5020,8 +4911,8 @@ export const QuickNoteWindow: React.FC = () => {
                             aria-label={row.completed ? 'Đánh dấu chưa xong' : 'Đánh dấu đã hoàn thành'}
                           >
                             <SFCheckmark
-                              size={10.5}
-                              className={`stroke-[3] text-white drop-shadow-xs transition-[transform,opacity] duration-200 ease-spring ${
+                              size={11}
+                              className={`text-white transition-[transform,opacity] duration-200 ease-spring ${
                                 row.completed ? 'opacity-100 scale-100' : 'opacity-0 scale-50'
                               }`}
                             />
@@ -5049,8 +4940,8 @@ export const QuickNoteWindow: React.FC = () => {
                             }`}
                           />
 
-                          {/* Apple Reminders Action Group: Refined Date Badge/Button + Clean Soft Delete Button */}
-                          <div className="flex items-center gap-1 shrink-0 ml-auto select-none opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-150">
+                          {/* Apple Reminders Action Group: Active reminder badge stays visible; hover actions fade in cleanly */}
+                          <div className="flex items-center gap-1 shrink-0 ml-auto select-none">
                             {row.reminderAt ? (
                               <button
                                 type="button"
@@ -5062,7 +4953,7 @@ export const QuickNoteWindow: React.FC = () => {
                                     reminderAt: toDatetimeLocal(new Date(row.reminderAt!)),
                                   });
                                 }}
-                                className="!opacity-100 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium tracking-tight text-[#0071e3] dark:text-[#2997ff] bg-[#0071e3]/10 dark:bg-[#2997ff]/15 hover:bg-[#0071e3]/18 dark:hover:bg-[#2997ff]/25 active:scale-95 transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer border border-[#0071e3]/20 dark:border-[#2997ff]/25 shadow-2xs"
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium tracking-tight text-[#0071e3] dark:text-[#2997ff] bg-[#0071e3]/10 dark:bg-[#2997ff]/15 hover:bg-[#0071e3]/18 dark:hover:bg-[#2997ff]/25 active:scale-95 transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer border border-[#0071e3]/20 dark:border-[#2997ff]/25 shadow-2xs"
                                 title="Nhấp để đổi giờ hoặc hủy nhắc cho việc này"
                               >
                                 <SFClock size={13} className="text-[#0071e3] dark:text-[#2997ff] shrink-0" />
@@ -5079,7 +4970,7 @@ export const QuickNoteWindow: React.FC = () => {
                                     reminderAt: toDatetimeLocal(new Date(Date.now() + 30 * 60 * 1000)),
                                   });
                                 }}
-                                className="w-7 h-7 rounded-full flex items-center justify-center text-[#86868b] dark:text-[#a1a1a6] hover:text-[#0071e3] dark:hover:text-[#2997ff] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] active:scale-90 transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer"
+                                className="w-7 h-7 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 focus-within:opacity-100 focus-visible:opacity-100 text-[#86868b] dark:text-[#a1a1a6] hover:text-[#0071e3] dark:hover:text-[#2997ff] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] active:scale-90 transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer"
                                 title="Hẹn giờ nhắc cho công việc này"
                                 aria-label="Hẹn giờ nhắc"
                               >
@@ -5091,7 +4982,7 @@ export const QuickNoteWindow: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => handleDeleteChecklistRow(row.lineIndex)}
-                              className="w-7 h-7 rounded-full flex items-center justify-center text-[#86868b] dark:text-[#a1a1a6] hover:text-[#ff3b30] dark:hover:text-[#ff453a] hover:bg-rose-500/10 active:scale-90 transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer"
+                              className="w-7 h-7 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 focus-within:opacity-100 focus-visible:opacity-100 text-[#86868b] dark:text-[#a1a1a6] hover:text-[#ff3b30] dark:hover:text-[#ff453a] hover:bg-rose-500/10 active:scale-90 transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer"
                               title="Xóa công việc này"
                               aria-label="Xóa công việc"
                             >
@@ -5101,13 +4992,15 @@ export const QuickNoteWindow: React.FC = () => {
                         </div>
                       ))}
 
-                      {/* Add New Item Row inside grouped list */}
+                      {/* Add New Item Row inside grouped list — 1:1 aligned with checkbox column */}
                       <button
                         type="button"
                         onClick={() => handleInsertChecklistRowAfter()}
-                        className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-[13px] text-[#86868b] dark:text-[#76767b] hover:text-[#0071e3] dark:hover:text-[#2997ff] hover:bg-black/[0.02] dark:hover:bg-white/[0.02] active:scale-[0.99] transition-[transform,background-color,color] duration-150 ease-spring touch-manipulation cursor-pointer text-left"
+                        className="w-full flex items-center gap-3 px-3.5 py-2.5 text-[13px] text-[#86868b] dark:text-[#76767b] hover:text-[#0071e3] dark:hover:text-[#2997ff] hover:bg-black/[0.02] dark:hover:bg-white/[0.02] active:scale-[0.99] transition-[transform,background-color,color] duration-150 ease-spring touch-manipulation cursor-pointer text-left"
                       >
-                        <SFPlus size={14} className="text-[#0071e3] dark:text-[#2997ff] shrink-0" />
+                        <span className="w-5 h-5 flex items-center justify-center shrink-0">
+                          <SFPlus size={14} className="text-[#0071e3] dark:text-[#2997ff]" />
+                        </span>
                         <span>Thêm mục mới...</span>
                       </button>
                     </div>

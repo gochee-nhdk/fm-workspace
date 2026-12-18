@@ -3,7 +3,6 @@ import {
   setCachedLocalSecret,
   removeCachedLocalSecret,
 } from './localSecretVault';
-import React from 'react';
 import axios, { AxiosError } from 'axios';
 import { noteService } from './noteService';
 import { QuickNoteItem, TaskReminder, EmailProviderType } from '@/types/workspace';

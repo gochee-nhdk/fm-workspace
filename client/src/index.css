@@ -1492,13 +1492,12 @@ tbody td {
   position: relative;
   pointer-events: auto;
   border-radius: 9999px;
-  padding: 9px 20px 9px 12px;
-  width: max-content;
-  min-width: 280px;
-  max-width: min(92vw, 440px);
+  padding: 8px 18px 8px 11px;
+  width: fit-content;
+  max-width: min(92vw, 460px);
   flex-shrink: 0;
   margin: 0 auto;
-  background: rgba(255, 255, 255, 0.90);
+  background: rgba(255, 255, 255, 0.92);
   backdrop-filter: blur(20px) saturate(180%);
   -webkit-backdrop-filter: blur(20px) saturate(180%);
   border: 1px solid rgba(255, 255, 255, 0.9);
@@ -1519,12 +1518,21 @@ tbody td {
   letter-spacing: -0.015em;
   display: inline-flex;
   align-items: center;
-  gap: 12px;
+  justify-content: center;
+  gap: 10px;
   user-select: none;
   overflow: hidden;
   cursor: pointer;
-  white-space: nowrap;
+  white-space: normal;
   transition: transform 0.24s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.24s ease, opacity 0.24s ease;
+}
+
+.liquid-glass-macos27-toast.toast-rich {
+  border-radius: 20px;
+  padding: 10px 14px;
+  min-width: min(92vw, 320px);
+  max-width: min(92vw, 430px);
+  justify-content: flex-start;
 }
 
 .liquid-glass-macos27-toast:hover {
@@ -1560,7 +1568,7 @@ tbody td {
   left: 0;
   right: 0;
   bottom: 0;
-  border-radius: 9999px;
+  border-radius: inherit;
   pointer-events: none;
   background: linear-gradient(
     105deg,

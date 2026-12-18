@@ -22,7 +22,7 @@ export interface MapPreviewModalProps {
  * Normalizes and cleans Vietnamese addresses for optimal Google Maps geocoding.
  * Resolves building numbers and drops an exact pin instead of a district-level view.
  */
-export function cleanAddressForMap(rawAddress: string, storeCode?: string): string {
+export function cleanAddressForMap(rawAddress: string): string {
   if (!rawAddress) return '';
   let str = rawAddress.trim()
     .replace(/[.;,]+$/, '') // remove trailing punctuation like '.' in 'TP.HCM.'
@@ -141,7 +141,7 @@ export function getMapEmbedUrl(
 
   // 2. Try cleaned address with city + Vietnam
   if (address && address.trim()) {
-    const cleanAddr = cleanAddressForMap(address, storeCode);
+    const cleanAddr = cleanAddressForMap(address);
     return {
       url: `https://www.google.com/maps?q=${encodeURIComponent(cleanAddr)}&hl=vi&t=m&z=17&output=embed`,
       queryUsed: cleanAddr,
@@ -184,7 +184,7 @@ export function getExternalMapUrl(address: string, googleMaps?: string, storeCod
   if (googleMaps && /^https?:\/\//i.test(googleMaps.trim())) {
     return googleMaps.trim();
   }
-  const query = address ? cleanAddressForMap(address, storeCode) : `Farmers Market ${storeCode || ''}`;
+  const query = address ? cleanAddressForMap(address) : `Farmers Market ${storeCode || ''}`;
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
 }
 

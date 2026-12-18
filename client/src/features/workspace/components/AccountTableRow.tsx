@@ -42,7 +42,6 @@ export const AccountTableRow = React.memo<AccountTableRowProps>(({
   isSelected,
   onToggleSelect,
   onTogglePassword,
-  onDragStart,
   onDragOver,
   onDragLeave,
   onDrop,

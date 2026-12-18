@@ -39,7 +39,6 @@ export const LinkTableRow = React.memo<LinkTableRowProps>(({
   copiedKey,
   isSelected,
   onToggleSelect,
-  onDragStart,
   onDragOver,
   onDragLeave,
   onDrop,

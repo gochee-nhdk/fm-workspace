@@ -36,7 +36,6 @@ export const toggleThemeWithIris = (
     return;
   }
 
-  const root = document.documentElement;
   const isGoingDark = nextResolved === 'dark';
 
   // Determine button origin coordinates (x, y)

@@ -12,7 +12,6 @@ import {
 } from '@/components/ui/AppleIcon';
 import {
   getGeminiKeysPool,
-  setStoredGeminiKey,
   addGeminiKey,
   updateGeminiKey,
   deleteGeminiKey,
