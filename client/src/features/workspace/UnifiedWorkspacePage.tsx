@@ -7,6 +7,7 @@ import {
   SFPlus,
   SFArrowDownDocument,
   SFArrowUpDocument,
+  SFDocumentOnClipboard,
 } from 'sf-symbols-lib';
 import { Button } from '@/components/ui/button';
 import { dataService } from '@/services/dataService';
@@ -24,7 +25,12 @@ import { useTableDragAndDrop } from './hooks/useTableDragAndDrop';
 import { WorkspaceSearchBar } from './components/WorkspaceSearchBar';
 import { WorkspaceTables } from './components/WorkspaceTables';
 import { BatchActionBar } from './components/BatchActionBar';
+import { TodayFocusStrip } from './components/TodayFocusStrip';
 import { sortLinksWithFavorites } from './utils/linkSort';
+
+const QuickPasteModal = React.lazy(() =>
+  import('@/components/excel/QuickPasteModal').then((m) => ({ default: m.QuickPasteModal }))
+);
 
 const TAB_ORDER = ['accounts', 'links', 'stores'] as const;
 
@@ -54,6 +60,8 @@ export const UnifiedWorkspacePage: React.FC = () => {
     loadData,
     handleReorder,
     handleToggleFavorite,
+    handleToggleFavoriteAccount,
+    handleToggleFavoriteStore,
     deleteSingleItem,
     deleteBatchItems,
   } = useWorkspaceData();
@@ -76,7 +84,16 @@ export const UnifiedWorkspacePage: React.FC = () => {
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('ALL');
+  const [selectedStoreType, setSelectedStoreType] = useState('ALL');
   const [onlyFavorites, setOnlyFavorites] = useState(false);
+  const [quickPasteOpen, setQuickPasteOpen] = useState(false);
+  const [hasOpenedQuickPaste, setHasOpenedQuickPaste] = useState(false);
+
+  useEffect(() => {
+    if (quickPasteOpen && !hasOpenedQuickPaste) {
+      setHasOpenedQuickPaste(true);
+    }
+  }, [quickPasteOpen, hasOpenedQuickPaste]);
 
   useEffect(() => {
     const handler = setTimeout(() => {
@@ -185,6 +202,8 @@ export const UnifiedWorkspacePage: React.FC = () => {
       setActiveTab(tab);
       setSearch('');
       setSelectedCategory('ALL');
+      setSelectedStoreType('ALL');
+      setOnlyFavorites(false);
       setSelectedIds(new Set());
       startTransition(() => {
         setSearchParams({ tab }, { replace: true });
@@ -288,28 +307,67 @@ export const UnifiedWorkspacePage: React.FC = () => {
     return sortLinksWithFavorites(result);
   }, [links, debouncedSearch, selectedCategory, onlyFavorites]);
 
+  const { storeTypes, storeTypeCounts } = useMemo(() => {
+    const counts: Record<string, number> = {};
+    stores.forEach((s) => {
+      const t = s.type?.trim();
+      if (t) {
+        counts[t] = (counts[t] || 0) + 1;
+      }
+    });
+    return {
+      storeTypes: Object.keys(counts).sort(),
+      storeTypeCounts: counts,
+    };
+  }, [stores]);
+
   const filteredAccounts = useMemo(() => {
-    if (!debouncedSearch.trim()) return accounts;
-    const q = debouncedSearch.trim().toLowerCase();
-    return accounts.filter(
-      (a) =>
-        a.software.toLowerCase().includes(q) ||
-        a.username.toLowerCase().includes(q) ||
-        (a.link && a.link.toLowerCase().includes(q)) ||
-        (a.note && a.note.toLowerCase().includes(q))
-    );
-  }, [accounts, debouncedSearch]);
+    let result = accounts;
+    if (onlyFavorites) result = result.filter((a) => a.favorite);
+    if (debouncedSearch.trim()) {
+      const q = debouncedSearch.trim().toLowerCase();
+      result = result.filter(
+        (a) =>
+          a.software.toLowerCase().includes(q) ||
+          a.username.toLowerCase().includes(q) ||
+          (a.link && a.link.toLowerCase().includes(q)) ||
+          (a.note && a.note.toLowerCase().includes(q))
+      );
+    }
+    return [...result].sort((a, b) => Number(Boolean(b.favorite)) - Number(Boolean(a.favorite)));
+  }, [accounts, debouncedSearch, onlyFavorites]);
 
   const filteredStores = useMemo(() => {
-    if (!debouncedSearch.trim()) return stores;
-    const q = debouncedSearch.trim().toLowerCase();
-    return stores.filter(
-      (s) =>
-        s.storeCode.toLowerCase().includes(q) ||
-        s.address.toLowerCase().includes(q) ||
-        (s.type && s.type.toLowerCase().includes(q))
-    );
-  }, [stores, debouncedSearch]);
+    let result = stores;
+    if (onlyFavorites) result = result.filter((s) => s.favorite);
+    if (selectedStoreType !== 'ALL') {
+      result = result.filter((s) => s.type?.trim() === selectedStoreType);
+    }
+    if (debouncedSearch.trim()) {
+      const q = debouncedSearch.trim().toLowerCase();
+      result = result.filter(
+        (s) =>
+          s.storeCode.toLowerCase().includes(q) ||
+          s.address.toLowerCase().includes(q) ||
+          (s.type && s.type.toLowerCase().includes(q))
+      );
+    }
+    return [...result].sort((a, b) => Number(Boolean(b.favorite)) - Number(Boolean(a.favorite)));
+  }, [stores, debouncedSearch, onlyFavorites, selectedStoreType]);
+
+  const pinnedCountForTab = useMemo(() => {
+    if (activeTab === 'links') return links.filter((l) => l.favorite).length;
+    if (activeTab === 'accounts') return accounts.filter((a) => a.favorite).length;
+    return stores.filter((s) => s.favorite).length;
+  }, [activeTab, links, accounts, stores]);
+
+  const totalPinnedCount = useMemo(
+    () =>
+      links.filter((l) => l.favorite).length +
+      accounts.filter((a) => a.favorite).length +
+      stores.filter((s) => s.favorite).length,
+    [links, accounts, stores]
+  );
 
   // Prune selectedIds whenever visible list changes so hidden rows are never targeted
   useEffect(() => {
@@ -337,6 +395,7 @@ export const UnifiedWorkspacePage: React.FC = () => {
     setSearch('');
     setDebouncedSearch('');
     setSelectedCategory('ALL');
+    setSelectedStoreType('ALL');
     setOnlyFavorites(false);
   }, []);
 
@@ -441,6 +500,17 @@ export const UnifiedWorkspacePage: React.FC = () => {
               variant="liquiGlass"
               size="sm"
               className="h-[38px] px-3.5 sm:px-4 rounded-full text-[13px] leading-none font-medium whitespace-nowrap shrink-0"
+              onClick={() => setQuickPasteOpen(true)}
+              icon={<SFDocumentOnClipboard size={14} className="text-amber-600 dark:text-amber-400" />}
+              title="Dán nhanh nhiều dòng từ Excel, Google Sheets hoặc Zalo"
+            >
+              Dán nhanh
+            </Button>
+
+            <Button
+              variant="liquiGlass"
+              size="sm"
+              className="h-[38px] px-3.5 sm:px-4 rounded-full text-[13px] leading-none font-medium whitespace-nowrap shrink-0"
               onClick={() => window.dispatchEvent(new CustomEvent('fm:open-import'))}
               icon={<SFArrowDownDocument size={14} className="text-emerald-600 dark:text-emerald-400" />}
               title="Nhập file Excel vào hệ thống"
@@ -450,7 +520,7 @@ export const UnifiedWorkspacePage: React.FC = () => {
 
             <Button
               variant="primary"
-              className="h-[38px] px-4 rounded-full text-[13px] leading-none font-semibold shadow-sm flex-1 sm:flex-initial justify-center whitespace-nowrap shrink-0"
+              className="h-[38px] px-4 rounded-full text-[13px] leading-none font-semibold shadow-sm flex-1 basis-full sm:basis-auto sm:flex-initial justify-center whitespace-nowrap shrink-0"
               onClick={handleOpenAdd}
               icon={<SFPlus size={15} />}
             >
@@ -462,17 +532,29 @@ export const UnifiedWorkspacePage: React.FC = () => {
         </div>
       </div>
 
-      <div className="max-w-7xl mx-auto space-y-5 mt-5">
+      <div className="max-w-7xl mx-auto space-y-4 mt-4">
+        <TodayFocusStrip
+          pinnedCount={totalPinnedCount}
+          onFilterPinned={() => setOnlyFavorites((prev) => !prev)}
+          onlyFavoritesActive={onlyFavorites}
+        />
+
         <WorkspaceSearchBar
           activeTab={activeTab}
           search={search}
           onSearchChange={setSearch}
           onlyFavorites={onlyFavorites}
           onToggleFavorites={() => setOnlyFavorites((prev) => !prev)}
+          pinnedCount={pinnedCountForTab}
           selectedCategory={selectedCategory}
           onSelectCategory={setSelectedCategory}
           categories={categories}
           links={links}
+          selectedStoreType={selectedStoreType}
+          onSelectStoreType={setSelectedStoreType}
+          storeTypes={storeTypes}
+          storeTypeCounts={storeTypeCounts}
+          totalStoresCount={stores.length}
           resultCount={resultCount}
         />
 
@@ -485,6 +567,7 @@ export const UnifiedWorkspacePage: React.FC = () => {
           search={search}
           onlyFavorites={onlyFavorites}
           selectedCategory={selectedCategory}
+          selectedStoreType={selectedStoreType}
           onClearFilters={handleClearFilters}
           onOpenAdd={handleOpenAdd}
           filteredLinks={filteredLinks}
@@ -509,6 +592,8 @@ export const UnifiedWorkspacePage: React.FC = () => {
           showPasswordMap={showPasswordMap}
           onTogglePassword={handleTogglePassword}
           onToggleFavorite={handleToggleFavorite}
+          onToggleFavoriteAccount={handleToggleFavoriteAccount}
+          onToggleFavoriteStore={handleToggleFavoriteStore}
           onEditLink={handleEditLink}
           onDeleteLink={handleDeleteLink}
           onEditAccount={handleEditAccount}
@@ -591,6 +676,20 @@ export const UnifiedWorkspacePage: React.FC = () => {
           onClose={() => setPreviewMapStore(null)}
           store={previewMapStore}
         />
+
+        {hasOpenedQuickPaste && (
+          <React.Suspense fallback={null}>
+            <QuickPasteModal
+              isOpen={quickPasteOpen}
+              activeTab={activeTab}
+              onClose={() => setQuickPasteOpen(false)}
+              onImported={async () => {
+                await loadData();
+                window.dispatchEvent(new CustomEvent('fm:workspace-refresh'));
+              }}
+            />
+          </React.Suspense>
+        )}
 
         <ConfirmDeleteDialog
           isOpen={batchDeleteOpen}

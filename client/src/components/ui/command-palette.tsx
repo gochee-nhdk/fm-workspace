@@ -22,13 +22,17 @@ import {
   SFKey,
   SFPaintpalette,
   SFLock,
+  SFSquareOnSquare,
+  SFCheckmark,
 } from 'sf-symbols-lib';
+import toast from 'react-hot-toast';
+import { formatStoreSummary } from '@/features/workspace/utils/storeFormat';
 import { dataService } from '@/services/dataService';
 import { noteService } from '@/services/noteService';
 import { LinkItem, AccountItem, StoreItem, QuickNoteItem } from '@/types/workspace';
 import { useUiStore, resolveTheme } from '@/stores/ui-store';
 import { useNoteStore } from '@/stores/note-store';
-import { cn } from '@/lib/utils';
+import { cn, sanitizeUrl } from '@/lib/utils';
 import { CloseButton } from '@/components/ui/close-button';
 import { toggleThemeWithIris } from '@/lib/themeTransition';
 import { useAnimatedPresence } from '@/hooks/useAnimatedPresence';
@@ -53,6 +57,8 @@ interface PaletteItem {
   mapsUrl?: string;
   path?: string;
   noteId?: string;
+  copyText?: string;
+  copyLabel?: string;
   icon: React.ReactNode;
   iconBg: string;
   iconColor: string;
@@ -176,6 +182,33 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const [notes, setNotes] = useState<QuickNoteItem[]>([]);
   const [selectedIndex, setSelectedIndex] = useState<number>(0);
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
+  const [copiedItemId, setCopiedItemId] = useState<string | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  const handleQuickCopy = useCallback(async (e: React.MouseEvent, item: PaletteItem) => {
+    e.stopPropagation();
+    e.preventDefault();
+    if (!item.copyText) return;
+    try {
+      await navigator.clipboard.writeText(item.copyText);
+      const key = `${item.type}-${item.id}`;
+      setCopiedItemId(key);
+      toast.success(`Đã sao chép ${item.copyLabel || 'nội dung'}!`, { id: `cp-copy-${key}` });
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopiedItemId((prev) => (prev === key ? null : prev));
+      }, 1500);
+    } catch {
+      toast.error('Trình duyệt từ chối quyền sao chép');
+    }
+  }, []);
 
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -562,6 +595,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       tag: l.category || 'Links',
       searchText: `${l.link || ''} ${l.note || ''}`,
       url: l.link,
+      copyText: l.link || undefined,
+      copyLabel: 'đường dẫn',
       icon: <SFLink size={16} />,
       iconBg: 'bg-sky-500/12 dark:bg-sky-500/20',
       iconColor: 'text-sky-600 dark:text-sky-400',
@@ -575,6 +610,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       tag: 'Tài khoản',
       searchText: `${a.username} ${a.link || ''} ${a.note || ''}`,
       path: '/?tab=accounts',
+      copyText: a.password || a.username || undefined,
+      copyLabel: a.password ? 'mật khẩu' : 'tài khoản',
       icon: <SFShieldFill size={16} />,
       iconBg: 'bg-emerald-500/12 dark:bg-emerald-500/20',
       iconColor: 'text-emerald-600 dark:text-emerald-400',
@@ -589,6 +626,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       searchText: `${s.storeCode} ${s.address || ''} ${s.googleMaps || ''}`,
       mapsUrl: s.googleMaps,
       path: '/?tab=stores',
+      copyText: formatStoreSummary(s),
+      copyLabel: 'thông tin cửa hàng',
       icon: <SFStorefront size={16} />,
       iconBg: 'bg-amber-500/12 dark:bg-amber-500/20',
       iconColor: 'text-amber-600 dark:text-amber-400',
@@ -705,16 +744,18 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       }
 
       if (item.type === 'link') {
-        if (item.url && /^https?:\/\//i.test(item.url.trim())) {
-          window.open(item.url.trim(), '_blank', 'noopener,noreferrer');
+        const safeUrl = sanitizeUrl(item.url);
+        if (safeUrl) {
+          window.open(safeUrl, '_blank', 'noopener,noreferrer');
         } else {
           navigate(`/?tab=links&q=${encodeURIComponent(item.label || '')}`);
         }
       } else if (item.type === 'account') {
         navigate(`/?tab=accounts&q=${encodeURIComponent(item.label || '')}`);
       } else if (item.type === 'store') {
-        if (item.mapsUrl && /^https?:\/\//i.test(item.mapsUrl.trim())) {
-          window.open(item.mapsUrl.trim(), '_blank', 'noopener,noreferrer');
+        const safeMapsUrl = sanitizeUrl(item.mapsUrl);
+        if (safeMapsUrl) {
+          window.open(safeMapsUrl, '_blank', 'noopener,noreferrer');
         } else {
           navigate(`/?tab=stores&q=${encodeURIComponent(item.tag || item.label || '')}`);
         }
@@ -1032,12 +1073,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             <div id="command-palette-listbox" role="listbox" aria-label="Kết quả tìm kiếm" className="space-y-1">
               {results.map((item, idx) => {
                 const isSelected = idx === selectedIndex;
+                const copyKey = `${item.type}-${item.id}`;
+                const isCopied = copiedItemId === copyKey;
                 return (
-                  <button
+                  <div
                     key={`${item.type}-${item.id || item.path}-${idx}`}
                     id={`cp-option-${idx}`}
-                    type="button"
                     role="option"
+                    tabIndex={-1}
                     aria-selected={isSelected}
                     data-cp-index={idx}
                     onClick={() => handleExecute(item)}
@@ -1087,6 +1130,37 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                       )}
                     </div>
 
+                    {/* 1-Click Direct Copy Action */}
+                    {item.copyText && (
+                      <button
+                        type="button"
+                        onClick={(e) => handleQuickCopy(e, item)}
+                        className={cn(
+                          'inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold transition-[transform,background-color,color,opacity] duration-150 ease-spring active:scale-90 cursor-pointer shrink-0 border',
+                          isCopied
+                            ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30'
+                            : 'bg-white/80 dark:bg-white/[0.09] hover:bg-[#0071e3] hover:text-white dark:hover:bg-[#2997ff] text-[#555558] dark:text-[#d1d1d6] border-black/[0.07] dark:border-white/10 opacity-85 group-hover:opacity-100'
+                        )}
+                        title={`Sao chép nhanh ${item.copyLabel || 'nội dung'}`}
+                        aria-label={`Sao chép ${item.copyLabel || 'nội dung'}`}
+                      >
+                        {isCopied ? (
+                          <SFCheckmark size={11.5} />
+                        ) : (
+                          <SFSquareOnSquare size={11.5} />
+                        )}
+                        <span className="hidden sm:inline">
+                          {isCopied
+                            ? 'Đã chép'
+                            : item.type === 'account'
+                            ? 'Chép MK'
+                            : item.type === 'store'
+                            ? 'Chép CH'
+                            : 'Chép'}
+                        </span>
+                      </button>
+                    )}
+
                     {/* Right Action Hint */}
                     {isSelected ? (
                       <div className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-black/[0.05] dark:bg-white/10 text-[11px] font-medium text-[#0066cc] dark:text-[#4da6ff] shrink-0">
@@ -1098,7 +1172,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                     ) : (
                       <SFArrowRight size={14} className="shrink-0 text-[#86868b] opacity-40 group-hover:opacity-80 transition-opacity" />
                     )}
-                  </button>
+                  </div>
                 );
               })}
             </div>

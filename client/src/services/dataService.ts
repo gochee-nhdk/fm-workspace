@@ -268,6 +268,13 @@ class DataService {
     return { ...updated, password: nextPlainPassword };
   }
 
+  async toggleFavoriteAccount(id: string): Promise<AccountItem> {
+    await this.ensureInitialized();
+    const existing = await idbGetById<AccountItem>(STORES.ACCOUNTS, id);
+    if (!existing) throw new Error('Tài khoản không tồn tại');
+    return this.updateAccount(id, { favorite: !existing.favorite });
+  }
+
   async deleteAccount(id: string): Promise<void> {
     await this.ensureInitialized();
     const existing = await idbGetById<AccountItem>(STORES.ACCOUNTS, id);
@@ -327,6 +334,13 @@ class DataService {
     await idbPut(STORES.STORES, updated);
     await this.logActivity('update', 'STORE', updated.id, `Đã cập nhật cửa hàng: ${updated.storeCode}`);
     return updated;
+  }
+
+  async toggleFavoriteStore(id: string): Promise<StoreItem> {
+    await this.ensureInitialized();
+    const existing = await idbGetById<StoreItem>(STORES.STORES, id);
+    if (!existing) throw new Error('Cửa hàng không tồn tại');
+    return this.updateStore(id, { favorite: !existing.favorite });
   }
 
   async deleteStore(id: string): Promise<void> {

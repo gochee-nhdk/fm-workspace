@@ -58,8 +58,14 @@ import {
 } from '@/services/noteImageService';
 import { SnippingToolOverlay } from '@/components/notes/SnippingToolOverlay';
 import { LiveTextOverlay, type LiveTextStatus } from '@/components/notes/LiveTextOverlay';
+import { SFListBulletClipboard, SFMessage } from 'sf-symbols-lib';
 import { WritingToolDraftPanel } from './quick-note/WritingToolDraftPanel';
 import { FilePreviewLightbox } from './quick-note/FilePreviewLightbox';
+import {
+  QUICK_NOTE_TEMPLATES,
+  formatNoteForZaloMessage,
+  type QuickNoteTemplate,
+} from './quick-note/noteTemplates';
 
 const ImageEditorModal = React.lazy(() =>
   import('@/components/notes/ImageEditorModal').then((m) => ({ default: m.ImageEditorModal }))
@@ -138,6 +144,9 @@ export const QuickNoteWindow: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | 'note' | 'checklist'>('all');
   const [copied, setCopied] = useState(false);
+  const [copiedZalo, setCopiedZalo] = useState(false);
+  const [showTemplatesMenu, setShowTemplatesMenu] = useState(false);
+  const templatesMenuRef = useRef<HTMLDivElement>(null);
   const [editorMode, setEditorMode] = useState<'text' | 'checklist'>('text');
 
   // Main reminder modal state
@@ -241,6 +250,25 @@ export const QuickNoteWindow: React.FC = () => {
     document.addEventListener('mousedown', handleOutsideClick);
     return () => document.removeEventListener('mousedown', handleOutsideClick);
   }, [showCompactAiMenu]);
+
+  // Auto-close Note Templates popover when clicking outside or pressing Escape
+  useEffect(() => {
+    if (!showTemplatesMenu) return;
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (templatesMenuRef.current && !templatesMenuRef.current.contains(e.target as Node)) {
+        setShowTemplatesMenu(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowTemplatesMenu(false);
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [showTemplatesMenu]);
 
   const handleToggleCompactMode = () => {
     if (!isCompactWindow) {
@@ -3581,7 +3609,7 @@ export const QuickNoteWindow: React.FC = () => {
   };
 
   // 1-Click copy whole note
-  const handleCopyNote = () => {
+  const handleCopyNote = async () => {
     if (!activeNote) return;
     const title = localTitle.trim() || activeNote?.title || 'Ghi chú';
     const plain = extractPlainText(localContent);
@@ -3589,10 +3617,86 @@ export const QuickNoteWindow: React.FC = () => {
     if (activeNote.images && activeNote.images.length > 0) {
       text += `\n\n[Đính kèm ${activeNote.images.length} hình ảnh]`;
     }
-    navigator.clipboard.writeText(text);
-    setCopied(true);
-    toast.success('Đã sao chép nội dung ghi chú!', { id: 'note-copied' });
-    setTimeout(() => setCopied(false), 2000);
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      toast.success('Đã sao chép nội dung ghi chú!', { id: 'note-copied' });
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      toast.error('Trình duyệt từ chối quyền sao chép nội dung.', { id: 'note-copied' });
+    }
+  };
+
+  // 1-Click Copy Clean Message for Zalo / Email
+  const handleCopyZaloMessage = async () => {
+    if (!activeNote) return;
+    const title = localTitle.trim() || activeNote.title || 'Ghi chú';
+    const rawContent = editorMode === 'checklist' ? localChecklist : localContent;
+    const cleanText = formatNoteForZaloMessage(title, rawContent, editorMode === 'checklist');
+    if (!cleanText.trim()) {
+      toast.error('Ghi chú chưa có nội dung để sao chép.');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(cleanText);
+      setCopiedZalo(true);
+      toast.success('Đã sao chép tin nhắn chuẩn Zalo / Email!', { id: 'note-copied-zalo' });
+      setTimeout(() => setCopiedZalo(false), 2000);
+    } catch {
+      toast.error('Trình duyệt từ chối quyền sao chép nội dung.', { id: 'note-copied-zalo' });
+    }
+  };
+
+  // Apply built-in work template
+  const handleApplyTemplate = (template: QuickNoteTemplate) => {
+    if (!activeNote) return;
+    setShowTemplatesMenu(false);
+
+    const currentTitle = localTitle.trim();
+    const shouldReplaceTitle =
+      !currentTitle ||
+      currentTitle === 'Ghi chú mới' ||
+      currentTitle === 'Danh sách việc mới';
+    const nextTitle = shouldReplaceTitle ? template.title : localTitle;
+
+    if (template.isChecklist) {
+      setEditorMode('checklist');
+      const tplChecklist = template.checklistContent || '';
+      const existing = localChecklist.trim();
+      const nextChecklist = existing ? `${existing}\n${tplChecklist}` : tplChecklist;
+      setLocalTitle(nextTitle);
+      localTitleRef.current = nextTitle;
+      setLocalChecklist(nextChecklist);
+      localChecklistRef.current = nextChecklist;
+      updateNote(activeNote.id, {
+        title: nextTitle,
+        noteType: 'checklist',
+        checklistContent: nextChecklist,
+      } as any);
+      toast.success(`Đã áp dụng mẫu "${template.name}"`, { id: 'note-template' });
+      return;
+    }
+
+    setEditorMode('text');
+    const safeTemplateHtml = sanitizeNoteHTML(template.contentHtml);
+    const hasExistingText = extractPlainText(localContent).trim().length > 0;
+    const nextHtml = hasExistingText
+      ? `${localContent}<p><br></p>${safeTemplateHtml}`
+      : safeTemplateHtml;
+
+    setLocalTitle(nextTitle);
+    localTitleRef.current = nextTitle;
+    setLocalContent(nextHtml);
+    localContentRef.current = nextHtml;
+    if (editorRef.current) {
+      editorRef.current.innerHTML = nextHtml;
+    }
+    updateNote(activeNote.id, {
+      title: nextTitle,
+      noteType: 'note',
+      content: nextHtml,
+    });
+    toast.success(`Đã áp dụng mẫu "${template.name}"`, { id: 'note-template' });
   };
 
   // ──────── Individual Task Reminder Handlers ────────
@@ -5660,8 +5764,72 @@ export const QuickNoteWindow: React.FC = () => {
                   </div>
                 )}
 
-                {/* Right: Note Management Actions: Copy & Delete */}
-                <div className="inline-flex items-center gap-1 p-0.5 rounded-full bg-black/[0.04] dark:bg-white/[0.06] border border-black/[0.05] dark:border-white/[0.08] shrink-0 shadow-2xs">
+                {/* Right: Templates, Copy Zalo, Copy Raw & Delete */}
+                <div className="inline-flex items-center gap-1 p-0.5 rounded-full bg-black/[0.04] dark:bg-white/[0.06] border border-black/[0.05] dark:border-white/[0.08] shrink-0 shadow-2xs relative" ref={templatesMenuRef}>
+                  <button
+                    type="button"
+                    onClick={() => setShowTemplatesMenu((prev) => !prev)}
+                    className={`h-8 px-2.5 rounded-full inline-flex items-center gap-1.5 text-[11.5px] font-semibold transition-[transform,opacity,background-color,color,box-shadow] duration-150 ease-spring touch-manipulation cursor-pointer active:scale-95 ${
+                      showTemplatesMenu
+                        ? 'bg-[#0071e3]/15 text-[#0066cc] dark:text-[#2997ff]'
+                        : 'text-[#555558] dark:text-[#d1d1d6] hover:text-[#1d1d1f] dark:hover:text-white hover:bg-white dark:hover:bg-[#2c2c2e] hover:shadow-xs'
+                    }`}
+                    title="Chèn nhanh mẫu ghi chú công việc (Báo date, Điều chuyển, Checklist...)"
+                    aria-label="Mẫu ghi chú nhanh"
+                    aria-expanded={showTemplatesMenu}
+                  >
+                    <SFListBulletClipboard size={13.5} className="text-[#0066cc] dark:text-[#2997ff]" />
+                    <span className="hidden sm:inline">Mẫu</span>
+                  </button>
+
+                  {showTemplatesMenu && (
+                    <div className="absolute right-0 bottom-full mb-2 w-72 max-w-[calc(100vw-2rem)] rounded-2xl bg-white/96 dark:bg-[#1c1c24]/96 backdrop-blur-xl border border-black/10 dark:border-white/15 p-1.5 shadow-[0_20px_48px_-6px_rgba(0,0,0,0.28),0_6px_16px_rgba(0,0,0,0.1)] z-[10020] apple-floating-toolbar-enter">
+                      <div className="px-2.5 py-1.5 text-[11px] font-bold uppercase tracking-wider text-[#6e6e73] dark:text-[#98989f]">
+                        Mẫu ghi chú nhanh
+                      </div>
+                      <div className="space-y-0.5">
+                        {QUICK_NOTE_TEMPLATES.map((tpl) => (
+                          <button
+                            key={tpl.id}
+                            type="button"
+                            onClick={() => handleApplyTemplate(tpl)}
+                            className="w-full text-left px-2.5 py-2 rounded-xl hover:bg-[#0071e3]/10 dark:hover:bg-[#2997ff]/15 transition-colors cursor-pointer group/tpl"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[12.5px] font-semibold text-[#1d1d1f] dark:text-white group-hover/tpl:text-[#0066cc] dark:group-hover/tpl:text-[#4da6ff]">
+                                {tpl.name}
+                              </span>
+                              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-black/[0.05] dark:bg-white/10 text-[#6e6e73] dark:text-[#a1a1a6] font-medium shrink-0">
+                                {tpl.isChecklist ? 'To-do' : 'Ghi chú'}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-[#6e6e73] dark:text-[#98989f] mt-0.5 line-clamp-1">
+                              {tpl.subtitle}
+                            </p>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={handleCopyZaloMessage}
+                    className={`w-8 h-8 rounded-full flex items-center justify-center transition-[transform,opacity,background-color,color,box-shadow] duration-150 ease-spring touch-manipulation cursor-pointer hover:scale-105 active:scale-90 ${
+                      copiedZalo
+                        ? 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 shadow-xs scale-105'
+                        : 'text-[#0066cc] dark:text-[#2997ff] hover:bg-white dark:hover:bg-[#2c2c2e] hover:shadow-xs'
+                    }`}
+                    title={copiedZalo ? 'Đã sao chép tin nhắn chuẩn Zalo!' : 'Sao chép tin nhắn sạch gửi Zalo / Email'}
+                    aria-label="Sao chép tin nhắn chuẩn Zalo"
+                  >
+                    {copiedZalo ? (
+                      <SFCheckmark size={14.5} className="text-[#34c759]" />
+                    ) : (
+                      <SFMessage size={14.5} />
+                    )}
+                  </button>
+
                   <button
                     type="button"
                     onClick={handleCopyNote}

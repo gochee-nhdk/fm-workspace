@@ -11,6 +11,9 @@ import {
   SFEye,
   SFEyeSlash,
   SFMappinAndEllipse,
+  SFPin,
+  SFPinFill,
+  SFDocumentOnClipboard,
   SFPencil,
   SFTrash,
 } from 'sf-symbols-lib';
@@ -18,6 +21,7 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { TableSkeleton } from '@/components/ui/loading';
 import { LinkItem, AccountItem, StoreItem } from '@/types/workspace';
 import { sanitizeUrl } from '@/lib/utils';
+import { formatStoreSummary } from '../utils/storeFormat';
 import { LinkTableRow } from './LinkTableRow';
 import { AccountTableRow } from './AccountTableRow';
 import { StoreTableRow } from './StoreTableRow';
@@ -32,6 +36,7 @@ interface WorkspaceTablesProps {
   search: string;
   onlyFavorites: boolean;
   selectedCategory: string;
+  selectedStoreType?: string;
   onClearFilters: () => void;
   onOpenAdd: () => void;
   filteredLinks: LinkItem[];
@@ -56,6 +61,8 @@ interface WorkspaceTablesProps {
   showPasswordMap: Record<string, boolean>;
   onTogglePassword: (id: string) => void;
   onToggleFavorite: (id: string, e: React.MouseEvent) => void;
+  onToggleFavoriteAccount?: (id: string, e: React.MouseEvent) => void;
+  onToggleFavoriteStore?: (id: string, e: React.MouseEvent) => void;
   onEditLink: (item: LinkItem) => void;
   onDeleteLink: (item: LinkItem) => void;
   onEditAccount: (item: AccountItem) => void;
@@ -75,6 +82,7 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
     search,
     onlyFavorites,
     selectedCategory,
+    selectedStoreType = 'ALL',
     onClearFilters,
     onOpenAdd,
     filteredLinks,
@@ -99,6 +107,8 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
     showPasswordMap,
     onTogglePassword,
     onToggleFavorite,
+    onToggleFavoriteAccount,
+    onToggleFavoriteStore,
     onEditLink,
     onDeleteLink,
     onEditAccount,
@@ -112,7 +122,10 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
     const hasActiveLinkFilter = Boolean(
       search.trim() || onlyFavorites || selectedCategory !== 'ALL'
     );
-    const hasActiveSearch = Boolean(search.trim());
+    const hasActiveAccountFilter = Boolean(search.trim() || onlyFavorites);
+    const hasActiveStoreFilter = Boolean(
+      search.trim() || onlyFavorites || selectedStoreType !== 'ALL'
+    );
 
     const linksBodyRef = useRef<HTMLTableSectionElement>(null);
     const accountsBodyRef = useRef<HTMLTableSectionElement>(null);
@@ -453,16 +466,16 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
               <div className="py-10 px-4">
                 <EmptyState
                   icon={<SFShieldFill size={20} />}
-                  title={hasActiveSearch ? 'Không tìm thấy tài khoản nào' : 'Chưa có tài khoản nào'}
+                  title={hasActiveAccountFilter ? 'Không tìm thấy tài khoản nào' : 'Chưa có tài khoản nào'}
                   description={
-                    hasActiveSearch
+                    hasActiveAccountFilter
                       ? 'Thử tìm với từ khoá khác hoặc xóa bộ lọc'
                       : 'Lưu trữ thông tin đăng nhập và mật khẩu an toàn trên thiết bị'
                   }
-                  actionLabel={!hasActiveSearch ? 'Thêm Tài khoản' : 'Xóa bộ lọc'}
-                  onAction={!hasActiveSearch ? onOpenAdd : onClearFilters}
-                  secondaryActionLabel={!hasActiveSearch ? 'Nhập từ Excel' : undefined}
-                  onSecondaryAction={!hasActiveSearch ? openImportModal : undefined}
+                  actionLabel={!hasActiveAccountFilter ? 'Thêm Tài khoản' : 'Xóa bộ lọc'}
+                  onAction={!hasActiveAccountFilter ? onOpenAdd : onClearFilters}
+                  secondaryActionLabel={!hasActiveAccountFilter ? 'Nhập từ Excel' : undefined}
+                  onSecondaryAction={!hasActiveAccountFilter ? openImportModal : undefined}
                 />
               </div>
             ) : (
@@ -488,6 +501,20 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
                               </p>
                             </div>
                             <div className="flex items-center gap-0.5 shrink-0">
+                              {onToggleFavoriteAccount && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => onToggleFavoriteAccount(item.id, e)}
+                                  className={`w-10 h-10 rounded-full flex items-center justify-center active:scale-90 touch-manipulation cursor-pointer ${
+                                    item.favorite
+                                      ? 'text-amber-500'
+                                      : 'text-[#8e8e93] hover:text-amber-500'
+                                  }`}
+                                  aria-label={item.favorite ? 'Bỏ ghim tài khoản' : 'Ghim tài khoản'}
+                                >
+                                  {item.favorite ? <SFPinFill size={15} /> : <SFPin size={15} />}
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => onEditAccount(item)}
@@ -637,6 +664,7 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
                           onDragLeave={onDragLeave}
                           onDrop={onDrop}
                           onDragEnd={onDragEnd}
+                          onToggleFavorite={onToggleFavoriteAccount}
                           onCopy={onCopy}
                           onEdit={onEditAccount}
                           onDelete={onDeleteAccount}
@@ -660,16 +688,16 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
               <div className="py-10 px-4">
                 <EmptyState
                   icon={<SFStorefront size={20} />}
-                  title={hasActiveSearch ? 'Không tìm thấy cửa hàng nào' : 'Chưa có cửa hàng nào'}
+                  title={hasActiveStoreFilter ? 'Không tìm thấy cửa hàng nào' : 'Chưa có cửa hàng nào'}
                   description={
-                    hasActiveSearch
-                      ? 'Thử tìm theo mã CH, địa chỉ hoặc quận/huyện'
+                    hasActiveStoreFilter
+                      ? 'Thử tìm theo mã CH, địa chỉ hoặc xóa bộ lọc'
                       : 'Danh sách hệ thống cửa hàng và vị trí Google Maps'
                   }
-                  actionLabel={!hasActiveSearch ? 'Thêm Cửa hàng' : 'Xóa bộ lọc'}
-                  onAction={!hasActiveSearch ? onOpenAdd : onClearFilters}
-                  secondaryActionLabel={!hasActiveSearch ? 'Nhập từ Excel' : undefined}
-                  onSecondaryAction={!hasActiveSearch ? openImportModal : undefined}
+                  actionLabel={!hasActiveStoreFilter ? 'Thêm Cửa hàng' : 'Xóa bộ lọc'}
+                  onAction={!hasActiveStoreFilter ? onOpenAdd : onClearFilters}
+                  secondaryActionLabel={!hasActiveStoreFilter ? 'Nhập từ Excel' : undefined}
+                  onSecondaryAction={!hasActiveStoreFilter ? openImportModal : undefined}
                 />
               </div>
             ) : (
@@ -708,6 +736,20 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
                               )}
                             </div>
                             <div className="flex items-center gap-0.5 shrink-0">
+                              {onToggleFavoriteStore && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => onToggleFavoriteStore(item.id, e)}
+                                  className={`w-10 h-10 rounded-full flex items-center justify-center active:scale-90 touch-manipulation cursor-pointer ${
+                                    item.favorite
+                                      ? 'text-amber-500'
+                                      : 'text-[#8e8e93] hover:text-amber-500'
+                                  }`}
+                                  aria-label={item.favorite ? 'Bỏ ghim cửa hàng' : 'Ghim cửa hàng'}
+                                >
+                                  {item.favorite ? <SFPinFill size={15} /> : <SFPin size={15} />}
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => onEditStore(item)}
@@ -757,6 +799,18 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
                                 <SFArrowUpRightSquare size={12} />
                               </a>
                             )}
+                            <button
+                              type="button"
+                              onClick={() => onCopy(formatStoreSummary(item), 'thông tin cửa hàng', `store-summary-${item.id}`)}
+                              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-full text-[12.5px] font-medium bg-black/[0.05] dark:bg-white/10 text-[#1d1d1f] dark:text-white active:scale-95 touch-manipulation cursor-pointer"
+                            >
+                              {copiedKey === `store-summary-${item.id}` ? (
+                                <SFCheckmark size={13} className="text-[#34c759]" />
+                              ) : (
+                                <SFDocumentOnClipboard size={13} />
+                              )}
+                              <span>{copiedKey === `store-summary-${item.id}` ? 'Đã chép' : 'Chép chuẩn'}</span>
+                            </button>
                           </div>
                         </div>
                       );
@@ -789,7 +843,7 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
                       <th className="px-3.5 py-3.5 whitespace-nowrap min-w-[240px] max-w-[550px] text-[#1d1d1f] dark:text-white font-bold">Địa Chỉ Cửa Hàng</th>
                       <th className="px-3.5 py-3.5 whitespace-nowrap min-w-[110px] text-[#1d1d1f] dark:text-white font-bold">Khu Vực / Loại</th>
                       <th className="px-3.5 py-3.5 whitespace-nowrap min-w-[130px] text-[#1d1d1f] dark:text-white font-bold">Google Maps</th>
-                      <th className="sticky right-0 z-20 px-4 py-3.5 text-right whitespace-nowrap w-[96px] min-w-[96px] bg-[#f5f5f7] dark:bg-[#181820] border-l border-black/[0.06] dark:border-white/[0.08] text-[#1d1d1f] dark:text-white font-bold">Thao Tác</th>
+                      <th className="sticky right-0 z-20 px-4 py-3.5 text-right whitespace-nowrap w-[128px] min-w-[128px] bg-[#f5f5f7] dark:bg-[#181820] border-l border-black/[0.06] dark:border-white/[0.08] text-[#1d1d1f] dark:text-white font-bold">Thao Tác</th>
                     </tr>
                   </thead>
                   <tbody
@@ -822,6 +876,7 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
                           onDragLeave={onDragLeave}
                           onDrop={onDrop}
                           onDragEnd={onDragEnd}
+                          onToggleFavorite={onToggleFavoriteStore}
                           onCopy={onCopy}
                           onPreviewMap={onPreviewMapStore}
                           onEdit={onEditStore}

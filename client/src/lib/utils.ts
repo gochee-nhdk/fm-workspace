@@ -11,10 +11,10 @@ export function cn(...inputs: ClassValue[]) {
  * @example formatBytes(1536) → "1.5 KB"
  */
 export function formatBytes(bytes: number, decimals: number = 1): string {
-  if (bytes === 0) return '0 B';
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
   const k = 1024;
   const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  const i = Math.min(Math.floor(Math.log(bytes) / Math.log(k)), sizes.length - 1);
   const value = parseFloat((bytes / Math.pow(k, i)).toFixed(decimals));
   return `${value} ${sizes[i]}`;
 }
@@ -34,13 +34,13 @@ export function sanitizeUrl(url: string | null | undefined): string {
 
   if (!clean) return '';
 
-  // Decode common URL encoded entities in the scheme portion to prevent bypasses like java%0ascript: or &#x6a;avascript:
-  const normalized = clean.replace(/&#[xX]?([0-9a-fA-F]+);?/g, (_, hexOrDec) => {
+  // Decode common HTML numeric entities in the scheme portion to prevent bypasses like &#x6a;avascript: or &#106;avascript:
+  const normalized = clean.replace(/&#([xX][0-9a-fA-F]+|[0-9]+);?/g, (_, hexOrDec: string) => {
     try {
       const code = hexOrDec.startsWith('x') || hexOrDec.startsWith('X')
         ? parseInt(hexOrDec.slice(1), 16)
         : parseInt(hexOrDec, 10);
-      return String.fromCharCode(code);
+      return Number.isFinite(code) ? String.fromCharCode(code) : '';
     } catch {
       return '';
     }

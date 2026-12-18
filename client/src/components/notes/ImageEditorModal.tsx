@@ -1969,8 +1969,12 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     if (pendingCrop) {
       handleApplyCrop();
     }
-    await copyImageToClipboard(res.dataUrl);
-    toast.success('Đã sao chép ảnh vào clipboard!');
+    const copiedOk = await copyImageToClipboard(res.dataUrl);
+    if (copiedOk) {
+      toast.success('Đã sao chép ảnh vào clipboard!');
+    } else {
+      toast.error('Trình duyệt không hỗ trợ hoặc từ chối sao chép ảnh vào clipboard.');
+    }
   };
 
   // Clear imperative hover cursor on canvas whenever switching away from select/text modes

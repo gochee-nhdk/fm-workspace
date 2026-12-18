@@ -142,6 +142,36 @@ export function useWorkspaceData() {
     }
   }, []);
 
+  const handleToggleFavoriteAccount = useCallback(async (id: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    try {
+      const updated = await dataService.toggleFavoriteAccount(id);
+      if (updated) {
+        setAccounts((prev) => prev.map((a) => (a.id === id ? updated : a)));
+        toast.success(updated.favorite ? 'Đã ghim tài khoản lên đầu' : 'Đã bỏ ghim tài khoản', {
+          id: 'favorite-status',
+        });
+      }
+    } catch {
+      toast.error('Lỗi khi cập nhật trạng thái ghim', { id: 'favorite-status' });
+    }
+  }, []);
+
+  const handleToggleFavoriteStore = useCallback(async (id: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    try {
+      const updated = await dataService.toggleFavoriteStore(id);
+      if (updated) {
+        setStores((prev) => prev.map((s) => (s.id === id ? updated : s)));
+        toast.success(updated.favorite ? 'Đã ghim cửa hàng lên đầu' : 'Đã bỏ ghim cửa hàng', {
+          id: 'favorite-status',
+        });
+      }
+    } catch {
+      toast.error('Lỗi khi cập nhật trạng thái ghim', { id: 'favorite-status' });
+    }
+  }, []);
+
   const deleteSingleItem = useCallback(
     async (target: DeleteTarget) => {
       if (target.type === 'links') {
@@ -192,6 +222,8 @@ export function useWorkspaceData() {
     loadData,
     handleReorder,
     handleToggleFavorite,
+    handleToggleFavoriteAccount,
+    handleToggleFavoriteStore,
     deleteSingleItem,
     deleteBatchItems,
   };

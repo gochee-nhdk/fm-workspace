@@ -1,3 +1,4 @@
+import { recordBackupTimestamp } from './backupHealth';
 /**
  * FM Workspace — Full Backup & Restore Service
  * Format: .fmbackup (JSON with SHA-256 checksum)
@@ -503,6 +504,7 @@ async function exportFullBackup(options: BackupExportOptions = {}): Promise<void
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
   }, 200);
+  recordBackupTimestamp();
 }
 
 // ──────────────────────────────────────────────

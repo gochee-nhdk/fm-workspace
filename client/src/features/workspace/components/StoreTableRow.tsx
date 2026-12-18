@@ -5,11 +5,15 @@ import {
   SFSquareOnSquare,
   SFMappinAndEllipse,
   SFArrowUpRightSquare,
+  SFPin,
+  SFPinFill,
+  SFDocumentOnClipboard,
   SFPencil,
   SFTrash,
 } from 'sf-symbols-lib';
 import { StoreItem } from '@/types/workspace';
 import { sanitizeUrl } from '@/lib/utils';
+import { formatStoreSummary } from '../utils/storeFormat';
 
 export interface StoreTableRowProps {
   item: StoreItem;
@@ -24,6 +28,7 @@ export interface StoreTableRowProps {
   onDragLeave: (id: string, e: React.DragEvent) => void;
   onDrop: (id: string, e: React.DragEvent) => void;
   onDragEnd: () => void;
+  onToggleFavorite?: (id: string, e: React.MouseEvent) => void;
   onCopy: (text: string, label: string, key: string) => void;
   onPreviewMap: (item: StoreItem) => void;
   onEdit: (item: StoreItem) => void;
@@ -42,6 +47,7 @@ export const StoreTableRow = React.memo<StoreTableRowProps>(({
   onDragLeave,
   onDrop,
   onDragEnd,
+  onToggleFavorite,
   onCopy,
   onPreviewMap,
   onEdit,
@@ -64,6 +70,8 @@ export const StoreTableRow = React.memo<StoreTableRowProps>(({
           ? 'opacity-30 bg-[#0066cc]/5 dark:bg-[#2997ff]/5'
           : isSelected
           ? 'bg-[#0066cc]/[0.08] dark:bg-[#2997ff]/[0.1] shadow-[inset_3px_0_0_#0066cc] dark:shadow-[inset_3px_0_0_#2997ff]'
+          : item.favorite
+          ? 'bg-amber-500/[0.03] dark:bg-amber-400/[0.04] hover:bg-amber-500/[0.06] dark:hover:bg-amber-400/[0.08]'
           : 'hover:bg-[#f8f9fc]/85 dark:hover:bg-white/[0.05] hover:shadow-[0_4px_16px_rgba(0,102,204,0.06)] dark:hover:shadow-[0_4px_20px_rgba(0,0,0,0.35)]'
       } ${
         isDragOver && !isDragged
@@ -100,6 +108,22 @@ export const StoreTableRow = React.memo<StoreTableRowProps>(({
           >
             <SFLine3Horizontal size={13} />
           </span>
+          {onToggleFavorite && (
+            <button
+              type="button"
+              onClick={(e) => onToggleFavorite(item.id, e)}
+              className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 transition-[transform,opacity,background-color,color] duration-150 ease-spring active:scale-85 cursor-pointer touch-manipulation ${
+                item.favorite
+                  ? 'text-amber-500 bg-amber-500/10 hover:bg-amber-500/20'
+                  : 'text-[#8e8e93] opacity-40 group-hover:opacity-100 hover:text-amber-500 hover:bg-black/5 dark:hover:bg-white/10'
+              }`}
+              title={item.favorite ? 'Bỏ ghim cửa hàng' : 'Ghim cửa hàng lên đầu'}
+              aria-label={item.favorite ? 'Bỏ ghim cửa hàng' : 'Ghim cửa hàng'}
+              aria-pressed={!!item.favorite}
+            >
+              {item.favorite ? <SFPinFill size={12.5} /> : <SFPin size={12.5} />}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onCopy(item.storeCode || '', 'mã cửa hàng', `store-code-${item.id}`)}
@@ -180,13 +204,26 @@ export const StoreTableRow = React.memo<StoreTableRowProps>(({
 
       {/* Actions */}
       <td
-        className={`sticky right-0 z-10 px-3 sm:px-4 py-2.5 text-right whitespace-nowrap w-[96px] min-w-[96px] border-l border-black/[0.04] dark:border-white/[0.06] transition-colors duration-200 ease-spring ${
+        className={`sticky right-0 z-10 px-3 sm:px-4 py-2.5 text-right whitespace-nowrap w-[128px] min-w-[128px] border-l border-black/[0.04] dark:border-white/[0.06] transition-colors duration-200 ease-spring ${
           isSelected
             ? 'bg-[#ebf3fb] dark:bg-[#16212f] group-hover:bg-[#e5effa] dark:group-hover:bg-[#192638]'
             : 'bg-white dark:bg-[#141418] group-hover:bg-[#f8f9fc] dark:group-hover:bg-[#1a1a20]'
         }`}
       >
         <div className="inline-flex items-center justify-end gap-1 opacity-90 group-hover:opacity-100 transition-opacity duration-150">
+          <button
+            type="button"
+            onClick={() => onCopy(formatStoreSummary(item), 'thông tin cửa hàng', `store-summary-${item.id}`)}
+            className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-[#0066cc]/10 dark:hover:bg-[#2997ff]/15 active:bg-[#0066cc]/20 text-[#76767b] hover:text-[#0066cc] dark:hover:text-[#2997ff] transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ease-spring active:scale-90 touch-manipulation cursor-pointer"
+            title="Sao chép chuẩn Zalo/Email ([Mã CH] — Địa chỉ — Link Maps)"
+            aria-label="Sao chép thông tin chuẩn cửa hàng"
+          >
+            {copiedKey === `store-summary-${item.id}` ? (
+              <SFCheckmark size={14} className="text-[#34c759]" />
+            ) : (
+              <SFDocumentOnClipboard size={14.5} />
+            )}
+          </button>
           <button
             type="button"
             onClick={() => onEdit(item)}

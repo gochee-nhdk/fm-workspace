@@ -19,6 +19,7 @@ export interface AccountItem {
   password?: string;
   link?: string;
   note?: string;
+  favorite?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -30,6 +31,7 @@ export interface StoreItem {
   address: string;
   googleMaps?: string;
   type?: string;
+  favorite?: boolean;
   createdAt: string;
   updatedAt: string;
 }
