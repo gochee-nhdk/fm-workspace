@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { cn } from '@/lib/utils';
+import { cn, sanitizeUrl } from '@/lib/utils';
 import { motionTokens } from '@/lib/motion';
 import {
   SFDocument,
@@ -6717,7 +6717,7 @@ export const QuickNoteWindow: React.FC = () => {
               <div className="px-5 py-4 space-y-4">
                 {/* Quick Preset Tiles (Apple Reminders SF Symbols) */}
                 <div className="space-y-2">
-                  <div className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#86868b] dark:text-[#98989f] px-0.5">
+                  <div className="text-[12px] font-semibold tracking-[-0.01em] text-[#6e6e73] dark:text-[#98989f] px-0.5">
                     Gợi ý nhanh
                   </div>
                   <div className="grid grid-cols-2 gap-2">
@@ -6756,7 +6756,7 @@ export const QuickNoteWindow: React.FC = () => {
 
                 {/* Date & Time Picker */}
                 <div className="space-y-2">
-                  <label className="block text-[11px] font-semibold uppercase tracking-[0.04em] text-[#86868b] dark:text-[#98989f] px-0.5">
+                  <label className="block text-[12px] font-semibold tracking-[-0.01em] text-[#6e6e73] dark:text-[#98989f] px-0.5">
                     Ngày &amp; giờ tùy chỉnh
                   </label>
                   <AppleDateTimePicker
@@ -7335,14 +7335,14 @@ export const QuickNoteWindow: React.FC = () => {
                     disabled={liveTextScanning || (!liveTextHasText && !liveTextError)}
                     aria-expanded={showOcrPanel}
                     className={cn(
-                      "h-8 px-3 rounded-full flex items-center gap-1.5 transition-[transform,background-color,color,opacity] duration-180 ease-spring active:scale-95 touch-manipulation cursor-pointer shrink-0 text-[12px] font-semibold tracking-[-0.01em] disabled:opacity-45 disabled:cursor-not-allowed",
+                      "h-8 px-3 rounded-full flex items-center gap-1.5 border transition-[transform,background-color,border-color,color,opacity] duration-180 ease-spring active:scale-95 touch-manipulation cursor-pointer shrink-0 text-[12px] font-semibold tracking-[-0.01em] disabled:opacity-45 disabled:cursor-not-allowed",
                       liveTextError
-                        ? "bg-amber-500/24 hover:bg-amber-500/34 text-amber-200"
+                        ? "bg-amber-500/24 hover:bg-amber-500/34 border-amber-400/25 text-amber-200"
                         : showOcrPanel && liveTextHasText
-                        ? "bg-[#0A84FF] text-white shadow-[0_2px_10px_rgba(10,132,255,0.4)]"
+                        ? "bg-[#0A84FF] border-white/15 text-white shadow-[0_2px_10px_rgba(10,132,255,0.4)]"
                         : liveTextHasText
-                        ? "bg-[#0A84FF]/24 hover:bg-[#0A84FF]/36 text-[#8AC4FF]"
-                        : "bg-white/[0.07] text-white/65"
+                        ? "bg-white/[0.09] hover:bg-white/[0.16] border-white/12 text-white/90"
+                        : "bg-white/[0.06] border-transparent text-white/60"
                     )}
                     title={
                       liveTextScanning
@@ -7350,7 +7350,7 @@ export const QuickNoteWindow: React.FC = () => {
                         : liveTextError
                         ? `${liveTextStatus.error || 'Lỗi nhận diện chữ'} — Bấm để quét lại`
                         : liveTextHasText
-                        ? `Mở bảng trích xuất ${liveTextStatus.lineCount} dòng chữ, bảng Excel & liên kết`
+                        ? `Mở bảng xem & sửa toàn bộ ${liveTextStatus.lineCount} dòng chữ`
                         : 'Không tìm thấy chữ trong ảnh này'
                     }
                   >
@@ -7367,8 +7367,8 @@ export const QuickNoteWindow: React.FC = () => {
                         : liveTextError
                         ? 'Quét lại'
                         : liveTextHasText && liveTextStatus.lineCount > 0
-                        ? `Trích xuất (${liveTextStatus.lineCount})`
-                        : 'Trích xuất'}
+                        ? `Văn bản (${liveTextStatus.lineCount})`
+                        : 'Văn bản'}
                     </span>
                   </button>
 
@@ -7529,7 +7529,10 @@ export const QuickNoteWindow: React.FC = () => {
                           imgEl.src = fallback.url;
                         }
                       }}
-                      className="block w-auto h-auto max-h-[calc(100vh-170px)] max-w-[90vw] object-contain select-none pointer-events-none"
+                      className={cn(
+                        "block w-auto h-auto max-w-[90vw] object-contain select-none pointer-events-none",
+                        liveTextHasText && !showOcrPanel ? "max-h-[calc(100vh-222px)]" : "max-h-[calc(100vh-170px)]"
+                      )}
                     />
                     <LiveTextOverlay
                       imageId={activeImg.id}
@@ -7617,6 +7620,184 @@ export const QuickNoteWindow: React.FC = () => {
                 />
               )}
               </div>
+
+              {/* Direct On-Screen Apple Live Text Quick Actions Dock — zero extra click to act on detected Links, Emails, Phones & Smart Entities */}
+              {liveTextHasText && !showOcrPanel && (() => {
+                const quickChips = liveTextStatus.smartChips || [];
+                const chipAccentMap: Record<string, string> = {
+                  money: 'text-amber-300',
+                  bank: 'text-emerald-300',
+                  date: 'text-sky-300',
+                  code: 'text-violet-300',
+                };
+                return (
+                  <div
+                    data-testid="ocr-inline-quick-bar"
+                    onClick={(e) => e.stopPropagation()}
+                    className={cn(
+                      "max-w-[min(94vw,880px)] flex items-center gap-1.5 px-2 py-1.5 mb-2 rounded-full bg-[#14141a]/86 backdrop-blur-2xl border border-white/14 shadow-[0_14px_40px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.14)] text-white overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden shrink-0 z-20 transition-[transform,opacity] duration-200 ease-spring",
+                      lightboxPresence.isExiting
+                        ? "translate-y-4 opacity-0 scale-95 pointer-events-none"
+                        : "translate-y-0 opacity-100 scale-100"
+                    )}
+                  >
+                    {quickChips.map((chip) => {
+                      const copyKey = `inline-${chip.type}-${chip.value}`;
+                      const isCopied = copiedOcrKey === copyKey;
+                      if (chip.type === 'url') {
+                        return (
+                          <div
+                            key={copyKey}
+                            className="inline-flex items-center h-7 rounded-full bg-[#0A84FF]/16 border border-[#0A84FF]/30 shrink-0 overflow-hidden"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const safeUrl = sanitizeUrl(chip.value);
+                                if (safeUrl) window.open(safeUrl, '_blank', 'noopener,noreferrer');
+                              }}
+                              className="h-full pl-2.5 pr-2 inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[#8AC4FF] hover:bg-[#0A84FF]/22 active:scale-95 transition-[transform,background-color,color] duration-150 ease-spring cursor-pointer"
+                              title={`Mở ${chip.value}`}
+                            >
+                              <SFLink size={11.5} className="shrink-0" />
+                              <span className="max-w-[165px] truncate">{chip.label}</span>
+                              <SFArrowUpRight size={10} className="opacity-70 shrink-0" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyOcrSnippet(chip.value, copyKey, `Đã chép link ${chip.label}!`)}
+                              className="h-full px-2 border-l border-[#0A84FF]/25 text-white/75 hover:text-white hover:bg-white/12 flex items-center justify-center active:scale-90 transition-[transform,background-color,color] duration-150 ease-spring cursor-pointer"
+                              title="Sao chép liên kết"
+                              aria-label={`Sao chép liên kết ${chip.label}`}
+                            >
+                              {isCopied ? <SFCheckmark size={11} className="text-emerald-400" /> : <SFSquareOnSquare size={11} />}
+                            </button>
+                          </div>
+                        );
+                      }
+                      if (chip.type === 'email') {
+                        return (
+                          <div
+                            key={copyKey}
+                            className="inline-flex items-center h-7 rounded-full bg-indigo-500/16 border border-indigo-400/28 shrink-0 overflow-hidden"
+                          >
+                            <a
+                              href={`mailto:${chip.value}`}
+                              className="h-full pl-2.5 pr-2 inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-indigo-200 hover:bg-indigo-500/24 active:scale-95 transition-[transform,background-color,color] duration-150 ease-spring"
+                              title={`Gửi email tới ${chip.value}`}
+                            >
+                              <SFEnvelope size={11.5} className="shrink-0" />
+                              <span className="max-w-[170px] truncate">{chip.label}</span>
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyOcrSnippet(chip.value, copyKey, `Đã chép email ${chip.value}!`)}
+                              className="h-full px-2 border-l border-indigo-400/25 text-white/75 hover:text-white hover:bg-white/12 flex items-center justify-center active:scale-90 transition-[transform,background-color,color] duration-150 ease-spring cursor-pointer"
+                              title="Sao chép email"
+                              aria-label={`Sao chép email ${chip.value}`}
+                            >
+                              {isCopied ? <SFCheckmark size={11} className="text-emerald-400" /> : <SFSquareOnSquare size={11} />}
+                            </button>
+                          </div>
+                        );
+                      }
+                      if (chip.type === 'phone') {
+                        const isHotline = /^(?:1800|1900)/.test(chip.value);
+                        return (
+                          <div
+                            key={copyKey}
+                            className="inline-flex items-center h-7 rounded-full bg-emerald-500/15 border border-emerald-400/28 shrink-0 overflow-hidden"
+                          >
+                            <a
+                              href={`tel:${chip.value}`}
+                              className="h-full pl-2.5 pr-2 inline-flex items-center gap-1.5 text-[11.5px] font-semibold tabular-nums text-emerald-200 hover:bg-emerald-500/22 active:scale-95 transition-[transform,background-color,color] duration-150 ease-spring"
+                              title={`Gọi ${chip.label}`}
+                            >
+                              <SFPhone size={11.5} className="shrink-0" />
+                              <span>{chip.label}</span>
+                            </a>
+                            {!isHotline && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const cleanPhone = chip.value.replace(/[^\d+]/g, '');
+                                  if (cleanPhone) {
+                                    window.open(
+                                      ['https:', '', 'zalo.me', encodeURIComponent(cleanPhone)].join('/'),
+                                      '_blank',
+                                      'noopener,noreferrer'
+                                    );
+                                  }
+                                }}
+                                className="h-full px-2 border-l border-emerald-400/22 text-[11px] font-semibold text-[#8AC4FF] hover:bg-[#0A84FF]/24 active:scale-95 transition-[transform,background-color,color] duration-150 ease-spring cursor-pointer"
+                                title={`Mở Zalo ${chip.label}`}
+                              >
+                                Zalo
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyOcrSnippet(chip.value, copyKey, `Đã chép SĐT ${chip.label}!`)}
+                              className="h-full px-2 border-l border-emerald-400/22 text-white/75 hover:text-white hover:bg-white/12 flex items-center justify-center active:scale-90 transition-[transform,background-color,color] duration-150 ease-spring cursor-pointer"
+                              title="Sao chép SĐT"
+                              aria-label={`Sao chép SĐT ${chip.label}`}
+                            >
+                              {isCopied ? <SFCheckmark size={11} className="text-emerald-400" /> : <SFSquareOnSquare size={11} />}
+                            </button>
+                          </div>
+                        );
+                      }
+                      return (
+                        <button
+                          key={copyKey}
+                          type="button"
+                          onClick={() => void handleCopyOcrSnippet(chip.value, copyKey, `Đã chép ${chip.label}!`)}
+                          className="h-7 px-2.5 rounded-full bg-white/[0.08] hover:bg-[#0A84FF]/24 border border-white/12 text-[11.5px] font-semibold tabular-nums inline-flex items-center gap-1.5 shrink-0 active:scale-95 transition-[transform,background-color,border-color,color] duration-150 ease-spring cursor-pointer"
+                          title={`Bấm để sao chép ${chip.label}`}
+                        >
+                          {chip.type === 'store' && <SFBuilding2 size={11} className="text-[#64D2FF] shrink-0" />}
+                          <span className={chipAccentMap[chip.type] || 'text-white'}>{chip.label}</span>
+                          {isCopied && <SFCheckmark size={11} className="text-emerald-400 shrink-0" />}
+                        </button>
+                      );
+                    })}
+
+                    {quickChips.length > 0 && <span className="w-px h-4 bg-white/14 mx-0.5 shrink-0" />}
+
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const content = (ocrDraftText || liveTextStatus.fullText || '').trim();
+                        if (!content) return;
+                        try {
+                          await navigator.clipboard.writeText(content);
+                          setLiveTextCopied(true);
+                          toast.success('Đã sao chép toàn bộ chữ!', { id: 'live-text-copy' });
+                          if (liveTextCopiedTimerRef.current) clearTimeout(liveTextCopiedTimerRef.current);
+                          liveTextCopiedTimerRef.current = setTimeout(() => setLiveTextCopied(false), 1600);
+                        } catch {
+                          toast.error('Không thể sao chép vào Clipboard.');
+                        }
+                      }}
+                      className="h-7 px-2.5 rounded-full bg-[#0A84FF] hover:bg-[#1a8dff] border border-white/15 text-white text-[11.5px] font-semibold inline-flex items-center gap-1.5 shrink-0 active:scale-95 transition-[transform,background-color] duration-150 ease-spring cursor-pointer"
+                      title="Sao chép toàn bộ văn bản trong ảnh"
+                    >
+                      {liveTextCopied ? <SFCheckmark size={11} /> : <SFDocumentOnDocument size={11} />}
+                      <span>{liveTextCopied ? 'Đã chép' : 'Chép chữ'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleInsertOcrIntoActiveNote}
+                      className="h-7 px-2.5 rounded-full bg-emerald-500/20 hover:bg-emerald-500/32 border border-emerald-400/25 text-emerald-200 text-[11.5px] font-semibold inline-flex items-center gap-1 shrink-0 active:scale-95 transition-[transform,background-color] duration-150 ease-spring cursor-pointer"
+                      title="Chèn trực tiếp văn bản vào ghi chú hiện tại"
+                    >
+                      <SFPlus size={11} />
+                      <span>Chèn Note</span>
+                    </button>
+                  </div>
+                );
+              })()}
 
               {/* Bottom Floating Pill - Zoom Controls, Counter & Live Text Hint */}
               <footer

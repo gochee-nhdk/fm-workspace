@@ -191,7 +191,7 @@ export const OcrSideInspector: React.FC<OcrSideInspectorProps> = React.memo(
               <span>Văn bản</span>
               <span
                 className={cn(
-                  'px-1.5 py-0.2 rounded-full text-[10px] tabular-nums',
+                  'px-1.5 py-0.5 leading-none rounded-full text-[10px] font-semibold tabular-nums',
                   ocrInspectorTab === 'text'
                     ? 'bg-white/22 text-white'
                     : 'bg-white/10 text-white/70'
@@ -231,8 +231,8 @@ export const OcrSideInspector: React.FC<OcrSideInspectorProps> = React.memo(
                 {urlChips.length > 0 && (
                   <section className="space-y-1.5">
                     <div className="flex items-center justify-between px-1">
-                      <span className="text-[11px] font-semibold uppercase tracking-[0.04em] text-white/55">
-                        Liên kết ({urlChips.length})
+                      <span className="text-[12px] font-semibold tracking-[-0.01em] text-white/70">
+                        Liên kết <span className="font-medium text-white/45 tabular-nums">({urlChips.length})</span>
                       </span>
                       {urlChips.length > 1 && (
                         <button
@@ -312,8 +312,8 @@ export const OcrSideInspector: React.FC<OcrSideInspectorProps> = React.memo(
                 {emailChips.length > 0 && (
                   <section className="space-y-1.5">
                     <div className="flex items-center justify-between px-1">
-                      <span className="text-[11px] font-semibold uppercase tracking-[0.04em] text-white/55">
-                        Email ({emailChips.length})
+                      <span className="text-[12px] font-semibold tracking-[-0.01em] text-white/70">
+                        Email <span className="font-medium text-white/45 tabular-nums">({emailChips.length})</span>
                       </span>
                       {emailChips.length > 1 && (
                         <button
@@ -381,8 +381,8 @@ export const OcrSideInspector: React.FC<OcrSideInspectorProps> = React.memo(
                 {phoneChips.length > 0 && (
                   <section className="space-y-1.5">
                     <div className="flex items-center justify-between px-1">
-                      <span className="text-[11px] font-semibold uppercase tracking-[0.04em] text-white/55">
-                        Số điện thoại ({phoneChips.length})
+                      <span className="text-[12px] font-semibold tracking-[-0.01em] text-white/70">
+                        Số điện thoại <span className="font-medium text-white/45 tabular-nums">({phoneChips.length})</span>
                       </span>
                       {phoneChips.length > 1 && (
                         <button
@@ -470,8 +470,8 @@ export const OcrSideInspector: React.FC<OcrSideInspectorProps> = React.memo(
                 {storeChips.length > 0 && (
                   <section className="space-y-1.5">
                     <div className="flex items-center justify-between px-1">
-                      <span className="text-[11px] font-semibold uppercase tracking-[0.04em] text-white/55">
-                        Mã cửa hàng ({storeChips.length})
+                      <span className="text-[12px] font-semibold tracking-[-0.01em] text-white/70">
+                        Mã cửa hàng <span className="font-medium text-white/45 tabular-nums">({storeChips.length})</span>
                       </span>
                       {storeChips.length > 1 && (
                         <button
@@ -527,8 +527,8 @@ export const OcrSideInspector: React.FC<OcrSideInspectorProps> = React.memo(
                   chips.length > 0 ? (
                     <section key={key} className="space-y-1.5">
                       <div className="flex items-center justify-between px-1">
-                        <span className="text-[11px] font-semibold uppercase tracking-[0.04em] text-white/55">
-                          {title} ({chips.length})
+                        <span className="text-[12px] font-semibold tracking-[-0.01em] text-white/70">
+                          {title} <span className="font-medium text-white/45 tabular-nums">({chips.length})</span>
                         </span>
                         {chips.length > 1 && (
                           <button
