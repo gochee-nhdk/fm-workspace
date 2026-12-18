@@ -93,13 +93,16 @@ import {
   type ZaloMessageStyle,
 } from './quick-note/noteTemplates';
 
+const preloadImageEditorModal = () => import('@/components/notes/ImageEditorModal');
 const ImageEditorModal = React.lazy(() =>
-  import('@/components/notes/ImageEditorModal').then((m) => ({ default: m.ImageEditorModal }))
+  preloadImageEditorModal().then((m) => ({ default: m.ImageEditorModal }))
 );
 import {
   getCachedLiveTextSync,
+  hasActiveGeminiVisionKey,
   hydrateLiveTextMemoryCache,
   prefetchImagesLiveText,
+  warmupLiveTextWorker,
 } from '@/services/liveTextService';
 import { tryCalculateInlineMath } from '@/services/mathNotesService';
 import {
@@ -583,6 +586,15 @@ export const QuickNoteWindow: React.FC = () => {
       setHasOpenedImageEditor(true);
     }
   }, [isEditingImage, hasOpenedImageEditor]);
+
+  // Preload ImageEditorModal chunk & pre-warm Offline OCR worker as soon as Lightbox opens
+  useEffect(() => {
+    if (!lightboxImage) return;
+    void preloadImageEditorModal();
+    if (!hasActiveGeminiVisionKey()) {
+      warmupLiveTextWorker();
+    }
+  }, [lightboxImage]);
   // Live Text (auto on-image selectable OCR) state
   const [liveTextEnabled, setLiveTextEnabled] = useState(true);
   const [liveTextHighlightAll, setLiveTextHighlightAll] = useState(false);
@@ -7247,6 +7259,8 @@ export const QuickNoteWindow: React.FC = () => {
                 <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
+                    onPointerEnter={() => { void preloadImageEditorModal(); }}
+                    onFocus={() => { void preloadImageEditorModal(); }}
                     onClick={() => setIsEditingImage(true)}
                     className="w-8 h-8 rounded-full flex items-center justify-center text-white/80 hover:text-white hover:bg-white/12 active:scale-90 transition-[transform,background-color,color] duration-180 ease-spring hover:scale-105 touch-manipulation cursor-pointer shrink-0"
                     title="Chỉnh sửa ảnh (Bút vẽ, Dạ quang, Text, Cắt ảnh) - Phím E"

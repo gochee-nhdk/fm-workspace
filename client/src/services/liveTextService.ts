@@ -60,9 +60,9 @@ const IDB_STORE = 'entries';
 const IDB_LRU_LIMIT = 200;
 const CACHE_KEY_VERSION = 'v5';
 const MAX_IMAGE_EDGE = 1800;
-const FAST_SCAN_EDGE = 1600;
-const MIN_UPSCALE_TRIGGER_EDGE = 480;
-const MAX_UPSCALE_EDGE = 1080;
+const FAST_SCAN_EDGE = 1800;
+const MIN_UPSCALE_TRIGGER_EDGE = 720;
+const MAX_UPSCALE_EDGE = 1440;
 const MAX_REFINE_LINES = 200;
 const MAX_PREFETCH_IMAGES = 8;
 const OCR_EDGE_PAD = 16;
@@ -574,11 +574,14 @@ function detectDarkBackground(img: HTMLImageElement): boolean {
     sctx.drawImage(img, 0, 0, sampleSize, sampleSize);
     const data = sctx.getImageData(0, 0, sampleSize, sampleSize).data;
     let sumLum = 0;
+    let darkPixels = 0;
     const pixels = sampleSize * sampleSize;
     for (let i = 0; i < data.length; i += 4) {
-      sumLum += 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+      const lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+      sumLum += lum;
+      if (lum < 96) darkPixels += 1;
     }
-    return sumLum / pixels < 115;
+    return sumLum / pixels < 118 || darkPixels / pixels > 0.55;
   } catch {
     return false;
   }
@@ -645,9 +648,11 @@ async function preprocessImageToCanvas(
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
 
-    // Preserve colored syntax/links on light UI; auto-invert dark-mode screenshots so LSTM sees dark-on-light
+    // Grayscale + contrast sharpening strips colored UI chrome noise; auto-invert dark-mode screenshots so LSTM sees crisp dark-on-light text
     if ('filter' in ctx) {
-      ctx.filter = isDarkBg ? 'invert(100%) contrast(118%)' : 'contrast(112%)';
+      ctx.filter = isDarkBg
+        ? 'grayscale(100%) invert(100%) contrast(132%) brightness(105%)'
+        : 'grayscale(100%) contrast(120%)';
     }
     ctx.drawImage(img, pad, pad, width, height);
     if ('filter' in ctx) {
@@ -739,7 +744,7 @@ function applyRefinedLineText(line: LiveTextLine, refinedText: string): LiveText
   };
 }
 
-function hasActiveGeminiVisionKey(): boolean {
+export function hasActiveGeminiVisionKey(): boolean {
   return getActiveGeminiKeys().some(
     (k) =>
       !k.provider ||
@@ -1137,14 +1142,14 @@ async function tryNativeTextDetector(
 }
 
 
-const GEMINI_FAST_VISION_EDGE = 1280;
+const GEMINI_FAST_VISION_EDGE = 1600;
 
 async function imageUrlToUnpaddedDataUrl(imageUrl: string, signal?: AbortSignal): Promise<string | null> {
   if (signal?.aborted) return null;
-  // Fast-pass already compact JPEG/WebP data URLs under 180KB without re-encoding
+  // Fast-pass already compact WebP/JPEG data URLs under ~315KB without lossy re-encoding
   if (
-    (imageUrl.startsWith('data:image/jpeg') || imageUrl.startsWith('data:image/webp')) &&
-    imageUrl.length <= 240_000
+    (imageUrl.startsWith('data:image/webp') || imageUrl.startsWith('data:image/jpeg')) &&
+    imageUrl.length <= 420_000
   ) {
     return imageUrl;
   }
@@ -1152,6 +1157,7 @@ async function imageUrlToUnpaddedDataUrl(imageUrl: string, signal?: AbortSignal)
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image();
       el.crossOrigin = 'anonymous';
+      el.decoding = 'async';
       el.onload = () => resolve(el);
       el.onerror = () => reject(new Error('Image load failed'));
       el.src = imageUrl;
@@ -1171,7 +1177,8 @@ async function imageUrlToUnpaddedDataUrl(imageUrl: string, signal?: AbortSignal)
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(img, 0, 0, w, h);
-    return c.toDataURL('image/jpeg', 0.84);
+    const webp = c.toDataURL('image/webp', 0.88);
+    return webp.startsWith('data:image/webp') ? webp : c.toDataURL('image/jpeg', 0.9);
   } catch {
     return imageUrl.startsWith('data:image/') ? imageUrl : null;
   }
@@ -1184,10 +1191,15 @@ async function tryGeminiVisionBBoxPrimary(
   if (signal?.aborted) return null;
   if (!hasActiveGeminiVisionKey()) return null;
 
-  const dataUrl = await imageUrlToUnpaddedDataUrl(imageUrl, signal);
-  if (!dataUrl || signal?.aborted) return null;
-
-  const blocks = await extractLiveTextBlocksWithGeminiFailover(dataUrl, signal);
+  let blocks: Awaited<ReturnType<typeof extractLiveTextBlocksWithGeminiFailover>> = null;
+  try {
+    const dataUrl = await imageUrlToUnpaddedDataUrl(imageUrl, signal);
+    if (!dataUrl || signal?.aborted) return null;
+    blocks = await extractLiveTextBlocksWithGeminiFailover(dataUrl, signal);
+  } catch (err) {
+    if (signal?.aborted || isAbortError(err)) throw err;
+    return null;
+  }
   if (!blocks || signal?.aborted) return null;
 
   const lines: LiveTextLine[] = [];

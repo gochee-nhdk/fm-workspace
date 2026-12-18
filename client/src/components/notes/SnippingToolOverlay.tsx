@@ -119,14 +119,17 @@ export const SnippingToolOverlay: React.FC<SnippingToolOverlayProps> = ({
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(img, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
 
-    const croppedDataUrl = canvas.toDataURL('image/jpeg', 0.92);
+    const webpUrl = canvas.toDataURL('image/webp', 0.94);
+    const useWebp = webpUrl.startsWith('data:image/webp');
+    const croppedDataUrl = useWebp ? webpUrl : canvas.toDataURL('image/jpeg', 0.95);
     canvas.width = 0;
     canvas.height = 0;
-    const estimatedSize = Math.round((croppedDataUrl.length - 'data:image/jpeg;base64,'.length) * 0.75);
+    const commaIdx = croppedDataUrl.indexOf(',');
+    const estimatedSize = Math.max(1, Math.round((croppedDataUrl.length - (commaIdx + 1)) * 0.75));
 
     const now = new Date();
     const timeStr = `${String(now.getHours()).padStart(2, '0')}-${String(now.getMinutes()).padStart(2, '0')}-${String(now.getSeconds()).padStart(2, '0')}`;
-    const name = `Snip_${timeStr}.jpg`;
+    const name = `Snip_${timeStr}.${useWebp ? 'webp' : 'jpg'}`;
 
     onCropComplete(croppedDataUrl, name, estimatedSize);
   }, [selection, getImageBounds, onCropComplete]);
@@ -145,14 +148,17 @@ export const SnippingToolOverlay: React.FC<SnippingToolOverlayProps> = ({
     if (!ctx) return;
 
     ctx.drawImage(img, 0, 0);
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+    const webpUrl = canvas.toDataURL('image/webp', 0.94);
+    const useWebp = webpUrl.startsWith('data:image/webp');
+    const dataUrl = useWebp ? webpUrl : canvas.toDataURL('image/jpeg', 0.95);
     canvas.width = 0;
     canvas.height = 0;
-    const estimatedSize = Math.round((dataUrl.length - 'data:image/jpeg;base64,'.length) * 0.75);
+    const commaIdx = dataUrl.indexOf(',');
+    const estimatedSize = Math.max(1, Math.round((dataUrl.length - (commaIdx + 1)) * 0.75));
 
     const now = new Date();
     const timeStr = `${String(now.getHours()).padStart(2, '0')}-${String(now.getMinutes()).padStart(2, '0')}-${String(now.getSeconds()).padStart(2, '0')}`;
-    onCropComplete(dataUrl, `Screenshot_Full_${timeStr}.jpg`, estimatedSize);
+    onCropComplete(dataUrl, `Screenshot_Full_${timeStr}.${useWebp ? 'webp' : 'jpg'}`, estimatedSize);
   }, [onCropComplete]);
 
   // Keyboard navigation: Escape to cancel, Enter to confirm selection

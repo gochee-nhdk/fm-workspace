@@ -2229,10 +2229,10 @@ export const extractLiveTextBlocksWithGeminiFailover = async (
 
   const isAlreadyCompact =
     (imageDataUrl.startsWith('data:image/jpeg') || imageDataUrl.startsWith('data:image/webp')) &&
-    imageDataUrl.length <= 360_000;
+    imageDataUrl.length <= 520_000;
   const preparedImageDataUrl = isAlreadyCompact
     ? imageDataUrl
-    : await prepareOcrImageDataUrl(imageDataUrl, 1280, 1.2 * 1024 * 1024);
+    : await prepareOcrImageDataUrl(imageDataUrl, 1600, 1.5 * 1024 * 1024);
   if (signal?.aborted) return null;
 
   const dataUrlMatch = preparedImageDataUrl.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/s);

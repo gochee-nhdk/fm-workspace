@@ -81,7 +81,7 @@ export const ImageEditorHeader: React.FC<ImageEditorHeaderProps> = React.memo(
     const displayTitle = formatEditorTitle(imageName);
 
     return (
-      <header className="h-14 sm:h-16 grid grid-cols-3 items-center px-3 sm:px-6 bg-[#0d0d11]/75 backdrop-blur-2xl border-b border-white/[0.08] shrink-0 z-30 antialiased">
+      <header className="h-14 sm:h-16 grid grid-cols-3 items-center px-3 sm:px-6 bg-[#0d0d11]/88 backdrop-blur-md border-b border-white/[0.08] shrink-0 z-30 antialiased">
         <div className="flex items-center gap-2.5 min-w-0 justify-self-start">
           <div className="w-8 h-8 rounded-full bg-white/[0.09] border border-white/[0.1] text-white/90 flex items-center justify-center shrink-0">
             <SFPhoto size={15} />

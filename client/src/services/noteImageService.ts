@@ -37,24 +37,78 @@ export const fileToDataUrl = (file: File | Blob): Promise<string> => {
   });
 };
 
+const HD_ORIGINAL_PASSTHROUGH_BYTES = 2.5 * 1024 * 1024; // 2.5 MB lossless fast-path for PNG/WebP
+
 /**
- * Compress and resize an image file or blob to prevent browser memory bloat and save storage.
- * Uses native off-thread createImageBitmap for zero UI freezing on heavy images.
- * Always resolves to a permanent data:image/...;base64 string (strictly NO blob: URLs).
+ * Estimate decoded byte size from a base64 data URL accurately regardless of MIME header length.
+ */
+const estimateDataUrlBytes = (dataUrl: string, fallbackBytes: number): number => {
+  const commaIdx = dataUrl.indexOf(',');
+  if (commaIdx < 0) return fallbackBytes;
+  const base64Len = dataUrl.length - (commaIdx + 1);
+  const estimated = Math.round(base64Len * 0.75);
+  return estimated > 0 ? estimated : fallbackBytes;
+};
+
+/**
+ * Encode a canvas at HD sharpness: prefers WebP (crisp UI text without JPEG 4:2:0 chroma blur)
+ * and falls back cleanly to high-quality JPEG if WebP encoding is unsupported.
+ */
+const encodeCanvasHD = (
+  canvas: HTMLCanvasElement,
+  quality = 0.92
+): { dataUrl: string; ext: 'webp' | 'jpg' } => {
+  try {
+    const webp = canvas.toDataURL('image/webp', quality);
+    if (webp.startsWith('data:image/webp')) {
+      return { dataUrl: webp, ext: 'webp' };
+    }
+  } catch {
+    // Fall through to JPEG
+  }
+  return {
+    dataUrl: canvas.toDataURL('image/jpeg', Math.min(0.95, quality + 0.02)),
+    ext: 'jpg',
+  };
+};
+
+/**
+ * Process an image file or blob for Note attachment while preserving HD sharpness.
+ * - Keeps original PNG/WebP lossless when already <= maxWidth x maxHeight and <= 2.5 MB.
+ * - Uses off-thread createImageBitmap + HD WebP encoding for oversized/heavy images.
+ * - Always resolves to a permanent data:image/...;base64 string (strictly NO blob: URLs).
  */
 export const compressImageFile = async (
   file: File | Blob,
-  maxWidth = 1400,
-  maxHeight = 1400,
-  quality = 0.8
+  maxWidth = 2560,
+  maxHeight = 2560,
+  quality = 0.92
 ): Promise<{ dataUrl: string; size: number }> => {
+  const isLosslessOrSharpType = file.type === 'image/png' || file.type === 'image/webp';
+
   // 1. Off-thread decoding via native createImageBitmap (background thread, zero UI lag)
   if (typeof window !== 'undefined' && 'createImageBitmap' in window) {
     try {
       const bitmap = await createImageBitmap(file);
       let { width, height } = bitmap;
 
-      // Downscale maintaining aspect ratio
+      // Fast-path: preserve original lossless PNG/WebP when within HD bounds & size budget
+      if (
+        isLosslessOrSharpType &&
+        width <= maxWidth &&
+        height <= maxHeight &&
+        file.size > 0 &&
+        file.size <= HD_ORIGINAL_PASSTHROUGH_BYTES
+      ) {
+        bitmap.close();
+        const originalDataUrl = await fileToDataUrl(file);
+        return {
+          dataUrl: originalDataUrl,
+          size: file.size,
+        };
+      }
+
+      // Downscale maintaining aspect ratio only when exceeding HD bounds
       if (width > maxWidth || height > maxHeight) {
         if (width > height) {
           height = Math.round((height * maxWidth) / width);
@@ -75,11 +129,10 @@ export const compressImageFile = async (
         ctx.drawImage(bitmap, 0, 0, width, height);
         bitmap.close(); // Immediate memory release
 
-        const dataUrl = canvas.toDataURL('image/jpeg', quality);
-        const estimatedSize = Math.round((dataUrl.length - 23) * 0.75);
+        const { dataUrl } = encodeCanvasHD(canvas, quality);
         return {
           dataUrl,
-          size: estimatedSize > 0 ? estimatedSize : file.size,
+          size: estimateDataUrlBytes(dataUrl, file.size),
         };
       }
       bitmap.close();
@@ -100,6 +153,20 @@ export const compressImageFile = async (
     img.onload = () => {
       URL.revokeObjectURL(objectUrl);
       let { width, height } = img;
+
+      // Fast-path: preserve original lossless PNG/WebP when within HD bounds & size budget
+      if (
+        isLosslessOrSharpType &&
+        base64Fallback &&
+        width <= maxWidth &&
+        height <= maxHeight &&
+        file.size > 0 &&
+        file.size <= HD_ORIGINAL_PASSTHROUGH_BYTES
+      ) {
+        resolve({ dataUrl: base64Fallback, size: file.size });
+        return;
+      }
+
       if (width > maxWidth || height > maxHeight) {
         if (width > height) {
           height = Math.round((height * maxWidth) / width);
@@ -127,11 +194,10 @@ export const compressImageFile = async (
       ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(img, 0, 0, width, height);
 
-      const dataUrl = canvas.toDataURL('image/jpeg', quality);
-      const estimatedSize = Math.round((dataUrl.length - 23) * 0.75);
+      const { dataUrl } = encodeCanvasHD(canvas, quality);
       resolve({
         dataUrl,
-        size: estimatedSize > 0 ? estimatedSize : file.size,
+        size: estimateDataUrlBytes(dataUrl, file.size),
       });
     };
     img.onerror = () => {
@@ -199,13 +265,13 @@ export const captureScreenViaMedia = async (): Promise<ProcessedImage | null> =>
     video.srcObject = null;
     stream = null;
 
-    // Convert to dataUrl (JPEG 88% quality)
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
-    const estimatedSize = Math.round((dataUrl.length - 'data:image/jpeg;base64,'.length) * 0.75);
+    // Convert to HD WebP (crisp UI text without JPEG 4:2:0 blur; falls back to JPEG 95%)
+    const { dataUrl, ext } = encodeCanvasHD(canvas, 0.94);
+    const estimatedSize = estimateDataUrlBytes(dataUrl, width * height);
 
     const now = new Date();
     const timeStr = `${String(now.getHours()).padStart(2, '0')}-${String(now.getMinutes()).padStart(2, '0')}-${String(now.getSeconds()).padStart(2, '0')}`;
-    const name = `Screenshot_${timeStr}.jpg`;
+    const name = `Screenshot_${timeStr}.${ext}`;
 
     return {
       dataUrl,
@@ -273,7 +339,7 @@ export const captureScreenSnapshot = async (): Promise<string | null> => {
     video.srcObject = null;
     stream = null;
 
-    return canvas.toDataURL('image/jpeg', 0.95);
+    return encodeCanvasHD(canvas, 0.94).dataUrl;
   } catch (err: any) {
     if (stream) stream.getTracks().forEach((t) => t.stop());
     if (err.name === 'NotAllowedError' || err.message?.includes('Permission denied')) {

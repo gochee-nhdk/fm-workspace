@@ -397,9 +397,17 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     currentImageUrlRef.current = image.url;
     imageCacheRef.current.clear();
 
+    let cancelled = false;
     const img = new Image();
     img.crossOrigin = 'anonymous';
-    img.onload = () => {
+    img.decoding = 'async';
+    img.onload = async () => {
+      try {
+        if (typeof img.decode === 'function') { await img.decode(); }
+      } catch {
+        // Ignore decode rejection if image is already painted/ready
+      }
+      if (cancelled) return;
       const initSize = { w: img.naturalWidth || 800, h: img.naturalHeight || 600 };
       imageElementRef.current = img;
       imageCacheRef.current.set(image.url, img);
@@ -417,9 +425,13 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
       setImgLoaded(true);
     };
     img.onerror = () => {
+      if (cancelled) return;
       toast.error('Không thể nạp hình ảnh để chỉnh sửa');
     };
     img.src = image.url;
+    return () => {
+      cancelled = true;
+    };
   }, [isOpen, image.url]);
 
   // Cleanup any active imperative drag listeners on unmount or modal close
@@ -2052,7 +2064,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
       aria-modal="true"
       aria-label="Chỉnh sửa hình ảnh Apple Markup"
       className={cn(
-        "fixed inset-0 h-[100dvh] max-h-[100dvh] pb-[env(safe-area-inset-bottom,0px)] z-[10040] flex flex-col bg-black/88 backdrop-blur-3xl select-none overflow-hidden antialiased will-change-[transform,opacity] [transform:translateZ(0)]",
+        "fixed inset-0 h-[100dvh] max-h-[100dvh] pb-[env(safe-area-inset-bottom,0px)] z-[10040] flex flex-col bg-[#0a0a0e]/96 select-none overflow-hidden antialiased will-change-[opacity]",
         isExiting ? "liquid-backdrop-exit pointer-events-none" : "liquid-backdrop-enter pointer-events-auto"
       )}
       style={{ fontFamily: '"SF Pro Text", "SF Pro", -apple-system, BlinkMacSystemFont, sans-serif' }}
@@ -2107,7 +2119,11 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
           }
           className={cn(
             "relative shrink-0 rounded-[11px] shadow-[0_20px_70px_rgba(0,0,0,0.85)] ring-1 ring-white/15 will-change-[transform,opacity]",
-            isExiting ? "apple-lightbox-stage-exit" : "apple-lightbox-stage-enter"
+            !imgLoaded || !displaySize
+              ? "opacity-0"
+              : isExiting
+              ? "apple-lightbox-stage-exit"
+              : "apple-lightbox-stage-enter"
           )}
         >
           <canvas
