@@ -155,7 +155,7 @@ export const SmtpTab: React.FC = React.memo(() => {
           <div className="flex items-center gap-2">
             <SFEnvelope size={20} className="text-[#0071e3] dark:text-[#2997ff]" />
             <h3 className="text-[15px] font-semibold text-[#1d1d1f] dark:text-white">
-              Cấu Hình Gửi Mail Tự Động (Gmail SMTP)
+              Cấu hình gửi mail tự động (Gmail SMTP)
             </h3>
           </div>
           <div className="flex items-center gap-2">

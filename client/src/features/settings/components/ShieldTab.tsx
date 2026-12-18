@@ -108,12 +108,12 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
             <div className="flex items-center gap-2">
               <SFDesktopcomputer size={18} className="text-emerald-600 dark:text-emerald-400" />
               <h3 className="text-[15px] font-semibold text-[#1d1d1f] dark:text-white">
-                Chế Độ Local-First &amp; Sao Lưu Tệp Tin (.fmbackup)
+                Chế độ Local-First &amp; sao lưu tệp tin (.fmbackup)
               </h3>
             </div>
             <div className="apple-badge-base apple-badge-success">
               <SFCheckmarkShieldFill size={14} className="shrink-0" />
-              <span>100% Cục Bộ • Không Tài Khoản</span>
+              <span>100% cục bộ • Không tài khoản</span>
             </div>
           </div>
 
@@ -137,7 +137,7 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
             <div className="flex items-center gap-2">
               <SFShieldFill size={18} className="text-[#34c759]" />
               <h3 className="text-[15px] font-semibold text-[#1d1d1f] dark:text-white">
-                Quyền Khóa Lưu Trữ Bền Vững (Persistent Storage API)
+                Quyền khóa lưu trữ bền vững (Persistent Storage API)
               </h3>
             </div>
             <div className={`apple-badge-base ${storageStatus.isPersisted ? 'apple-badge-success' : 'apple-badge-warning'}`}>
@@ -183,7 +183,7 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
             <div className="flex items-center gap-2">
               <SFLock size={18} className="text-[#0071e3] dark:text-[#2997ff]" />
               <h3 className="text-[15px] font-semibold text-[#1d1d1f] dark:text-white">
-                Khóa Màn Hình Cục Bộ (Local Privacy Lock / Screen Shield)
+                Khóa màn hình cục bộ (Screen Shield)
               </h3>
             </div>
             <div className="flex items-center gap-3">
@@ -269,7 +269,7 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
               <div className="space-y-0.5">
                 <div className="flex items-center gap-2">
                   <span className="text-[12.5px] font-medium text-[#1d1d1f] dark:text-white">
-                    Mã Khôi Phục (Recovery Key)
+                    Mã khôi phục (Recovery Key)
                   </span>
                   <span
                     className={`apple-badge-base text-[11px] ${
@@ -304,7 +304,7 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
           isOpen={showPersistenceGuideModal}
           onClose={() => setShowPersistenceGuideModal(false)}
           zIndex={10020}
-          title="Kích Hoạt Khóa Lưu Trữ Vĩnh Viễn"
+          title="Kích hoạt khóa lưu trữ vĩnh viễn"
           contentClassName="w-full max-w-lg p-6 rounded-[24px] bg-white/96 dark:bg-[#1e1e24]/96 border border-black/10 dark:border-white/12 shadow-2xl space-y-4"
         >
           <div className="flex items-center gap-3 text-[#1d1d1f] dark:text-white">
@@ -312,7 +312,7 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
               <SFBookmark size={20} />
             </div>
             <div>
-              <h3 className="font-semibold text-[16px] text-[#1d1d1f] dark:text-white">Kích Hoạt Khóa Lưu Trữ Vĩnh Viễn</h3>
+              <h3 className="font-semibold text-[16px] text-[#1d1d1f] dark:text-white">Kích hoạt khóa lưu trữ vĩnh viễn</h3>
               <p className="text-xs text-[#86868b] dark:text-[#a1a1a6]">Chính sách bảo mật trình duyệt Chrome / Edge / Safari</p>
             </div>
           </div>

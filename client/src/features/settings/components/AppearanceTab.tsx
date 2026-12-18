@@ -1,5 +1,6 @@
 import React, { useRef } from 'react';
-import { SFSunMaxFill, SFMoonFill, SFPaintpalette, SFClock, SFDesktopcomputer } from '@/components/ui/AppleIcon';
+import { SFSunMaxFill, SFMoonFill, SFPaintpalette,
+  SFBoltFill, SFClock, SFDesktopcomputer } from '@/components/ui/AppleIcon';
 import { AppleSwitch } from '@/components/ui/AppleCheckbox';
 import { useUiStore, resolveTheme } from '@/stores/ui-store';
 import { toggleThemeWithIris } from '@/lib/themeTransition';
@@ -106,23 +107,19 @@ export const AppearanceTab: React.FC = React.memo(() => {
   return (
     <div className="space-y-6">
       <div className="glass-material rounded-[22px] p-6 shadow-xs space-y-4">
-        <div className="flex items-center justify-between flex-wrap gap-3">
-          <div>
-            <h3 className="text-[15px] font-semibold text-[#1d1d1f] dark:text-white flex items-center gap-2">
-              <SFPaintpalette size={16} className="text-[#0071e3] dark:text-[#2997ff]" />
-              Giao Diện Hệ Thống
+        <div className="flex items-center justify-between pb-3 border-b border-[#e0e0e0] dark:border-white/10 flex-wrap gap-3">
+          <div className="flex items-center gap-2">
+            <SFPaintpalette size={18} className="text-[#0071e3] dark:text-[#2997ff]" />
+            <h3 className="text-[15px] font-semibold text-[#1d1d1f] dark:text-white">
+              Giao diện hệ thống
             </h3>
-            <p className="text-[13px] text-[#86868b] dark:text-[#a1a1a6] mt-0.5">
-              Tùy chỉnh chế độ hiển thị sáng tối hoặc đồng bộ tự động theo thời gian thực.
-            </p>
           </div>
           <div className="apple-badge-base apple-badge-info">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#0071e3] dark:bg-[#2997ff]" />
             <span>
               {theme === 'auto_time'
-                ? `Tự động: ${resolveTheme(theme) === 'dark' ? 'Đang Tối' : 'Đang Sáng'}`
+                ? `Tự động: ${resolveTheme(theme) === 'dark' ? 'Đang tối' : 'Đang sáng'}`
                 : theme === 'system'
-                ? `Hệ thống: ${resolveTheme(theme) === 'dark' ? 'Đang Tối' : 'Đang Sáng'}`
+                ? `Hệ thống: ${resolveTheme(theme) === 'dark' ? 'Đang tối' : 'Đang sáng'}`
                 : theme === 'light'
                 ? 'Sáng'
                 : 'Tối'}
@@ -130,24 +127,25 @@ export const AppearanceTab: React.FC = React.memo(() => {
           </div>
         </div>
 
+        <p className="text-[13px] text-[#86868b] dark:text-[#a1a1a6] leading-relaxed">
+          Tùy chỉnh chế độ hiển thị sáng tối hoặc đồng bộ tự động theo thời gian thực.
+        </p>
+
         <ThemeSegmentedControl />
 
-        <p className="text-[12px] text-[#86868b] dark:text-[#a1a1a6] flex items-center gap-1.5">
-          <span className="w-1.5 h-1.5 rounded-full bg-[#0071e3] dark:bg-[#2997ff]" />
+        <p className="text-[12px] text-[#86868b] dark:text-[#a1a1a6]">
           Tùy chọn giao diện được lưu tự động và nhớ qua các lần tải lại trang.
         </p>
       </div>
 
       {/* Low-Power Mode / Reduced Effects Card */}
-      <div className="glass-material rounded-[22px] p-6 shadow-xs space-y-3">
-        <div className="flex items-center justify-between gap-4">
-          <div className="min-w-0">
+      <div className="glass-material rounded-[22px] p-6 shadow-xs space-y-4">
+        <div className="flex items-center justify-between pb-3 border-b border-[#e0e0e0] dark:border-white/10 gap-4">
+          <div className="flex items-center gap-2 min-w-0">
+            <SFBoltFill size={18} className="text-amber-500 dark:text-amber-400 shrink-0" />
             <h3 className="text-[15px] font-semibold text-[#1d1d1f] dark:text-white">
               Chế độ máy yếu
             </h3>
-            <p className="text-[13px] text-[#86868b] dark:text-[#a1a1a6] mt-0.5">
-              Khi bật: tắt toàn bộ hiệu ứng chuyển động (animation/motion), làm mờ kính và lớp ánh sáng để máy yếu chạy nhanh và mượt nhất. Khi tắt: bật đầy đủ 100% hiệu ứng chuyển động mượt mà chuẩn Apple.
-            </p>
           </div>
           <AppleSwitch
             checked={lowPowerMode}
@@ -156,12 +154,10 @@ export const AppearanceTab: React.FC = React.memo(() => {
             title="Bật hoặc tắt Chế độ máy yếu"
           />
         </div>
-        <p className="text-[12px] text-[#86868b] dark:text-[#a1a1a6] flex items-center gap-1.5">
-          <span
-            className={`w-1.5 h-1.5 rounded-full ${
-              lowPowerMode ? 'bg-emerald-500' : 'bg-[#86868b]'
-            }`}
-          />
+        <p className="text-[13px] text-[#86868b] dark:text-[#a1a1a6] leading-relaxed">
+          Khi bật: tắt toàn bộ hiệu ứng chuyển động (animation/motion), làm mờ kính và lớp ánh sáng để máy yếu chạy nhanh và mượt nhất. Khi tắt: bật đầy đủ 100% hiệu ứng chuyển động mượt mà chuẩn Apple.
+        </p>
+        <p className="text-[12px] text-[#86868b] dark:text-[#a1a1a6]">
           {lowPowerMode
             ? 'Đang bật Chế độ máy yếu — ưu tiên hiệu năng & tiết kiệm pin.'
             : 'Tự động kích hoạt khi hệ điều hành bật Reduce Motion hoặc máy có ≤ 4 nhân CPU.'}

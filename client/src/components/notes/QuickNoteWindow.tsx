@@ -3982,7 +3982,7 @@ export const QuickNoteWindow: React.FC = () => {
                 transitionTimingFunction: showSidebar ? 'ease-out' : 'ease-in',
               }}
               className={cn(
-                "absolute inset-0 z-20 bg-black/[0.10] dark:bg-black/35 transition-opacity will-change-[opacity]",
+                "absolute inset-0 z-20 bg-black/[0.16] dark:bg-black/45 transition-opacity will-change-[opacity]",
                 showSidebar ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"
               )}
             />
@@ -3995,53 +3995,90 @@ export const QuickNoteWindow: React.FC = () => {
                   : 'cubic-bezier(0.32, 0.72, 0, 1)',
               }}
               className={cn(
-                "absolute top-0 left-0 bottom-0 w-full max-w-[280px] z-30 flex flex-col bg-[#fbfbfd]/95 dark:bg-[#17171f]/95 backdrop-blur-2xl shrink-0 border-r border-black/[0.08] dark:border-white/[0.10] shadow-[12px_0_36px_rgba(0,0,0,0.10)] dark:shadow-[12px_0_40px_rgba(0,0,0,0.48)] transition-[transform,opacity] will-change-[transform,opacity]",
+                "absolute top-0 left-0 bottom-0 w-full max-w-[300px] z-30 flex flex-col bg-[#f2f2f7] dark:bg-[#13131a] shrink-0 border-r border-black/[0.10] dark:border-white/[0.12] shadow-[16px_0_48px_rgba(0,0,0,0.16)] dark:shadow-[16px_0_52px_rgba(0,0,0,0.62)] transition-[transform,opacity] will-change-[transform,opacity]",
                 showSidebar ? "translate-x-0 opacity-100 pointer-events-auto" : "-translate-x-full opacity-0 pointer-events-none"
               )}
             >
-              {/* Sidebar Search Bar & Actions — Apple Notes Frosted Header */}
-              <div className="px-3 py-2.5 border-b border-black/[0.06] dark:border-white/[0.08]">
-                <div className="flex items-center gap-1.5">
-                  <div className="relative flex-1">
-                    <SFMagnifyingglass size={13.5} className="text-[#86868b] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      type="text"
-                      placeholder="Tìm kiếm..."
-                      value={searchTerm}
-                      onChange={(e) => setSearchTerm(e.target.value)}
-                      className="w-full h-8 pl-8 pr-3 rounded-xl text-[12px] bg-black/[0.045] dark:bg-white/[0.08] border border-transparent focus:border-[#0071e3]/45 focus:bg-white dark:focus:bg-white/[0.12] focus:outline-none text-[#1d1d1f] dark:text-[#f5f5f7] placeholder:text-[#86868b] transition-[background-color,border-color] duration-150"
-                    />
+              {/* Sidebar Header: Title + Count + Primary Actions + Dedicated Search */}
+              <div className="px-3.5 pt-3 pb-3 border-b border-black/[0.08] dark:border-white/[0.08] bg-[#f2f2f7]/95 dark:bg-[#13131a]/95 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <h4 className="text-[15px] font-semibold tracking-tight text-[#1d1d1f] dark:text-white truncate">
+                      {editorMode === 'checklist' ? 'Việc cần làm' : 'Ghi chú'}
+                    </h4>
+                    <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-black/[0.06] dark:bg-white/[0.10] text-[#555558] dark:text-[#a1a1a6] tabular-nums shrink-0">
+                      {filteredNotes.length}
+                    </span>
                   </div>
 
-                  {/* Nút tạo sổ ghi chú mới trên sidebar chuẩn Apple Design */}
-                  <button
-                    type="button"
-                    onClick={() => handleCreateNewNote(editorMode === 'checklist' ? 'checklist' : 'note')}
-                    className="w-8 h-8 rounded-xl flex items-center justify-center text-[#0071e3] dark:text-[#2997ff] bg-[#0071e3]/10 hover:bg-[#0071e3]/18 dark:bg-[#0071e3]/15 dark:hover:bg-[#0071e3]/25 transition-[transform,background-color] duration-150 ease-spring cursor-pointer shrink-0 active:scale-92"
-                    title="Tạo sổ ghi chú mới"
-                    aria-label="Tạo ghi chú mới"
-                  >
-                    <SFSquareAndPencil size={14} />
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleCreateNewNote(editorMode === 'checklist' ? 'checklist' : 'note')}
+                      className="w-8 h-8 rounded-xl flex items-center justify-center text-[#0071e3] dark:text-[#2997ff] bg-[#0071e3]/12 hover:bg-[#0071e3]/20 dark:bg-[#0A84FF]/18 dark:hover:bg-[#0A84FF]/28 transition-[transform,background-color] duration-150 ease-spring cursor-pointer active:scale-92"
+                      title={editorMode === 'checklist' ? 'Tạo danh sách việc mới' : 'Tạo ghi chú mới'}
+                      aria-label={editorMode === 'checklist' ? 'Tạo danh sách việc mới' : 'Tạo ghi chú mới'}
+                    >
+                      <SFSquareAndPencil size={15} />
+                    </button>
 
-                  {/* Nút đóng sidebar */}
-                  <button
-                    type="button"
-                    onClick={() => setShowSidebar(false)}
-                    className="w-8 h-8 rounded-xl flex items-center justify-center text-[#76767b] hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/10 active:scale-92 transition-[transform,background-color,color] duration-150 ease-spring touch-manipulation cursor-pointer shrink-0"
-                    title="Đóng danh sách ghi chú"
-                    aria-label="Đóng danh sách"
-                  >
-                    <SFSidebarLeft size={15} />
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowSidebar(false)}
+                      className="w-8 h-8 rounded-xl flex items-center justify-center text-[#636366] dark:text-[#a1a1a6] hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/[0.07] dark:hover:bg-white/10 active:scale-92 transition-[transform,background-color,color] duration-150 ease-spring touch-manipulation cursor-pointer"
+                      title="Đóng danh sách"
+                      aria-label="Đóng danh sách"
+                    >
+                      <SFSidebarLeft size={15} />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="relative">
+                  <SFMagnifyingglass size={14} className="text-[#6e6e73] dark:text-[#8e8e93] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    placeholder={editorMode === 'checklist' ? 'Tìm danh sách việc...' : 'Tìm ghi chú...'}
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                    className="w-full h-9 pl-9 pr-8 rounded-xl text-[13px] bg-white dark:bg-[#1e1e26] border border-black/[0.08] dark:border-white/[0.10] focus:border-[#0071e3] dark:focus:border-[#2997ff] focus:ring-2 focus:ring-[#0071e3]/18 focus:outline-none text-[#1d1d1f] dark:text-[#f5f5f7] placeholder:text-[#86868b] shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-[border-color,box-shadow] duration-150"
+                  />
+                  {searchTerm && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchTerm('')}
+                      aria-label="Xóa từ khóa tìm kiếm"
+                      className="w-5 h-5 rounded-full bg-black/[0.08] dark:bg-white/[0.14] hover:bg-black/[0.14] dark:hover:bg-white/[0.22] text-[#555558] dark:text-[#d1d1d6] flex items-center justify-center absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer transition-colors"
+                    >
+                      <SFXmark size={10} />
+                    </button>
+                  )}
                 </div>
               </div>
 
-            {/* Notes List — sleek thin scrollbar & crisp Apple Notes spacing */}
-            <div className="flex-1 overflow-y-auto overscroll-y-contain touch-pan-y px-2 py-2 space-y-1.5 [scrollbar-width:thin] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-black/10 dark:[&::-webkit-scrollbar-thumb]:bg-white/15" style={{ contain: 'layout' }}>
-              {filteredNotes.map((note) => {
+            {/* Notes List — high-contrast cards with crisp hierarchy */}
+            <div className="flex-1 overflow-y-auto overscroll-y-contain touch-pan-y px-2.5 py-2.5 space-y-2 [scrollbar-width:thin] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-black/15 dark:[&::-webkit-scrollbar-thumb]:bg-white/20" style={{ contain: 'layout' }}>
+              {filteredNotes.length === 0 ? (
+                <div className="py-10 px-4 text-center">
+                  <p className="text-[13px] font-medium text-[#555558] dark:text-[#a1a1a6]">
+                    {searchTerm.trim()
+                      ? 'Không tìm thấy kết quả phù hợp'
+                      : editorMode === 'checklist'
+                      ? 'Chưa có danh sách việc nào'
+                      : 'Chưa có ghi chú nào'}
+                  </p>
+                  {searchTerm.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchTerm('')}
+                      className="mt-2 px-3 py-1 rounded-full text-[12px] font-medium text-[#0071e3] dark:text-[#2997ff] bg-[#0071e3]/10 hover:bg-[#0071e3]/18 transition-colors cursor-pointer"
+                    >
+                      Xóa bộ lọc
+                    </button>
+                  )}
+                </div>
+              ) : filteredNotes.map((note) => {
                 const isSelected = note.id === activeNote?.id;
-                const dotColor = COLOR_MAP[note.color || 'amber'].dot;
                 const isChecklistNote = note.noteType === 'checklist';
                 const isLockedAndHidden = note.isLocked && !unlockedNoteIds.includes(note.id);
                 const hasNoteReminder = Boolean(note.reminderAt && !note.reminderCompleted);
@@ -4065,16 +4102,22 @@ export const QuickNoteWindow: React.FC = () => {
                     <div
                       key={note.id}
                       onClick={() => handleSelectNote(note.id)}
-                      className={`group relative px-3 py-2.5 rounded-[14px] cursor-pointer transition-[transform,background-color,border-color,box-shadow] duration-150 border ${
+                      className={`group relative pl-3.5 pr-3 py-3 rounded-[14px] cursor-pointer transition-[transform,background-color,border-color,box-shadow] duration-150 border ${
                         isSelected
-                          ? isChecklistNote
-                            ? 'bg-[#0071e3]/[0.11] dark:bg-[#0071e3]/[0.20] border-[#0071e3]/28 shadow-[0_2px_10px_rgba(0,113,227,0.08)]'
-                            : 'bg-amber-500/[0.11] dark:bg-amber-400/[0.16] border-amber-500/28 shadow-[0_2px_10px_rgba(245,158,11,0.08)]'
-                          : 'bg-white/75 dark:bg-white/[0.03] border-black/[0.05] dark:border-white/[0.06] hover:bg-white dark:hover:bg-white/[0.07] hover:border-black/[0.09] dark:hover:border-white/[0.12]'
+                          ? 'bg-[#0071e3]/[0.09] dark:bg-[#0A84FF]/[0.18] border-[#0071e3]/45 dark:border-[#0A84FF]/50 shadow-[0_2px_10px_rgba(0,113,227,0.10)]'
+                          : 'bg-white dark:bg-[#1e1e26] border-black/[0.07] dark:border-white/[0.08] shadow-[0_1px_2px_rgba(0,0,0,0.03)] hover:border-black/[0.15] dark:hover:border-white/[0.16] hover:shadow-[0_2px_8px_rgba(0,0,0,0.06)]'
                       }`}
                     >
-                      {/* Action buttons: Top-right cluster (Thứ tự chuẩn Apple: Khóa -> Ghim -> Xóa) */}
-                      <div className="absolute top-2 right-2 flex items-center gap-1 z-10">
+                      {/* Crisp left active indicator bar */}
+                      {isSelected && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute left-1 top-2.5 bottom-2.5 w-[3px] rounded-full bg-[#0071e3] dark:bg-[#2997ff]"
+                        />
+                      )}
+
+                      {/* Action buttons: Top-right cluster (Khóa -> Ghim -> Xóa) */}
+                      <div className="absolute top-2.5 right-2 flex items-center gap-1 z-10">
                         {note.isLocked && (
                           <button
                             type="button"
@@ -4091,14 +4134,14 @@ export const QuickNoteWindow: React.FC = () => {
                                 }, 50);
                               }
                             }}
-                            className={`w-7 h-7 rounded-full flex items-center justify-center transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer ${
+                            className={`w-6 h-6 rounded-lg flex items-center justify-center transition-[transform,opacity,background-color,color] duration-150 cursor-pointer ${
                               unlockedNoteIds.includes(note.id)
-                                ? 'text-emerald-600 dark:text-emerald-400 bg-emerald-500/15 opacity-90 hover:opacity-100'
-                                : 'text-[#0071e3] dark:text-[#2997ff] bg-[#0071e3]/15 opacity-100 shadow-2xs'
+                                ? 'text-emerald-600 dark:text-emerald-400 bg-emerald-500/15 opacity-95 hover:opacity-100'
+                                : 'text-[#0071e3] dark:text-[#2997ff] bg-[#0071e3]/15 opacity-100'
                             }`}
                             title={unlockedNoteIds.includes(note.id) ? 'Đang mở khóa — Nhấp để khóa lại' : 'Đang khóa — Nhấp để nhập mã PIN mở khóa'}
                           >
-                            {unlockedNoteIds.includes(note.id) ? <SFLockOpen size={13} /> : <SFLock size={13} />}
+                            {unlockedNoteIds.includes(note.id) ? <SFLockOpen size={12.5} /> : <SFLock size={12.5} />}
                           </button>
                         )}
 
@@ -4109,11 +4152,11 @@ export const QuickNoteWindow: React.FC = () => {
                           className={`w-6 h-6 rounded-lg flex items-center justify-center transition-[transform,opacity,background-color,color] duration-150 cursor-pointer active:scale-90 ${
                             note.pinned
                               ? 'text-amber-500 dark:text-amber-400 bg-amber-500/12 opacity-100'
-                              : 'text-[#86868b] hover:text-amber-500 hover:bg-black/5 dark:hover:bg-white/10 opacity-0 group-hover:opacity-100'
+                              : 'text-[#86868b] hover:text-amber-500 hover:bg-black/[0.06] dark:hover:bg-white/10 opacity-0 group-hover:opacity-100'
                           }`}
                           title={note.pinned ? 'Bỏ ghim' : 'Ghim lên đầu'}
                         >
-                          <SFPin size={13.5} className={note.pinned ? 'fill-amber-500' : ''} />
+                          <SFPin size={13} className={note.pinned ? 'fill-amber-500' : ''} />
                         </button>
 
                         <button
@@ -4126,22 +4169,21 @@ export const QuickNoteWindow: React.FC = () => {
                           className="w-6 h-6 rounded-lg flex items-center justify-center text-[#86868b] hover:text-rose-500 dark:hover:text-rose-400 hover:bg-rose-500/12 opacity-0 group-hover:opacity-100 transition-[transform,opacity,background-color,color] duration-150 cursor-pointer active:scale-90"
                           title="Xóa ghi chú"
                         >
-                          <SFTrash size={13.5} />
+                          <SFTrash size={13} />
                         </button>
                       </div>
 
                       {/* Content */}
-                      <div className={`min-w-0 ${note.isLocked ? 'pr-24' : 'pr-16'}`}>
-                        {/* Title row */}
+                      <div className={`min-w-0 ${note.isLocked ? 'pr-20' : 'pr-14'}`}>
+                        {/* Title row (clean, zero color dots) */}
                         <div className="flex items-center gap-1.5 mb-1 min-w-0">
-                          <span className={`w-2 h-2 rounded-full shrink-0 ${dotColor}`} />
                           {note.isLocked && (
                             <span title={isLockedAndHidden ? 'Ghi chú đã khóa mật khẩu' : 'Ghi chú được bảo vệ'}>
-                              <SFLock size={11} className="text-[#0071e3] dark:text-[#2997ff] shrink-0" />
+                              <SFLock size={12} className="text-[#0071e3] dark:text-[#2997ff] shrink-0" />
                             </span>
                           )}
-                          <h5 className={`text-[12.5px] font-semibold truncate leading-snug ${
-                            isSelected ? 'text-[#1d1d1f] dark:text-white' : 'text-[#1d1d1f]/90 dark:text-[#f5f5f7]/85'
+                          <h5 className={`text-[13.5px] font-semibold truncate leading-snug ${
+                            isSelected ? 'text-[#0066cc] dark:text-[#4da6ff]' : 'text-[#1d1d1f] dark:text-white'
                           }`}>
                             {note?.title || (isChecklistNote ? 'Danh sách việc mới' : 'Ghi chú mới')}
                           </h5>
@@ -4149,41 +4191,43 @@ export const QuickNoteWindow: React.FC = () => {
 
                         {/* Snippet / Progress */}
                         {isLockedAndHidden ? (
-                          <p className="text-[11px] text-[#86868b] dark:text-[#76767b] italic flex items-center gap-1">
-                            <SFLock size={10} /> Đã khóa
+                          <p className="text-[12px] text-[#6e6e73] dark:text-[#8e8e93] italic flex items-center gap-1">
+                            <SFLock size={11} /> Nội dung đã được khóa
                           </p>
                         ) : isChecklistNote ? (
-                          <div className="space-y-1">
-                            <p className="text-[11px] text-[#86868b] dark:text-[#a1a1a6] flex items-center justify-between">
+                          <div className="space-y-1.5">
+                            <p className="text-[12px] text-[#555558] dark:text-[#a1a1a6] flex items-center justify-between">
                               <span className="truncate">{checklistSnippet || 'Chưa có việc nào'}</span>
                               {checklistTotalCount > 0 && (
-                                <span className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 ml-1.5 shrink-0">{checklistPercentVal}%</span>
+                                <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 ml-1.5 shrink-0 tabular-nums">{checklistPercentVal}%</span>
                               )}
                             </p>
                             {checklistTotalCount > 0 && (
-                              <div className="w-full h-1 bg-black/[0.06] dark:bg-white/10 rounded-full overflow-hidden">
+                              <div className="w-full h-1.5 bg-black/[0.07] dark:bg-white/10 rounded-full overflow-hidden">
                                 <div className="h-full bg-gradient-to-r from-[#0088FF] to-emerald-500 rounded-full transition-[width] duration-300" style={{ width: `${checklistPercentVal}%` }} />
                               </div>
                             )}
                           </div>
                         ) : (
-                          <p className="text-[11px] text-[#86868b] dark:text-[#a1a1a6] truncate">{formatNotePreview(note.content)}</p>
+                          <p className="text-[12px] text-[#555558] dark:text-[#a1a1a6] leading-relaxed line-clamp-2">
+                            {formatNotePreview(note.content)}
+                          </p>
                         )}
 
-                        {/* Footer info: Date & Reminder Icons aligned harmoniously */}
-                        <div className="flex items-center justify-between mt-1.5">
+                        {/* Footer info: Date & Reminder Badges */}
+                        <div className="flex items-center justify-between mt-2">
                           <div className="flex items-center gap-1.5 min-w-0">
-                            <span className="text-[10px] text-[#86868b] dark:text-[#76767b] font-mono shrink-0">
+                            <span className="text-[11px] text-[#6e6e73] dark:text-[#8e8e93] font-medium tabular-nums shrink-0">
                               {new Date(note.updatedAt).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' })}
                             </span>
                             {note.isLocked && (
-                              <span className="text-[9.5px] px-1.5 py-0.2 rounded-full font-medium bg-[#0071e3]/10 text-[#0071e3] dark:text-[#2997ff] shrink-0">
+                              <span className="text-[10.5px] px-1.5 py-0.5 rounded-md font-medium bg-[#0071e3]/10 text-[#0071e3] dark:text-[#2997ff] shrink-0">
                                 {isLockedAndHidden ? 'Đã khóa' : 'Bảo vệ'}
                               </span>
                             )}
                             {(hasNoteReminder || hasTaskReminder) && (
-                              <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.2 rounded-full bg-amber-500/10 dark:bg-amber-400/10 text-amber-600 dark:text-amber-400 font-medium shrink-0" title="Có cài lịch nhắc nhở">
-                                <SFClock size={10} className="shrink-0" />
+                              <span className="inline-flex items-center gap-1 text-[10.5px] px-1.5 py-0.5 rounded-md bg-amber-500/12 dark:bg-amber-400/15 text-amber-700 dark:text-amber-300 font-medium shrink-0" title="Có cài lịch nhắc nhở">
+                                <SFClock size={10.5} className="shrink-0" />
                                 <span>Nhắc</span>
                               </span>
                             )}

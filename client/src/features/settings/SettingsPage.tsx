@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
-  SFGearshapeFill,
   SFPaintpalette,
   SFEnvelope,
   SFShieldFill,
@@ -21,9 +21,32 @@ import { AppearanceTab } from './components/AppearanceTab';
 const SETTINGS_TABS = ['backup', 'shield', 'smtp', 'ai', 'appearance'] as const;
 type SettingsTab = (typeof SETTINGS_TABS)[number];
 
+const isValidSettingsTab = (val: string | null): val is SettingsTab =>
+  Boolean(val && (SETTINGS_TABS as readonly string[]).includes(val));
+
 export const SettingsPage: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<SettingsTab>('backup');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialTab = searchParams.get('tab');
+  const [activeTab, setActiveTab] = useState<SettingsTab>(
+    isValidSettingsTab(initialTab) ? initialTab : 'backup'
+  );
   const { animationClass } = useDirectionalTab(activeTab, SETTINGS_TABS);
+
+  useEffect(() => {
+    const paramTab = searchParams.get('tab');
+    if (isValidSettingsTab(paramTab) && paramTab !== activeTab) {
+      setActiveTab(paramTab);
+    }
+  }, [searchParams, activeTab]);
+
+  const handleTabChange = useCallback(
+    (tab: string) => {
+      if (!isValidSettingsTab(tab)) return;
+      setActiveTab(tab);
+      setSearchParams({ tab }, { replace: true });
+    },
+    [setSearchParams]
+  );
 
   const [counts, setCounts] = useState<WorkspaceCounts>({
     links: 0,
@@ -98,19 +121,12 @@ export const SettingsPage: React.FC = () => {
 
   return (
     <div className="w-full pb-[calc(env(safe-area-inset-bottom,0px)+8rem)]">
-      <div className="sticky-liquid-header -mx-4 sm:-mx-5 lg:-mx-6 px-4 sm:px-5 lg:px-6 pt-4 sm:pt-5 lg:pt-6 pb-3.5 space-y-3.5">
-        <div className="max-w-4xl mx-auto">
-          <h1 className="text-[24px] sm:text-[28px] font-semibold tracking-tight text-[#1d1d1f] dark:text-white flex items-center gap-2.5">
-            <SFGearshapeFill size={24} className="text-[#0066cc] dark:text-[#2997ff]" />
-            Cài đặt &amp; Dữ liệu
-          </h1>
-        </div>
-
+      <div className="sticky-liquid-header -mx-4 sm:-mx-5 lg:-mx-6 px-4 sm:px-5 lg:px-6 pt-3 sm:pt-4 pb-3">
         <div className="max-w-4xl mx-auto flex items-center justify-start overflow-x-auto py-1.5 pl-1 pr-6 sm:pr-1 scrollbar-none touch-pan-x w-full">
           <SegmentedNavigation
             label="Cài đặt hệ thống"
             activeId={activeTab}
-            onChange={(tab) => setActiveTab(tab as SettingsTab)}
+            onChange={handleTabChange}
             items={[
               { id: 'backup', label: 'Sao lưu', icon: <SFArchivebox size={15} /> },
               { id: 'shield', label: 'Bảo mật', icon: <SFShieldFill size={15} /> },

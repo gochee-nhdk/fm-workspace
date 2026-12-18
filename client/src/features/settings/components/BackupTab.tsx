@@ -245,13 +245,13 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
             <div className="flex items-center gap-2">
               <SFInternaldrive size={18} className="text-[#0071e3] dark:text-[#2997ff]" />
               <h3 className="text-[15px] font-semibold text-[#1d1d1f] dark:text-white">
-                Trạng Thái Lưu Trữ (IndexedDB)
+                Trạng thái lưu trữ (IndexedDB)
               </h3>
             </div>
             <div className="flex items-center gap-2">
               <div className="apple-badge-base apple-badge-success">
                 <SFCheckmarkCircleFill size={13} className="shrink-0" />
-                <span>Đã kết nối & Bền vững</span>
+                <span>Đã kết nối & bền vững</span>
               </div>
               <button
                 type="button"
@@ -305,12 +305,12 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
             <div className="flex items-center gap-2">
               <SFShieldFill size={18} className="text-[#34c759]" />
               <h3 className="text-[15px] font-semibold text-[#1d1d1f] dark:text-white">
-                Sao Lưu &amp; Phục Hồi Toàn Diện (.fmbackup)
+                Sao lưu &amp; phục hồi toàn diện (.fmbackup)
               </h3>
             </div>
             <div className="apple-badge-base apple-badge-success">
               <SFLock size={12} className="shrink-0" />
-              <span>Mã Hoá AES-GCM-256</span>
+              <span>Mã hóa AES-GCM-256</span>
             </div>
           </div>
 
@@ -403,7 +403,7 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
                   : 'Xuất toàn bộ dữ liệu ra file .fmbackup'
               }
             >
-              {isExportingBackup ? 'Đang xuất…' : exportPassword.trim() ? 'Xuất mã hoá' : 'Xuất không mật khẩu'}
+              {isExportingBackup ? 'Đang xuất…' : exportPassword.trim() ? 'Xuất mã hóa' : includeAccountPasswords ? 'Nhập mật khẩu để xuất' : 'Xuất không mật khẩu'}
             </Button>
 
             <Button
@@ -535,10 +535,12 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
         </div>
 
         <div className="glass-material rounded-[22px] p-6 shadow-xs space-y-4">
-          <h3 className="text-[15px] font-semibold text-[#1d1d1f] dark:text-white flex items-center gap-2">
-            <SFArrowDownDocument size={16} className="text-[#0071e3]" />
-            Trung Tâm Dữ Liệu &amp; Sao Lưu Excel
-          </h3>
+          <div className="flex items-center gap-2 pb-3 border-b border-[#e0e0e0] dark:border-white/10">
+            <SFArrowDownDocument size={18} className="text-[#0071e3] dark:text-[#2997ff]" />
+            <h3 className="text-[15px] font-semibold text-[#1d1d1f] dark:text-white">
+              Trung tâm dữ liệu &amp; sao lưu Excel
+            </h3>
+          </div>
           <p className="text-[13px] text-[#86868b] dark:text-[#a1a1a6] leading-relaxed">
             Nhập file Excel từ thiết bị của bạn, tải template mẫu hoặc xuất toàn bộ dữ liệu (LINK, ACCOUNT, DS CH) ra file Excel (.xlsx) bất kỳ lúc nào.
           </p>
@@ -633,9 +635,11 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
         </div>
 
         <div className="glass-material rounded-[22px] border border-black/10 dark:border-white/10 p-6 shadow-xs space-y-4">
-          <div className="flex items-center gap-2 text-[#1d1d1f] dark:text-white font-semibold text-[15px]">
+          <div className="flex items-center gap-2 pb-3 border-b border-[#e0e0e0] dark:border-white/10">
             <SFInternaldrive size={18} className="text-[#0071e3] dark:text-[#2997ff]" />
-            Bảo Trì &amp; Quản Trị Workspace Cục Bộ
+            <h3 className="text-[15px] font-semibold text-[#1d1d1f] dark:text-white">
+              Bảo trì &amp; quản trị Workspace cục bộ
+            </h3>
           </div>
           <p className="text-[13px] text-[#86868b] dark:text-[#a1a1a6] leading-relaxed">
             Bạn có thể chủ động khôi phục dữ liệu mẫu ban đầu của Farmers Market hoặc dọn sạch hoàn toàn để bắt đầu nhập dữ liệu mới. Hãy tải file sao lưu trước khi thực hiện các thao tác này.
@@ -721,7 +725,7 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
             Nhập mật khẩu bạn đã đặt khi xuất tệp để giải mã và khôi phục dữ liệu vào workspace.
           </p>
 
-          <div className="flex items-center h-11 px-4 rounded-full bg-black/[0.04] dark:bg-white/[0.07] border border-black/[0.1] dark:border-white/[0.12] focus-within:border-[#0071e3] dark:focus-within:border-[#0A84FF] focus-within:ring-2 focus-within:ring-[#0071e3]/20 dark:focus-within:ring-[#0A84FF]/25 transition-all">
+          <div className="flex items-center h-11 px-4 rounded-full bg-black/[0.04] dark:bg-white/[0.07] border border-black/[0.1] dark:border-white/[0.12] focus-within:border-[#0071e3] dark:focus-within:border-[#0A84FF] focus-within:ring-2 focus-within:ring-[#0071e3]/20 dark:focus-within:ring-[#0A84FF]/25 transition-[border-color,box-shadow] duration-150">
             <input
               type={showImportPassword ? 'text' : 'password'}
               placeholder="Nhập mật khẩu giải mã..."
@@ -755,7 +759,7 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
                 setImportPassword('');
                 setShowImportPassword(false);
               }}
-              className="h-9 px-4 rounded-full text-[13px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.08] dark:hover:bg-white/[0.14] border border-black/[0.08] dark:border-white/[0.12] transition-all active:scale-[0.97] cursor-pointer"
+              className="h-9 px-4 rounded-full text-[13px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.08] dark:hover:bg-white/[0.14] border border-black/[0.08] dark:border-white/[0.12] transition-[transform,background-color,border-color] duration-150 active:scale-[0.97] cursor-pointer"
             >
               Hủy bỏ
             </button>
