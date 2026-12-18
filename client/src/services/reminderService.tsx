@@ -125,13 +125,18 @@ function isJsonApiPayload(data: unknown): data is Record<string, any> {
  * allow outbound SMTP ports 465/587 with zero cold start, whereas Render Free blocks outbound SMTP).
  * Automatically falls back to `VITE_API_URL` only when same-origin `/api` is unavailable.
  */
+function isRenderFreeHost(baseUrl: string): boolean {
+  return /(^https?:\/\/)?[^/]*\.onrender\.com(\/|$)/i.test(baseUrl);
+}
+
 async function postSmtpEndpoint<T = Record<string, any>>(
   endpointPath: '/notifications/verify-smtp' | '/notifications/send-reminder-email',
   payload: Record<string, unknown>
 ): Promise<T> {
   const sameOriginUrl = `/api${endpointPath}`;
   const externalBase = getApiBaseUrl();
-  const hasExternalBackend = externalBase !== '/api';
+  // Render Free blocks outbound SMTP ports 465/587 and cold-starts slowly; never fall back to it for SMTP
+  const canFallbackToExternal = externalBase !== '/api' && !isRenderFreeHost(externalBase);
 
   try {
     const res = await axios.post(sameOriginUrl, payload, {
@@ -142,7 +147,7 @@ async function postSmtpEndpoint<T = Record<string, any>>(
       return res.data as T;
     }
     // Same-origin returned non-JSON (e.g. SPA HTML fallback) — try external backend if configured
-    if (!hasExternalBackend) {
+    if (!canFallbackToExternal) {
       throw new Error('Máy chủ gửi thư chưa phản hồi đúng định dạng JSON.');
     }
   } catch (err: unknown) {
@@ -154,8 +159,8 @@ async function postSmtpEndpoint<T = Record<string, any>>(
     if (isJsonApiPayload(data) && 'success' in data) {
       throw err;
     }
-    // No external fallback available or non-fallback error
-    if (!hasExternalBackend || (status !== undefined && status !== 404 && status !== 405 && status < 500)) {
+    // No external fallback available or non-fallback error (avoid hanging on Render Free)
+    if (!canFallbackToExternal || (status !== undefined && status !== 404 && status !== 405 && status < 500)) {
       throw err;
     }
   }
@@ -528,6 +533,7 @@ class ReminderService {
     try {
       const payload = {
         ...options,
+        dueAt: options.dueAt || undefined,
         smtpConfig: {
           ...local,
           port: local.port || 465,

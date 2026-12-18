@@ -51,7 +51,7 @@ const sendEmailSchema = z.object({
   content: z.string().max(50000).optional(),
   noteTitle: z.string().max(500).optional(),
   taskText: z.string().max(5000).optional(),
-  dueAt: z.string().max(100).optional(),
+  dueAt: z.string().max(100).nullish(),
   smtpConfig: z
     .object({
       user: noHeaderInjectionString(254, 'Email SMTP').pipe(z.string().trim().email()),
