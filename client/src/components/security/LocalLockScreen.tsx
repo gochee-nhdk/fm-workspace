@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useSecurityStore } from '@/stores/security-store';
-import { SFShieldFill, SFLock, SFDeleteLeft, SFCircleGrid3x3 } from 'sf-symbols-lib';
+import { SFShieldFill, SFLock, SFDeleteLeft } from 'sf-symbols-lib';
 import toast from 'react-hot-toast';
 
 function formatLockoutCountdown(totalSeconds: number): string {
@@ -31,7 +31,6 @@ export const LocalLockScreen: React.FC = () => {
   const [lockoutRemainingSec, setLockoutRemainingSec] = useState(() =>
     Math.max(0, Math.ceil((lockoutUntil - Date.now()) / 1000))
   );
-  const [showKeypad, setShowKeypad] = useState(() => typeof window !== 'undefined' && (window.innerWidth < 768 || window.matchMedia('(pointer: coarse)').matches));
   const [recoveryMode, setRecoveryMode] = useState<'none' | 'options' | 'wipe-confirm'>('none');
   const [recoveryKeyInput, setRecoveryKeyInput] = useState('');
   const [recoveryKeyError, setRecoveryKeyError] = useState('');
@@ -370,56 +369,6 @@ export const LocalLockScreen: React.FC = () => {
           </span>
         </div>
 
-        {/* Optional Clean Apple Numeric Keypad for mouse/touch interactions */}
-        {!isPassphraseMode && showKeypad && recoveryMode === 'none' && (
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className={`grid grid-cols-3 gap-2 pt-2 animate-fade-in ${isLockedOut ? 'opacity-45 pointer-events-none' : ''}`}
-          >
-            {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => (
-              <button
-                key={digit}
-                type="button"
-                disabled={isLockedOut}
-                onClick={() => handleDigit(digit)}
-                className="h-11 rounded-2xl text-[17px] font-medium font-sans tracking-tight bg-black/[0.04] dark:bg-white/[0.07] hover:bg-[#0071e3]/15 dark:hover:bg-[#2997ff]/25 active:bg-[#0071e3]/30 dark:active:bg-[#2997ff]/40 text-[#1d1d1f] dark:text-white border border-black/5 dark:border-white/10 shadow-xs hover:shadow-sm hover:scale-[1.04] active:scale-[0.88] transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ease-spring cursor-pointer flex items-center justify-center select-none"
-              >
-                {digit}
-              </button>
-            ))}
-            <button
-              type="button"
-              disabled={isLockedOut}
-              onClick={() => {
-                setPin('');
-                setIsError(false);
-                inputRef.current?.focus();
-              }}
-              className="h-11 rounded-2xl text-[12px] font-medium text-[#86868b] dark:text-[#a1a1a6] bg-black/[0.02] dark:bg-white/[0.04] hover:bg-black/[0.06] dark:hover:bg-white/[0.1] active:bg-black/10 dark:active:bg-white/15 border border-black/5 dark:border-white/10 hover:scale-[1.04] active:scale-[0.88] transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ease-spring cursor-pointer flex items-center justify-center select-none"
-            >
-              Làm mới
-            </button>
-            <button
-              type="button"
-              disabled={isLockedOut}
-              onClick={() => handleDigit('0')}
-              className="h-11 rounded-2xl text-[17px] font-medium font-sans tracking-tight bg-black/[0.04] dark:bg-white/[0.07] hover:bg-[#0071e3]/15 dark:hover:bg-[#2997ff]/25 active:bg-[#0071e3]/30 dark:active:bg-[#2997ff]/40 text-[#1d1d1f] dark:text-white border border-black/5 dark:border-white/10 shadow-xs hover:shadow-sm hover:scale-[1.04] active:scale-[0.88] transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ease-spring cursor-pointer flex items-center justify-center select-none"
-            >
-              0
-            </button>
-            <button
-              type="button"
-              disabled={isLockedOut}
-              aria-label="Xóa một ký tự"
-              title="Xóa một ký tự"
-              onClick={handleBackspace}
-              className="h-11 rounded-2xl text-[14px] text-[#86868b] dark:text-[#a1a1a6] bg-black/[0.02] dark:bg-white/[0.04] hover:bg-black/[0.06] dark:hover:bg-white/[0.1] active:bg-black/10 dark:active:bg-white/15 border border-black/5 dark:border-white/10 hover:scale-[1.04] active:scale-[0.88] transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 ease-spring cursor-pointer flex items-center justify-center select-none"
-            >
-              <SFDeleteLeft size={16} />
-            </button>
-          </div>
-        )}
-
         {/* Forgot PIN trigger after 3 failed attempts or during lockout */}
         {(failedAttempts >= 3 || isLockedOut) && recoveryMode === 'none' && (
           <div className="pt-1 animate-fade-in text-center">
@@ -544,21 +493,9 @@ export const LocalLockScreen: React.FC = () => {
           </div>
         )}
 
-        {/* Bottom Actions - Identical to Settings Apple dialog action row */}
-        {!isPassphraseMode && (
-          <div className="flex items-center justify-between w-full pt-2 border-t border-black/[0.06] dark:border-white/10">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setShowKeypad((prev) => !prev);
-              }}
-              className="px-3 py-1.5 rounded-full text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] bg-black/[0.04] dark:bg-white/[0.08] hover:bg-black/[0.08] dark:hover:bg-white/[0.14] border border-black/5 dark:border-white/10 transition-colors cursor-pointer active:scale-95 flex items-center gap-1.5"
-            >
-              <SFCircleGrid3x3 size={13} className="text-[#0071e3] dark:text-[#2997ff]" />
-              <span>{showKeypad ? 'Ẩn phím' : 'Bàn phím số'}</span>
-            </button>
-
+        {/* Bottom Action */}
+        {!isPassphraseMode && recoveryMode === 'none' && (
+          <div className="flex items-center justify-center w-full pt-2 border-t border-black/[0.06] dark:border-white/10">
             <button
               type="button"
               onClick={(e) => {
@@ -566,7 +503,7 @@ export const LocalLockScreen: React.FC = () => {
                 handleBackspace();
               }}
               disabled={pin.length === 0}
-              className="px-3.5 py-1.5 rounded-full text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] bg-black/[0.04] dark:bg-white/[0.08] hover:bg-black/[0.08] dark:hover:bg-white/[0.14] border border-black/5 dark:border-white/10 transition-colors cursor-pointer active:scale-95 disabled:opacity-30 disabled:pointer-events-none flex items-center gap-1.5"
+              className="px-4 py-1.5 rounded-full text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] bg-black/[0.04] dark:bg-white/[0.08] hover:bg-black/[0.08] dark:hover:bg-white/[0.14] border border-black/5 dark:border-white/10 transition-colors cursor-pointer active:scale-95 disabled:opacity-30 disabled:pointer-events-none flex items-center gap-1.5"
             >
               <SFDeleteLeft size={13} />
               <span>Xóa</span>
