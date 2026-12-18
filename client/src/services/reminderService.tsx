@@ -515,7 +515,7 @@ class ReminderService {
     content?: string;
     noteTitle?: string;
     taskText?: string;
-    dueAt?: string;
+    dueAt?: string | null;
   }): Promise<{ success: boolean; message?: string; configured?: boolean }> {
     const local = getLocalSmtp();
     if (!local || !local.user || !local.pass) {
@@ -727,7 +727,7 @@ class ReminderService {
         subject: `${titlePrefix}${note.title || 'Ghi chú công việc'}`,
         content: plainContent ? plainContent.slice(0, 500) : 'Đã đến thời gian nhắc nhở công việc bạn đã hẹn.',
         noteTitle: note.title || 'Ghi chú công việc',
-        dueAt: note.reminderAt,
+        dueAt: note.reminderAt || undefined,
       }).then((res) => {
         if (res.success) {
           toast.success(`📧 Đã gửi email nhắc việc tới ${targetEmail}`, { id: `email-sent-${note.id}` });
@@ -812,7 +812,7 @@ class ReminderService {
         content: `Mục việc: "${task.taskText}" trong ghi chú "${note.title || 'Ghi chú công việc'}" đã đến hạn hoàn thành.`,
         noteTitle: note.title || 'Ghi chú công việc',
         taskText: task.taskText,
-        dueAt: task.reminderAt,
+        dueAt: task.reminderAt || undefined,
       }).then((res) => {
         if (res.success) {
           toast.success(`📧 Đã gửi email nhắc việc tới ${targetEmail}`, { id: `email-sent-task-${task.id}` });
