@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 
 import { createPortal } from 'react-dom';
 import toast from 'react-hot-toast';
 import { SFSquareOnSquare } from '@/components/ui/AppleIcon';
+import { motionTokens } from '@/lib/motion';
 import {
   extractSmartChipsFromText,
   extractTabularTextFromLines,
@@ -176,7 +177,7 @@ const LIVE_TEXT_SCOPED_STYLES = `
   box-sizing: border-box;
   border-radius: 5px;
   border: 1px solid transparent;
-  transition: background-color 140ms cubic-bezier(0.22, 1, 0.36, 1), border-color 140ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 140ms ease;
+  transition: background-color ${motionTokens.duration.micro}ms ${motionTokens.easing.smooth}, border-color ${motionTokens.duration.micro}ms ${motionTokens.easing.smooth}, box-shadow ${motionTokens.duration.micro}ms ease;
 }
 
 .fm-live-text-layer[data-interactive="true"] .fm-live-text-line[data-copied="true"] {
@@ -189,7 +190,7 @@ const LIVE_TEXT_SCOPED_STYLES = `
 }
 
 .fm-live-text-scan-bar {
-  animation: fmLiveTextScanSweep 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  animation: fmLiveTextScanSweep 1.35s ${motionTokens.easing.fluid} infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

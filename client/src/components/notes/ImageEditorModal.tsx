@@ -3086,7 +3086,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                             className="w-full h-full p-0 border-0 bg-transparent cursor-pointer [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:border-0"
                           />
                         </label>
-                        <div className="flex-1 flex items-center gap-1 h-8 px-2.5 rounded-[10px] bg-white/[0.07] border border-white/12 focus-within:border-[#0A84FF] focus-within:bg-white/[0.1] focus-within:ring-2 focus-within:ring-[#0A84FF]/30 transition-all">
+                        <div className="flex-1 flex items-center gap-1 h-8 px-2.5 rounded-[10px] bg-white/[0.07] border border-white/12 focus-within:border-[#0A84FF] focus-within:bg-white/[0.1] focus-within:ring-2 focus-within:ring-[#0A84FF]/30 transition-[background-color,border-color,box-shadow] duration-180 ease-spring">
                           <span className="text-[11.5px] font-mono font-semibold text-white/40 select-none">
                             #
                           </span>

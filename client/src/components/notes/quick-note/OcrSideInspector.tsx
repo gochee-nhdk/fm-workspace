@@ -1,5 +1,5 @@
 import React from 'react';
-import { cn } from '@/lib/utils';
+import { cn, sanitizeUrl } from '@/lib/utils';
 import {
   SFArrowClockwise,
   SFCheckmark,
@@ -257,10 +257,13 @@ export const OcrSideInspector: React.FC<OcrSideInspectorProps> = React.memo(
                             <div className="flex items-center gap-1 shrink-0">
                               <button
                                 type="button"
-                                onClick={() =>
-                                  window.open(chip.value, '_blank', 'noopener,noreferrer')
-                                }
-                                className="h-7 px-2.5 rounded-full bg-[#0A84FF]/22 hover:bg-[#0A84FF]/35 text-[#8AC4FF] text-[11px] font-semibold inline-flex items-center gap-1 active:scale-95 transition-all cursor-pointer"
+                                onClick={() => {
+                                  const safeUrl = sanitizeUrl(chip.value);
+                                  if (safeUrl) {
+                                    window.open(safeUrl, '_blank', 'noopener,noreferrer');
+                                  }
+                                }}
+                                className="h-7 px-2.5 rounded-full bg-[#0A84FF]/22 hover:bg-[#0A84FF]/35 text-[#8AC4FF] text-[11px] font-semibold inline-flex items-center gap-1 active:scale-95 transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-180 ease-spring cursor-pointer"
                                 title={`Mở ${chip.value}`}
                               >
                                 <span>Mở</span>
@@ -275,7 +278,7 @@ export const OcrSideInspector: React.FC<OcrSideInspectorProps> = React.memo(
                                     `Đã chép link ${chip.label}!`
                                   )
                                 }
-                                className="w-7 h-7 rounded-full bg-white/[0.08] hover:bg-white/16 text-white/80 hover:text-white flex items-center justify-center active:scale-90 transition-all cursor-pointer"
+                                className="w-7 h-7 rounded-full bg-white/[0.08] hover:bg-white/16 text-white/80 hover:text-white flex items-center justify-center active:scale-90 transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-180 ease-spring cursor-pointer"
                                 title="Sao chép liên kết"
                                 aria-label={`Sao chép liên kết ${chip.label}`}
                               >
@@ -330,7 +333,7 @@ export const OcrSideInspector: React.FC<OcrSideInspectorProps> = React.memo(
                             <div className="flex items-center gap-1 shrink-0">
                               <a
                                 href={`mailto:${chip.value}`}
-                                className="h-7 px-2.5 rounded-full bg-white/[0.08] hover:bg-white/16 text-white/90 text-[11px] font-medium inline-flex items-center active:scale-95 transition-all"
+                                className="h-7 px-2.5 rounded-full bg-white/[0.08] hover:bg-white/16 text-white/90 text-[11px] font-medium inline-flex items-center active:scale-95 transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-180 ease-spring"
                                 title={`Gửi email tới ${chip.value}`}
                               >
                                 Mail
@@ -344,7 +347,7 @@ export const OcrSideInspector: React.FC<OcrSideInspectorProps> = React.memo(
                                     `Đã chép email ${chip.value}!`
                                   )
                                 }
-                                className="w-7 h-7 rounded-full bg-white/[0.08] hover:bg-white/16 text-white/80 hover:text-white flex items-center justify-center active:scale-90 transition-all cursor-pointer"
+                                className="w-7 h-7 rounded-full bg-white/[0.08] hover:bg-white/16 text-white/80 hover:text-white flex items-center justify-center active:scale-90 transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-180 ease-spring cursor-pointer"
                                 title="Sao chép email"
                                 aria-label={`Sao chép email ${chip.value}`}
                               >
@@ -401,14 +404,17 @@ export const OcrSideInspector: React.FC<OcrSideInspectorProps> = React.memo(
                               {!isHotline && (
                                 <button
                                   type="button"
-                                  onClick={() =>
-                                    window.open(
-                                      ['https:', '', 'zalo.me', chip.value].join('/'),
-                                      '_blank',
-                                      'noopener,noreferrer'
-                                    )
-                                  }
-                                  className="h-7 px-2.5 rounded-full bg-[#0A84FF]/22 hover:bg-[#0A84FF]/35 text-[#8AC4FF] text-[11px] font-semibold inline-flex items-center active:scale-95 transition-all cursor-pointer"
+                                  onClick={() => {
+                                    const cleanPhone = chip.value.replace(/[^\d+]/g, '');
+                                    if (cleanPhone) {
+                                      window.open(
+                                        ['https:', '', 'zalo.me', encodeURIComponent(cleanPhone)].join('/'),
+                                        '_blank',
+                                        'noopener,noreferrer'
+                                      );
+                                    }
+                                  }}
+                                  className="h-7 px-2.5 rounded-full bg-[#0A84FF]/22 hover:bg-[#0A84FF]/35 text-[#8AC4FF] text-[11px] font-semibold inline-flex items-center active:scale-95 transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-180 ease-spring cursor-pointer"
                                   title={`Mở Zalo ${chip.label}`}
                                 >
                                   Zalo
@@ -416,7 +422,7 @@ export const OcrSideInspector: React.FC<OcrSideInspectorProps> = React.memo(
                               )}
                               <a
                                 href={`tel:${chip.value}`}
-                                className="h-7 px-2 rounded-full bg-white/[0.08] hover:bg-white/16 text-white/90 text-[11px] font-medium inline-flex items-center active:scale-95 transition-all"
+                                className="h-7 px-2 rounded-full bg-white/[0.08] hover:bg-white/16 text-white/90 text-[11px] font-medium inline-flex items-center active:scale-95 transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-180 ease-spring"
                                 title={`Gọi ${chip.label}`}
                               >
                                 Gọi
@@ -430,7 +436,7 @@ export const OcrSideInspector: React.FC<OcrSideInspectorProps> = React.memo(
                                     `Đã chép SĐT ${chip.label}!`
                                   )
                                 }
-                                className="w-7 h-7 rounded-full bg-white/[0.08] hover:bg-white/16 text-white/80 hover:text-white flex items-center justify-center active:scale-90 transition-all cursor-pointer"
+                                className="w-7 h-7 rounded-full bg-white/[0.08] hover:bg-white/16 text-white/80 hover:text-white flex items-center justify-center active:scale-90 transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-180 ease-spring cursor-pointer"
                                 title="Sao chép SĐT"
                                 aria-label={`Sao chép SĐT ${chip.label}`}
                               >
@@ -485,7 +491,7 @@ export const OcrSideInspector: React.FC<OcrSideInspectorProps> = React.memo(
                                 `Đã chép mã cửa hàng ${chip.value}!`
                               )
                             }
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.08] hover:bg-[#0A84FF]/28 border border-white/12 text-[12px] font-semibold text-white active:scale-95 transition-all cursor-pointer"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.08] hover:bg-[#0A84FF]/28 border border-white/12 text-[12px] font-semibold text-white active:scale-95 transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-180 ease-spring cursor-pointer"
                           >
                             <SFBuilding2 size={11.5} className="text-[#64D2FF]" />
                             <span>{chip.value}</span>
@@ -592,7 +598,7 @@ export const OcrSideInspector: React.FC<OcrSideInspectorProps> = React.memo(
           <button
             type="button"
             onClick={() => void onCopyAllText()}
-            className="h-8.5 px-2.5 rounded-full bg-[#0A84FF] hover:bg-[#1a8dff] text-white text-[11.5px] font-semibold flex items-center justify-center gap-1 active:scale-95 transition-all cursor-pointer"
+            className="h-8.5 px-2.5 rounded-full bg-[#0A84FF] hover:bg-[#1a8dff] text-white text-[11.5px] font-semibold flex items-center justify-center gap-1 active:scale-95 transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-180 ease-spring cursor-pointer"
           >
             {liveTextCopied ? <SFCheckmark size={11.5} /> : <SFDocumentOnDocument size={11.5} />}
             <span>{liveTextCopied ? 'Đã chép' : 'Chép chữ'}</span>
@@ -601,7 +607,7 @@ export const OcrSideInspector: React.FC<OcrSideInspectorProps> = React.memo(
           <button
             type="button"
             onClick={() => void onCopyTabularText()}
-            className="h-8.5 px-2.5 rounded-full bg-white/10 hover:bg-white/18 text-white/90 text-[11.5px] font-medium flex items-center justify-center gap-1 active:scale-95 transition-all cursor-pointer"
+            className="h-8.5 px-2.5 rounded-full bg-white/10 hover:bg-white/18 text-white/90 text-[11.5px] font-medium flex items-center justify-center gap-1 active:scale-95 transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-180 ease-spring cursor-pointer"
             title="Sao chép theo cột (Tab) để dán vào Excel / Sheets"
           >
             <span>Chép bảng</span>
@@ -610,7 +616,7 @@ export const OcrSideInspector: React.FC<OcrSideInspectorProps> = React.memo(
           <button
             type="button"
             onClick={onInsertIntoActiveNote}
-            className="h-8.5 px-2.5 rounded-full bg-emerald-500/22 hover:bg-emerald-500/34 text-emerald-200 text-[11.5px] font-semibold flex items-center justify-center gap-1 active:scale-95 transition-all cursor-pointer"
+            className="h-8.5 px-2.5 rounded-full bg-emerald-500/22 hover:bg-emerald-500/34 text-emerald-200 text-[11.5px] font-semibold flex items-center justify-center gap-1 active:scale-95 transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-180 ease-spring cursor-pointer"
             title="Chèn trực tiếp văn bản vào ghi chú hiện tại"
           >
             <span>Chèn Note</span>

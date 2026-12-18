@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { cn } from '@/lib/utils';
+import { motionTokens } from '@/lib/motion';
 import {
   SFDocument,
   SFPlus,
@@ -4436,10 +4437,10 @@ export const QuickNoteWindow: React.FC = () => {
             <div
               aria-hidden={!showSidebar}
               style={{
-                transitionDuration: showSidebar ? '260ms' : '200ms',
+                transitionDuration: `${showSidebar ? motionTokens.duration.sidebar : motionTokens.duration.exit}ms`,
                 transitionTimingFunction: showSidebar
-                  ? 'cubic-bezier(0.22, 1, 0.36, 1)'
-                  : 'cubic-bezier(0.32, 0.72, 0, 1)',
+                  ? motionTokens.easing.smooth
+                  : motionTokens.easing.fluid,
               }}
               className={cn(
                 "absolute top-0 left-0 bottom-0 w-full max-w-[288px] z-30 flex flex-col bg-[#fbfbfd]/96 dark:bg-[#1c1c20]/96 backdrop-blur-2xl shrink-0 border-r border-black/[0.08] dark:border-white/[0.10] shadow-[8px_0_28px_rgba(0,0,0,0.08)] dark:shadow-[10px_0_32px_rgba(0,0,0,0.45)] transition-[transform,opacity] will-change-[transform,opacity]",
@@ -6146,7 +6147,7 @@ export const QuickNoteWindow: React.FC = () => {
                                   <button
                                     type="button"
                                     onClick={(e) => handleDeleteCustomTemplate(tpl, e)}
-                                    className="w-6 h-6 rounded-full flex items-center justify-center text-[#86868b] hover:text-rose-500 hover:bg-rose-500/10 opacity-70 group-hover/tpl:opacity-100 transition-all cursor-pointer"
+                                    className="w-6 h-6 rounded-full flex items-center justify-center text-[#86868b] hover:text-rose-500 hover:bg-rose-500/10 opacity-70 group-hover/tpl:opacity-100 transition-[opacity,color,background-color] duration-180 ease-spring cursor-pointer"
                                     title="Xóa mẫu tùy chỉnh này"
                                     aria-label={`Xóa mẫu ${tpl.name}`}
                                   >
