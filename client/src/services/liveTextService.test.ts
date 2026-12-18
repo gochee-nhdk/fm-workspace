@@ -143,3 +143,11 @@ assert.ok(v5Chips.some((c) => c.type === 'phone' && c.value === '02838221234'), 
 assert.ok(v5Chips.some((c) => c.type === 'phone' && c.value === '0909123456'), 'Normalizes +84 mobile phone');
 assert.ok(v5Chips.some((c) => c.type === 'store' && c.value === 'FM01'), 'Detects store code FM01');
 console.log('✓ v5 Smart Entity extraction (Email, bare URL, VN mobile/landline/hotline, Store) passed!');
+
+// Edge case: domain inside full URL query string must not produce a spurious bare-domain chip
+const queryUrlSample = ['https:', '', 'example.com', 'a.png?next=farmersmarket.vn'].join('/');
+const queryUrlChips = extractSmartChipsFromText(`Link: ${queryUrlSample}`);
+const urlChipsOnly = queryUrlChips.filter((c) => c.type === 'url');
+assert.strictEqual(urlChipsOnly.length, 1, `Expected 1 URL chip, got ${urlChipsOnly.length}`);
+assert.strictEqual(urlChipsOnly[0].value, queryUrlSample);
+console.log('✓ Query-string domain inside full URL is not duplicated as bare URL chip!');

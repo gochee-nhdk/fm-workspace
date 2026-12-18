@@ -5,7 +5,14 @@ import { motionTokens } from '@/lib/motion';
 import { useAnimatedPresence } from '@/hooks/useAnimatedPresence';
 
 export const QuickNoteFloatingButton: React.FC = () => {
-  const { isOpen, isMinimized, toggleNote, notes } = useNoteStore();
+  const isOpen = useNoteStore((s) => s.isOpen);
+  const isMinimized = useNoteStore((s) => s.isMinimized);
+  const toggleNote = useNoteStore((s) => s.toggleNote);
+  // Count only text notes here; To-do lists are a separate note type and live
+  // in their own tab, so including them makes the Notes badge misleading.
+  const noteCount = useNoteStore((s) =>
+    s.notes.reduce((acc, note) => acc + (note.noteType !== 'checklist' ? 1 : 0), 0)
+  );
 
   const isVisible = !(isOpen && !isMinimized);
   const { shouldRender, isExiting } = useAnimatedPresence(isVisible, motionTokens.duration.exit);
@@ -14,10 +21,6 @@ export const QuickNoteFloatingButton: React.FC = () => {
   if (!shouldRender) {
     return null;
   }
-
-  // Count only text notes here; To-do lists are a separate note type and live
-  // in their own tab, so including them makes the Notes badge misleading.
-  const noteCount = notes.filter((note) => note.noteType !== 'checklist').length;
 
   return (
     <div

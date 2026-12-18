@@ -14,7 +14,6 @@ import {
 import { VAULT_KEY_DB_NAME, type LockCredentialMode } from '../services/storage/vaultKeyStore';
 import { closeDatabaseConnection } from '../services/storage/indexedDb';
 import { attachmentService } from '../services/attachmentService';
-import { closeLiveTextCacheDb } from '../services/liveTextService';
 
 export type { LockCredentialMode };
 
@@ -369,6 +368,7 @@ export const useSecurityStore = create<SecurityState>()(
       wipeAndResetAllLocalData: async () => {
         // 1. Close active IndexedDB handles first so deleteDatabase is never blocked (`onblocked`)
         closeDatabaseConnection();
+        const { closeLiveTextCacheDb } = await import('../services/liveTextService');
         await closeLiveTextCacheDb();
         // 2. Revoke all cached in-memory blob object URLs
         attachmentService.revokeAllObjectUrls();

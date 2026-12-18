@@ -13,16 +13,14 @@ function formatLockoutCountdown(totalSeconds: number): string {
 }
 
 export const LocalLockScreen: React.FC = () => {
-  const {
-    isLocked,
-    lockMode,
-    unlock,
-    failedAttempts,
-    lockoutUntil,
-    recoveryKeyHash,
-    unlockWithRecoveryKey,
-    wipeAndResetAllLocalData,
-  } = useSecurityStore();
+  const isLocked = useSecurityStore((s) => s.isLocked);
+  const lockMode = useSecurityStore((s) => s.lockMode);
+  const unlock = useSecurityStore((s) => s.unlock);
+  const failedAttempts = useSecurityStore((s) => s.failedAttempts);
+  const lockoutUntil = useSecurityStore((s) => s.lockoutUntil);
+  const recoveryKeyHash = useSecurityStore((s) => s.recoveryKeyHash);
+  const unlockWithRecoveryKey = useSecurityStore((s) => s.unlockWithRecoveryKey);
+  const wipeAndResetAllLocalData = useSecurityStore((s) => s.wipeAndResetAllLocalData);
   const isPassphraseMode = lockMode === 'passphrase';
   const [pin, setPin] = useState('');
   const [isShaking, setIsShaking] = useState(false);

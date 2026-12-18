@@ -1,4 +1,4 @@
-import { createWorker, OEM, PSM, type Worker as TesseractWorker } from 'tesseract.js';
+import type { Worker as TesseractWorker, PSM as TesseractPSM } from 'tesseract.js';
 import {
   extractLiveTextBlocksWithGeminiFailover,
   extractTextFromImageWithFailover,
@@ -396,10 +396,13 @@ function withTimeout<T>(
   });
 }
 
-async function configureWorkerForFastDocuments(worker: TesseractWorker): Promise<void> {
+async function configureWorkerForFastDocuments(
+  worker: TesseractWorker,
+  psmAuto: TesseractPSM
+): Promise<void> {
   try {
     await worker.setParameters({
-      tessedit_pageseg_mode: PSM.AUTO,
+      tessedit_pageseg_mode: psmAuto,
       user_defined_dpi: '300',
       preserve_interword_spaces: '1',
     });
@@ -412,6 +415,7 @@ async function getOrCreateWorker(): Promise<TesseractWorker> {
   if (workerPromise) return workerPromise;
 
   workerPromise = (async () => {
+    const { createWorker, OEM, PSM } = await import('tesseract.js');
     try {
       const worker = await withTimeout(
         createWorker('vie+eng', OEM.LSTM_ONLY, {
@@ -427,7 +431,7 @@ async function getOrCreateWorker(): Promise<TesseractWorker> {
         WORKER_INIT_TIMEOUT_MS,
         'Khởi tạo bộ nhận diện OCR quá thời gian.'
       );
-      await configureWorkerForFastDocuments(worker);
+      await configureWorkerForFastDocuments(worker, PSM.AUTO);
       return worker;
     } catch {
       // Fallback to default CDN worker/core if self-hosted assets fail to load
@@ -442,7 +446,7 @@ async function getOrCreateWorker(): Promise<TesseractWorker> {
         WORKER_INIT_TIMEOUT_MS,
         'Không thể tải bộ nhận diện OCR.'
       );
-      await configureWorkerForFastDocuments(worker);
+      await configureWorkerForFastDocuments(worker, PSM.AUTO);
       return worker;
     }
   })().catch((err) => {
@@ -1658,12 +1662,12 @@ export function extractSmartChipsFromText(fullText: string): SmartOcrChip[] {
   }
 
   // 2b. Bare domains without protocol (e.g. fm-workspace.vercel.app, zalo.me/g/abc, docs.google.com/...)
-  const textWithoutEmails = normalized.replace(
-    /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+/g,
-    ' '
-  );
+  // Strip emails and already-matched full URLs so query-string domains (e.g. ?next=foo.com) are not duplicated
+  const textWithoutEmailsAndUrls = normalized
+    .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+/g, ' ')
+    .replace(/https?:\/\/[^\s<>()\[\]"']+/gi, ' ');
   const bareDomainMatches =
-    textWithoutEmails.match(
+    textWithoutEmailsAndUrls.match(
       /(?<![@/\w])(?:www\.)?[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*\.(?:com|vn|net|org|app|io|me|co|edu|gov|gg|ly|gle|dev|ai)(?:\.[a-zA-Z]{2,3})?(?:\/[^\s<>()\[\]"']*)?/gi
     ) ?? [];
   for (const rawBare of bareDomainMatches) {

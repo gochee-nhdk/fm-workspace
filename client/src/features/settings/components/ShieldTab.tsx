@@ -35,17 +35,15 @@ export const ShieldTab: React.FC<ShieldTabProps> = React.memo(
     const [isRequestingPersistence, setIsRequestingPersistence] = useState(false);
     const [showPersistenceGuideModal, setShowPersistenceGuideModal] = useState(false);
 
-    const {
-      isLockEnabled,
-      lockMode,
-      setPin,
-      disableLock,
-      verifyPin,
-      recoveryKeyHash,
-      generateRecoveryKey,
-      autoLockMinutes,
-      setAutoLockMinutes,
-    } = useSecurityStore();
+    const isLockEnabled = useSecurityStore((s) => s.isLockEnabled);
+    const lockMode = useSecurityStore((s) => s.lockMode);
+    const setPin = useSecurityStore((s) => s.setPin);
+    const disableLock = useSecurityStore((s) => s.disableLock);
+    const verifyPin = useSecurityStore((s) => s.verifyPin);
+    const recoveryKeyHash = useSecurityStore((s) => s.recoveryKeyHash);
+    const generateRecoveryKey = useSecurityStore((s) => s.generateRecoveryKey);
+    const autoLockMinutes = useSecurityStore((s) => s.autoLockMinutes);
+    const setAutoLockMinutes = useSecurityStore((s) => s.setAutoLockMinutes);
     const isPassphraseLock = lockMode === 'passphrase';
     const [setupMode, setSetupMode] = useState<'pin' | 'passphrase'>('pin');
     const [verifiedOldSecret, setVerifiedOldSecret] = useState<string | null>(null);
