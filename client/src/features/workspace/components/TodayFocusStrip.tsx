@@ -2,7 +2,6 @@ import React, { useMemo, useState, useCallback } from 'react';
 import {
   SFChecklist,
   SFBell,
-  SFPinFill,
   SFChevronDown,
   SFSparkles,
   SFPlus,
@@ -21,14 +20,7 @@ interface PendingTodoItem {
   text: string;
 }
 
-interface TodayFocusStripProps {
-  pinnedCount: number;
-  onFilterPinned: () => void;
-  onlyFavoritesActive: boolean;
-}
-
-export const TodayFocusStrip: React.FC<TodayFocusStripProps> = React.memo(
-  ({ pinnedCount, onFilterPinned, onlyFavoritesActive }) => {
+export const TodayFocusStrip: React.FC = React.memo(() => {
     const notes = useNoteStore((state) => state.notes);
     const openNote = useNoteStore((state) => state.openNote);
     const toggleNote = useNoteStore((state) => state.toggleNote);
@@ -230,45 +222,30 @@ export const TodayFocusStrip: React.FC<TodayFocusStripProps> = React.memo(
                 <span>nhắc nhở</span>
               </button>
             )}
-
-            {pinnedCount > 0 && (
-              <button
-                type="button"
-                onClick={onFilterPinned}
-                aria-pressed={onlyFavoritesActive}
-                className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11.5px] font-medium active:scale-95 transition-[transform,background-color,color] duration-150 ease-spring cursor-pointer ${
-                  onlyFavoritesActive
-                    ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300 font-semibold'
-                    : 'bg-black/[0.04] dark:bg-white/[0.07] text-[#555558] dark:text-[#d1d1d6] hover:bg-black/[0.08] dark:hover:bg-white/[0.12]'
-                }`}
-                title="Lọc nhanh các mục đã ghim"
-              >
-                <SFPinFill size={10.5} className="text-amber-500" />
-                <span className="tabular-nums">{pinnedCount}</span>
-                <span>ghim</span>
-              </button>
-            )}
           </div>
 
           {/* Inline Quick Add To-do + Collapse Toggle */}
           <div className="flex items-center gap-1.5 w-full md:w-auto">
-            <form onSubmit={handleQuickAddTodo} className="relative flex-1 md:w-64 lg:w-72">
+            <form
+              onSubmit={handleQuickAddTodo}
+              className="flex items-center flex-1 md:w-64 lg:w-72 h-9 rounded-full bg-white/85 dark:bg-white/[0.06] border border-black/[0.09] dark:border-white/[0.12] pl-3.5 pr-1 gap-1.5 shadow-[inset_0_1px_1px_rgba(0,0,0,0.02)] focus-within:bg-white dark:focus-within:bg-[#1e1e26] focus-within:border-[#0071e3] dark:focus-within:border-[#2997ff] focus-within:ring-[3px] focus-within:ring-[#0071e3]/15 dark:focus-within:ring-[#2997ff]/20 transition-[background-color,border-color,box-shadow] duration-180 ease-spring"
+            >
               <input
                 type="text"
                 value={quickTaskText}
                 onChange={(e) => setQuickTaskText(e.target.value)}
                 placeholder="Thêm nhanh việc cần làm... (Enter)"
                 aria-label="Thêm nhanh việc cần làm"
-                className="glass-input w-full text-[12px] rounded-full pl-3.5 pr-8 py-1.5 placeholder:text-[#86868b]"
+                className="flex-1 min-w-0 bg-transparent border-0 outline-none focus:ring-0 p-0 text-[12.5px] leading-none text-[#1d1d1f] dark:text-[#f5f5f7] placeholder:text-[#86868b]"
               />
               <button
                 type="submit"
                 disabled={!quickTaskText.trim()}
-                className="w-6 h-6 rounded-full bg-[#0071e3] disabled:bg-black/10 dark:disabled:bg-white/10 text-white disabled:text-[#86868b] flex items-center justify-center absolute right-1 top-1/2 -translate-y-1/2 active:scale-90 transition-[transform,background-color] duration-150 ease-spring cursor-pointer disabled:cursor-default"
+                className="w-7 h-7 rounded-full shrink-0 bg-[#0071e3] hover:bg-[#0066cc] disabled:bg-black/[0.07] dark:disabled:bg-white/[0.09] text-white disabled:text-[#86868b] flex items-center justify-center active:scale-90 transition-[transform,background-color,color] duration-150 ease-spring cursor-pointer disabled:cursor-default touch-manipulation"
                 title="Thêm vào To-do"
                 aria-label="Thêm việc"
               >
-                <SFPlus size={11.5} />
+                <SFPlus size={12.5} />
               </button>
             </form>
 

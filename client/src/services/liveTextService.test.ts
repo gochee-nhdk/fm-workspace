@@ -9,7 +9,7 @@ const __dirname = path.dirname(__filename);
 console.log('=== LIVE TEXT SERVICE OCR ENGINE TESTS ===');
 
 const {
-  buildLiveTextCacheKey,
+  buildLiveTextCacheKey, extractTabularTextFromLines, extractSmartChipsFromText,
   getCachedLiveTextSync,
   prefetchImagesLiveText,
   splitWordsIntoLineSegments,
@@ -37,7 +37,7 @@ const fakeWindow: any = {
 
 // 1. Verify CACHE_KEY_VERSION bumped to v3
 const key = buildLiveTextCacheKey('img-1', 'data:image/png;base64,abc123');
-assert.ok(key.startsWith('v3::img-1::'), `Expected cache key to start with "v3::img-1::", got "${key}"`);
+assert.ok(key.startsWith('v5::img-1::'), `Expected cache key to start with "v5::img-1::", got "${key}"`);
 console.log('[PASS] 1. buildLiveTextCacheKey uses CACHE_KEY_VERSION v3');
 
 // 2. Verify getCachedLiveTextSync returns null on miss and empty URL
@@ -88,7 +88,7 @@ console.log('[PASS] 4. prefetchImagesLiveText skips background prefetch in Low-P
 
 // 5. Verify constants in liveTextService.ts source (MAX_IMAGE_EDGE=1600, WORKER_IDLE_TIMEOUT_MS=180_000, inFlightScans)
 const serviceSrc = fs.readFileSync(path.resolve(__dirname, './liveTextService.ts'), 'utf8');
-assert.ok(/const\s+MAX_IMAGE_EDGE\s*=\s*1600\s*;/.test(serviceSrc), 'MAX_IMAGE_EDGE must be 1600');
+assert.ok(/const\s+MAX_IMAGE_EDGE\s*=\s*1800\s*;/.test(serviceSrc), 'MAX_IMAGE_EDGE must be 1800');
 assert.ok(
   /const\s+WORKER_IDLE_TIMEOUT_MS\s*=\s*180_000\s*;/.test(serviceSrc),
   'WORKER_IDLE_TIMEOUT_MS must be 180_000'
@@ -100,3 +100,27 @@ assert.ok(
 console.log('[PASS] 5. liveTextService.ts constants and inFlightScans map verified');
 
 console.log('ALL LIVE TEXT SERVICE TESTS PASSED!');
+
+// Test tabular row grouping (Excel/Sheets paste)
+{
+  const tabular = extractTabularTextFromLines([
+    { text: 'FM01', bbox: { x0: 0.05, y0: 0.10, x1: 0.20, y1: 0.14 }, words: [] },
+    { text: '496 NTMK', bbox: { x0: 0.25, y0: 0.105, x1: 0.70, y1: 0.145 }, words: [] },
+    { text: 'FF01', bbox: { x0: 0.05, y0: 0.25, x1: 0.20, y1: 0.29 }, words: [] },
+    { text: '218 PXL', bbox: { x0: 0.25, y0: 0.252, x1: 0.70, y1: 0.292 }, words: [] },
+  ]);
+  assert.strictEqual(tabular, 'FM01\t496 NTMK\nFF01\t218 PXL');
+  console.log('✓ extractTabularTextFromLines groups rows & separates columns with tabs');
+}
+
+// Test Smart Chips extraction (URLs, Store codes, VN Phone numbers)
+{
+  const chips = extractSmartChipsFromText(
+    'Cửa hàng FM01 & FF02 — Liên hệ 0909 123 456 — https://fm-workspace.vercel.app/test'
+  );
+  assert.ok(chips.some((c) => c.type === 'url' && c.value.includes('fm-workspace.vercel.app')));
+  assert.ok(chips.some((c) => c.type === 'store' && c.value === 'FM01'));
+  assert.ok(chips.some((c) => c.type === 'store' && c.value === 'FF02'));
+  assert.ok(chips.some((c) => c.type === 'phone' && c.value === '0909123456'));
+  console.log('✓ extractSmartChipsFromText detects URL, store codes, and VN phones');
+}

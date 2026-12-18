@@ -6875,6 +6875,33 @@ export const QuickNoteWindow: React.FC = () => {
                     </span>
                   </button>
 
+                  {liveTextHasText && !liveTextScanning && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const tabular = (liveTextStatus.tabularText || liveTextStatus.fullText || '').trim();
+                        if (!tabular) return;
+                        try {
+                          await navigator.clipboard.writeText(tabular);
+                          toast.success('Đã chép dạng bảng (dán thẳng vào Excel / Sheets)!', {
+                            id: 'live-text-table-copy',
+                          });
+                        } catch {
+                          toast.error('Không thể sao chép vào Clipboard.');
+                        }
+                      }}
+                      className="h-8 px-2.5 rounded-full flex items-center gap-1.5 bg-emerald-500/20 hover:bg-emerald-500/32 text-emerald-300 transition-[transform,background-color] duration-180 ease-spring active:scale-95 touch-manipulation cursor-pointer shrink-0 text-[12px] font-medium"
+                      title={`Sao chép dữ liệu theo hàng/cột (Tab) để dán thẳng vào Excel${liveTextStatus.engine === 'gemini' ? ' · AI Vision' : ' · Offline OCR'}`}
+                    >
+                      <span className="whitespace-nowrap">Chép bảng</span>
+                      {liveTextStatus.engine === 'gemini' && (
+                        <span className="px-1.5 py-0.5 rounded-full text-[9.5px] font-bold bg-emerald-400/25 text-emerald-200 leading-none">
+                          AI
+                        </span>
+                      )}
+                    </button>
+                  )}
+
                   <span className="w-px h-4 bg-white/12 mx-0.5 shrink-0" />
 
                   <button
@@ -6924,6 +6951,51 @@ export const QuickNoteWindow: React.FC = () => {
                   </button>
                 </div>
               </header>
+
+              {liveTextHasText && liveTextStatus.smartChips && liveTextStatus.smartChips.length > 0 && (
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="flex items-center justify-center gap-1.5 flex-wrap px-4 pt-2 pb-0.5 z-20 pointer-events-auto"
+                >
+                  {liveTextStatus.smartChips.map((chip) => (
+                    <button
+                      key={`${chip.type}-${chip.value}`}
+                      type="button"
+                      onClick={async (e) => {
+                        e.stopPropagation();
+                        if (chip.type === 'url') {
+                          window.open(chip.value, '_blank', 'noopener,noreferrer');
+                          return;
+                        }
+                        try {
+                          await navigator.clipboard.writeText(chip.value);
+                          toast.success(
+                            chip.type === 'store'
+                              ? `Đã chép mã cửa hàng ${chip.value}!`
+                              : `Đã chép SĐT ${chip.label}!`,
+                            { id: 'ocr-smart-chip' }
+                          );
+                        } catch {
+                          toast.error('Không thể sao chép.');
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11.5px] font-medium bg-[#181820]/85 hover:bg-[#0A84FF]/30 text-white/90 hover:text-white border border-white/15 backdrop-blur-xl shadow-sm active:scale-95 transition-[transform,background-color,color] duration-150 ease-spring cursor-pointer"
+                      title={
+                        chip.type === 'url'
+                          ? `Mở nhanh ${chip.value}`
+                          : chip.type === 'store'
+                          ? `Sao chép mã cửa hàng ${chip.value}`
+                          : `Sao chép số điện thoại ${chip.label}`
+                      }
+                    >
+                      <span className="text-[10px] font-bold uppercase tracking-wide text-[#64D2FF]">
+                        {chip.type === 'url' ? 'Link' : chip.type === 'store' ? 'CH' : 'SĐT'}
+                      </span>
+                      <span className="max-w-[160px] truncate">{chip.label}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
 
               {/* Main Stage with Floating Image & Chevrons & Outside Click Listener */}
               <main

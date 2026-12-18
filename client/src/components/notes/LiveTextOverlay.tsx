@@ -3,16 +3,23 @@ import { createPortal } from 'react-dom';
 import toast from 'react-hot-toast';
 import { SFSquareOnSquare } from '@/components/ui/AppleIcon';
 import {
+  extractSmartChipsFromText,
+  extractTabularTextFromLines,
   getCachedLiveTextSync,
   isAbortError,
   recognizeImageLiveText,
+  type LiveTextEngine,
   type LiveTextResult,
+  type SmartOcrChip,
 } from '@/services/liveTextService';
 
 export interface LiveTextStatus {
   state: 'idle' | 'scanning' | 'refining' | 'ready' | 'empty' | 'error';
   fullText: string;
   lineCount: number;
+  tabularText?: string;
+  engine?: LiveTextEngine;
+  smartChips?: SmartOcrChip[];
   error?: string;
 }
 
@@ -137,13 +144,14 @@ interface SelectionPillState {
 }
 
 function statusFromLiveTextResult(res: LiveTextResult): LiveTextStatus {
-  if (res.lines.length === 0) {
-    return { state: 'empty', fullText: '', lineCount: 0 };
-  }
+  const hasText = res.lines.length > 0 || res.fullText.trim().length > 0;
   return {
-    state: 'ready',
+    state: hasText ? 'ready' : 'empty',
     fullText: res.fullText,
     lineCount: res.lines.length,
+    tabularText: hasText ? extractTabularTextFromLines(res.lines) || res.fullText : '',
+    engine: res.engine,
+    smartChips: hasText ? extractSmartChipsFromText(res.fullText) : [],
   };
 }
 

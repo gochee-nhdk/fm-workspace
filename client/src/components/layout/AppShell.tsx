@@ -38,11 +38,6 @@ import { LocalLockScreen } from '@/components/security/LocalLockScreen';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import { cn } from '@/lib/utils';
 import { dataService } from '@/services/dataService';
-import {
-  getBackupHealthStatus,
-  BACKUP_RECORDED_EVENT,
-  type BackupHealthStatus,
-} from '@/services/backupHealth';
 
 const navItems = [
   { to: '/', label: 'Bàn làm việc chính', icon: <SFSquareGrid2x2 size={16} /> },
@@ -120,38 +115,6 @@ export const AppShell: React.FC = () => {
   const lockNow = useSecurityStore((state) => state.lockNow);
   const recordActivity = useSecurityStore((state) => state.recordActivity);
   const checkAutoLock = useSecurityStore((state) => state.checkAutoLock);
-
-  const [backupHealth, setBackupHealth] = useState<BackupHealthStatus>(() =>
-    getBackupHealthStatus(false)
-  );
-
-  const refreshBackupHealth = useCallback(async () => {
-    try {
-      const [linksList, accountsList, storesList] = await Promise.all([
-        dataService.getLinks(),
-        dataService.getAccounts(),
-        dataService.getStores(),
-      ]);
-      const hasData =
-        linksList.length + accountsList.length + storesList.length + notesCount > 0;
-      setBackupHealth(getBackupHealthStatus(hasData));
-    } catch {
-      // Ignore transient IndexedDB read errors
-    }
-  }, [notesCount]);
-
-  useEffect(() => {
-    refreshBackupHealth();
-    const onRefresh = () => {
-      void refreshBackupHealth();
-    };
-    window.addEventListener('fm:workspace-refresh', onRefresh);
-    window.addEventListener(BACKUP_RECORDED_EVENT, onRefresh);
-    return () => {
-      window.removeEventListener('fm:workspace-refresh', onRefresh);
-      window.removeEventListener(BACKUP_RECORDED_EVENT, onRefresh);
-    };
-  }, [refreshBackupHealth]);
 
   const location = useLocation();
   const navigate = useNavigate();
@@ -360,73 +323,41 @@ export const AppShell: React.FC = () => {
               style={{ opacity: 0 }}
             />
 
-            {navItems.map((item) => {
-              const showBackupAlert = item.to === '/settings' && backupHealth.isOverdue;
-              return (
-                <NavLink
-                  key={item.to}
-                  to={item.to}
-                  end={item.to === '/'}
-                  data-tab-id={item.to}
-                  title={
-                    showBackupAlert
-                      ? `${item.label} — ${backupHealth.label}`
-                      : isSidebarCollapsed
-                      ? item.label
-                      : undefined
-                  }
-                  className={({ isActive }) =>
-                    `relative z-10 flex items-center ${
-                      isSidebarCollapsed ? 'justify-center w-10 h-10 aspect-square shrink-0 mx-auto px-0' : 'gap-3 px-3.5 h-10'
-                    } rounded-full text-[13px] transition-colors duration-120 active:scale-[0.98] select-none ${
-                      isActive
-                        ? 'text-white font-semibold'
-                        : 'text-[#555558] dark:text-[#a1a1a6] hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/[0.04] dark:hover:bg-white/[0.06] font-medium'
-                    }`
-                  }
-                >
-                  {({ isActive }) => (
-                    <>
-                      <span
-                        className={`p-1 rounded-lg transition-colors shrink-0 ${
-                          isActive ? 'text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.25)]' : 'text-[#76767b] dark:text-[#8e8e93]'
-                        }`}
-                      >
-                        {item.icon}
+            {navItems.map((item) => (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                end={item.to === '/'}
+                data-tab-id={item.to}
+                title={isSidebarCollapsed ? item.label : undefined}
+                className={({ isActive }) =>
+                  `relative z-10 flex items-center ${
+                    isSidebarCollapsed ? 'justify-center w-10 h-10 aspect-square shrink-0 mx-auto px-0' : 'gap-3 px-3.5 h-10'
+                  } rounded-full text-[13px] transition-colors duration-120 active:scale-[0.98] select-none ${
+                    isActive
+                      ? 'text-white font-semibold'
+                      : 'text-[#555558] dark:text-[#a1a1a6] hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/[0.04] dark:hover:bg-white/[0.06] font-medium'
+                  }`
+                }
+              >
+                {({ isActive }) => (
+                  <>
+                    <span
+                      className={`p-1 rounded-lg transition-colors shrink-0 ${
+                        isActive ? 'text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.25)]' : 'text-[#76767b] dark:text-[#8e8e93]'
+                      }`}
+                    >
+                      {item.icon}
+                    </span>
+                    {!isSidebarCollapsed && (
+                      <span className={`truncate whitespace-nowrap flex-1 ${isActive ? 'text-white font-semibold drop-shadow-[0_1px_1px_rgba(0,0,0,0.2)]' : ''}`}>
+                        {item.label}
                       </span>
-                      {showBackupAlert && isSidebarCollapsed && (
-                        <span
-                          className={`absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full pointer-events-none ${
-                            isActive
-                              ? 'bg-amber-300 ring-[1.5px] ring-white/50'
-                              : 'bg-amber-500 ring-[1.5px] ring-white/95 dark:ring-[#1c1c22]'
-                          }`}
-                          aria-label={backupHealth.label}
-                        />
-                      )}
-                      {!isSidebarCollapsed && (
-                        <>
-                          <span className={`truncate whitespace-nowrap flex-1 ${isActive ? 'text-white font-semibold drop-shadow-[0_1px_1px_rgba(0,0,0,0.2)]' : ''}`}>
-                            {item.label}
-                          </span>
-                          {showBackupAlert && (
-                            <span
-                              className={`w-2 h-2 rounded-full shrink-0 ${
-                                isActive
-                                  ? 'bg-amber-300 ring-2 ring-white/40'
-                                  : 'bg-amber-500 shadow-[0_0_8px_rgba(245,158,11,0.55)]'
-                              } ${!lowPowerMode ? 'animate-pulse' : ''}`}
-                              title={backupHealth.label}
-                              aria-label={backupHealth.label}
-                            />
-                          )}
-                        </>
-                      )}
-                    </>
-                  )}
-                </NavLink>
-              );
-            })}
+                    )}
+                  </>
+                )}
+              </NavLink>
+            ))}
           </div>
         </nav>
 
@@ -631,51 +562,37 @@ export const AppShell: React.FC = () => {
                 </div>
 
                 <div className="flex flex-col gap-1.5">
-                  {navItems.map((item) => {
-                    const showBackupAlert = item.to === '/settings' && backupHealth.isOverdue;
-                    return (
-                      <NavLink
-                        key={item.to}
-                        to={item.to}
-                        end={item.to === '/'}
-                        data-tab-id={item.to}
-                        onClick={handleCloseMobileMenu}
-                        title={showBackupAlert ? `${item.label} — ${backupHealth.label}` : undefined}
-                        className={({ isActive }) =>
-                          `relative flex items-center gap-3 px-3.5 h-11 rounded-full text-[13.5px] transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 active:scale-[0.98] select-none ${
-                            isActive
-                              ? 'fm-primary-pill-surface text-white font-semibold shadow-[0_4px_16px_rgba(0,136,255,0.35)]'
-                              : 'text-[#555558] dark:text-[#a1a1a6] hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/[0.04] dark:hover:bg-white/[0.06] font-medium'
-                          }`
-                        }
-                      >
-                        {({ isActive }) => (
-                          <>
-                            <span
-                              className={`p-1 rounded-lg transition-colors shrink-0 ${
-                                isActive ? 'text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.25)]' : 'text-[#76767b] dark:text-[#8e8e93]'
-                              }`}
-                            >
-                              {item.icon}
-                            </span>
-                            <span className={`truncate whitespace-nowrap flex-1 ${isActive ? 'text-white font-semibold drop-shadow-[0_1px_1px_rgba(0,0,0,0.2)]' : ''}`}>
-                              {item.label}
-                            </span>
-                            {showBackupAlert && (
-                              <span
-                                className={`w-2 h-2 rounded-full shrink-0 ${
-                                  isActive
-                                    ? 'bg-amber-300 ring-2 ring-white/40'
-                                    : 'bg-amber-500 shadow-[0_0_8px_rgba(245,158,11,0.55)]'
-                                } ${!lowPowerMode ? 'animate-pulse' : ''}`}
-                                aria-label={backupHealth.label}
-                              />
-                            )}
-                          </>
-                        )}
-                      </NavLink>
-                    );
-                  })}
+                  {navItems.map((item) => (
+                    <NavLink
+                      key={item.to}
+                      to={item.to}
+                      end={item.to === '/'}
+                      data-tab-id={item.to}
+                      onClick={handleCloseMobileMenu}
+                      className={({ isActive }) =>
+                        `relative flex items-center gap-3 px-3.5 h-11 rounded-full text-[13.5px] transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 active:scale-[0.98] select-none ${
+                          isActive
+                            ? 'fm-primary-pill-surface text-white font-semibold shadow-[0_4px_16px_rgba(0,136,255,0.35)]'
+                            : 'text-[#555558] dark:text-[#a1a1a6] hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/[0.04] dark:hover:bg-white/[0.06] font-medium'
+                        }`
+                      }
+                    >
+                      {({ isActive }) => (
+                        <>
+                          <span
+                            className={`p-1 rounded-lg transition-colors shrink-0 ${
+                              isActive ? 'text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.25)]' : 'text-[#76767b] dark:text-[#8e8e93]'
+                            }`}
+                          >
+                            {item.icon}
+                          </span>
+                          <span className={`truncate whitespace-nowrap flex-1 ${isActive ? 'text-white font-semibold drop-shadow-[0_1px_1px_rgba(0,0,0,0.2)]' : ''}`}>
+                            {item.label}
+                          </span>
+                        </>
+                      )}
+                    </NavLink>
+                  ))}
                 </div>
               </nav>
 

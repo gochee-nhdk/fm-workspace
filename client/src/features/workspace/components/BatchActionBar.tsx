@@ -1,16 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { SFTrash, SFSquareOnSquare } from 'sf-symbols-lib';
+import { SFTrash, SFSquareOnSquare, SFArrowUpRightSquare } from 'sf-symbols-lib';
 
 interface BatchActionBarProps {
   selectedCount: number;
   onBatchCopy?: () => void;
+  onBatchOpenLinks?: () => void;
   onBatchDelete: () => void;
   onClearSelection: () => void;
 }
 
 export const BatchActionBar: React.FC<BatchActionBarProps> = React.memo(
-  ({ selectedCount, onBatchCopy, onBatchDelete, onClearSelection }) => {
+  ({ selectedCount, onBatchCopy, onBatchOpenLinks, onBatchDelete, onClearSelection }) => {
     const [centerX, setCenterX] = useState<number | null>(null);
 
     useEffect(() => {
@@ -65,6 +66,20 @@ export const BatchActionBar: React.FC<BatchActionBarProps> = React.memo(
           </span>
 
           <div className="h-4 w-px bg-black/12 dark:bg-white/15" />
+
+          {onBatchOpenLinks && (
+            <button
+              type="button"
+              tabIndex={isVisible ? 0 : -1}
+              disabled={!isVisible}
+              onClick={onBatchOpenLinks}
+              className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 rounded-full bg-emerald-500/14 dark:bg-emerald-400/18 hover:bg-emerald-500/22 text-emerald-700 dark:text-emerald-300 active:scale-95 transition-[transform,opacity,background-color,color] duration-150 ease-spring font-semibold text-[12.5px] cursor-pointer touch-manipulation"
+              title="Mở đồng loạt các link đã chọn trong tab mới"
+            >
+              <SFArrowUpRightSquare size={13} />
+              <span>Mở<span className="hidden sm:inline"> ({selectedCount})</span></span>
+            </button>
+          )}
 
           {onBatchCopy && (
             <button

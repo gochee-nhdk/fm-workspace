@@ -1,17 +1,24 @@
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import {
   SFDocumentOnClipboard,
   SFCheckmarkCircleFill,
   SFShieldFill,
   SFLink,
   SFStorefront,
+  SFPhoto,
+  SFArrowClockwise,
 } from 'sf-symbols-lib';
 import { Button } from '@/components/ui/button';
 import { CloseButton } from '@/components/ui/close-button';
 import { AppleLiquidDialog } from '@/components/ui/AppleLiquidDialog';
 import { AppleCheckbox } from '@/components/ui/AppleCheckbox';
+import { SegmentedNavigation } from '@/components/ui/SegmentedNavigation';
+import {
+  extractTabularTextFromLines,
+  recognizeImageLiveText,
+} from '@/services/liveTextService';
 import { dataService } from '@/services/dataService';
-import { sanitizeUrl, cn } from '@/lib/utils';
+import { sanitizeUrl } from '@/lib/utils';
 import type { WorkspaceTabType } from '@/features/workspace/hooks/useWorkspaceData';
 import toast from 'react-hot-toast';
 
@@ -96,7 +103,9 @@ export const QuickPasteModal: React.FC<QuickPasteModalProps> = ({
   const [skipHeader, setSkipHeader] = useState(false);
   const [skipDuplicates, setSkipDuplicates] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [scanningImage, setScanningImage] = useState(false);
   const [existingKeys, setExistingKeys] = useState<Set<string>>(new Set());
+  const imageInputRef = useRef<HTMLInputElement>(null);
 
   // Sync targetTab and reset header toggle when modal opens
   useEffect(() => {
@@ -154,6 +163,66 @@ export const QuickPasteModal: React.FC<QuickPasteModalProps> = ({
       }
     },
     [meta.headerKeywords]
+  );
+
+
+  const handleScanImageFile = useCallback(
+    async (file: File) => {
+      if (!file || scanningImage) return;
+      if (!file.type.startsWith('image/')) {
+        toast.error('Vui lòng chọn tệp hình ảnh (PNG, JPG, WebP...).');
+        return;
+      }
+      setScanningImage(true);
+      const toastId = toast.loading('Đang nhận diện chữ từ ảnh...');
+      try {
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => reject(new Error('Không thể đọc tệp ảnh'));
+          reader.readAsDataURL(file);
+        });
+        const res = await recognizeImageLiveText(`qp-${Date.now()}`, dataUrl);
+        const extracted = (
+          res.lines.length > 0 ? extractTabularTextFromLines(res.lines) : res.fullText
+        ).trim();
+        if (!extracted) {
+          toast.error('Không tìm thấy chữ rõ nét trên ảnh này.', { id: toastId });
+          return;
+        }
+        const combined = rawText.trim() ? `${rawText.trim()}\n${extracted}` : extracted;
+        handleTextChange(combined);
+        toast.success(
+          `Đã trích xuất ${res.lines.length || extracted.split('\n').length} dòng từ ảnh!`,
+          { id: toastId }
+        );
+      } catch (err) {
+        console.error('QuickPaste OCR error:', err);
+        toast.error('Không thể quét chữ từ ảnh lúc này.', { id: toastId });
+      } finally {
+        setScanningImage(false);
+        if (imageInputRef.current) imageInputRef.current.value = '';
+      }
+    },
+    [scanningImage, rawText, handleTextChange]
+  );
+
+  const handleTextareaPaste = useCallback(
+    (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (const item of Array.from(items)) {
+        if (item.type.startsWith('image/')) {
+          const file = item.getAsFile();
+          if (file) {
+            e.preventDefault();
+            void handleScanImageFile(file);
+            return;
+          }
+        }
+      }
+    },
+    [handleScanImageFile]
   );
 
   const handlePasteFromClipboard = useCallback(async () => {
@@ -295,7 +364,7 @@ export const QuickPasteModal: React.FC<QuickPasteModalProps> = ({
               {meta.title}
             </h3>
             <p className="text-[12px] text-[#6e6e73] dark:text-[#a1a1a6] truncate">
-              Dán trực tiếp nhiều dòng từ Excel, Google Sheets hoặc Zalo
+              Dán nhiều dòng từ Excel/Zalo hoặc dán ảnh chụp (Ctrl+V) để quét tự động
             </p>
           </div>
         </div>
@@ -304,35 +373,50 @@ export const QuickPasteModal: React.FC<QuickPasteModalProps> = ({
 
       {/* Body */}
       <div className="p-5 space-y-3.5 overflow-y-auto flex-1">
-        {/* Target Table Switcher + 1-Click Clipboard Paste */}
+        {/* Target Table Switcher (SegmentedNavigation with spring sliding pill) + Quick Actions */}
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <div className="inline-flex items-center gap-1 p-1 rounded-full bg-black/[0.045] dark:bg-white/[0.07] border border-black/[0.05] dark:border-white/[0.08]">
-            {tabOptions.map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setTargetTab(opt.id)}
-                className={cn(
-                  'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[12px] font-semibold transition-[transform,background-color,color,box-shadow] duration-180 ease-spring active:scale-95 cursor-pointer',
-                  targetTab === opt.id
-                    ? 'bg-white dark:bg-[#2c2c34] text-[#0066cc] dark:text-[#2997ff] shadow-xs'
-                    : 'text-[#6e6e73] dark:text-[#a1a1a6] hover:text-[#1d1d1f] dark:hover:text-white'
-                )}
-              >
-                {opt.icon}
-                <span>{opt.label}</span>
-              </button>
-            ))}
-          </div>
+          <SegmentedNavigation
+            items={tabOptions}
+            activeId={targetTab}
+            label="Chọn loại dữ liệu dán nhanh"
+            onChange={(id) => setTargetTab(id as WorkspaceTabType)}
+          />
 
-          <button
-            type="button"
-            onClick={handlePasteFromClipboard}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] font-semibold bg-[#0071e3]/10 dark:bg-[#2997ff]/15 hover:bg-[#0071e3]/18 text-[#0066cc] dark:text-[#2997ff] active:scale-95 transition-[transform,background-color] duration-150 ease-spring cursor-pointer touch-manipulation"
-          >
-            <SFDocumentOnClipboard size={13} />
-            <span>Dán từ Clipboard</span>
-          </button>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <input
+              ref={imageInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void handleScanImageFile(file);
+              }}
+            />
+            <button
+              type="button"
+              disabled={scanningImage}
+              onClick={() => imageInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] font-semibold bg-amber-500/12 dark:bg-amber-400/15 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 active:scale-95 transition-[transform,background-color] duration-150 ease-spring cursor-pointer touch-manipulation disabled:opacity-50"
+              title="Chọn ảnh hoặc bấm Ctrl+V ảnh vào ô bên dưới để quét chữ tự động"
+            >
+              {scanningImage ? (
+                <SFArrowClockwise size={13} className="animate-spin" />
+              ) : (
+                <SFPhoto size={13} />
+              )}
+              <span>{scanningImage ? 'Đang quét...' : 'Quét từ ảnh'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handlePasteFromClipboard}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] font-semibold bg-[#0071e3]/10 dark:bg-[#2997ff]/15 hover:bg-[#0071e3]/18 text-[#0066cc] dark:text-[#2997ff] active:scale-95 transition-[transform,background-color] duration-150 ease-spring cursor-pointer touch-manipulation"
+            >
+              <SFDocumentOnClipboard size={13} />
+              <span>Dán Clipboard</span>
+            </button>
+          </div>
         </div>
 
         {/* Column Order Chips */}
@@ -367,6 +451,7 @@ export const QuickPasteModal: React.FC<QuickPasteModalProps> = ({
         <textarea
           value={rawText}
           onChange={(e) => handleTextChange(e.target.value)}
+          onPaste={handleTextareaPaste}
           rows={5}
           placeholder={meta.placeholder}
           aria-label="Nội dung dán nhanh nhiều dòng"

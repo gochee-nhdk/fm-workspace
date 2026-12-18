@@ -1,10 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   SFMagnifyingglass,
-  SFStar,
-  SFStarFill,
-  SFPin,
-  SFPinFill,
   SFLine3HorizontalDecreaseCircle,
   SFChevronDown,
 } from 'sf-symbols-lib';
@@ -17,9 +13,6 @@ interface WorkspaceSearchBarProps {
   activeTab: WorkspaceTabType;
   search: string;
   onSearchChange: (value: string) => void;
-  onlyFavorites: boolean;
-  onToggleFavorites: () => void;
-  pinnedCount: number;
   selectedCategory: string;
   onSelectCategory: (category: string) => void;
   categories: string[];
@@ -37,9 +30,6 @@ export const WorkspaceSearchBar: React.FC<WorkspaceSearchBarProps> = React.memo(
     activeTab,
     search,
     onSearchChange,
-    onlyFavorites,
-    onToggleFavorites,
-    pinnedCount,
     selectedCategory,
     onSelectCategory,
     categories,
@@ -105,8 +95,6 @@ export const WorkspaceSearchBar: React.FC<WorkspaceSearchBarProps> = React.memo(
       };
     }, []);
 
-    const isLinksTab = activeTab === 'links';
-    const pinLabel = isLinksTab ? 'Yêu thích' : 'Đã ghim';
 
     return (
       <div className="relative z-20 glass-material rounded-[20px] p-3 sm:p-3.5 flex flex-col md:flex-row items-center justify-between gap-3 shadow-xs">
@@ -159,42 +147,6 @@ export const WorkspaceSearchBar: React.FC<WorkspaceSearchBarProps> = React.memo(
         </div>
 
         <div className="flex items-center gap-2.5 w-full md:w-auto justify-between md:justify-end flex-wrap">
-          <button
-            type="button"
-            aria-pressed={onlyFavorites}
-            onClick={onToggleFavorites}
-            className={`h-9 flex items-center gap-2 px-3.5 rounded-full text-[12.5px] transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-180 ease-spring cursor-pointer select-none active:scale-95 touch-manipulation border ${
-              onlyFavorites
-                ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/40 shadow-[0_2px_10px_rgba(245,158,11,0.25)] font-semibold'
-                : 'bg-white/80 dark:bg-white/[0.08] hover:bg-white dark:hover:bg-white/[0.14] text-[#1d1d1f] dark:text-[#f5f5f7] border-black/[0.08] dark:border-white/[0.12] shadow-2xs'
-            }`}
-            title={isLinksTab ? 'Lọc chỉ các liên kết yêu thích' : 'Lọc chỉ các mục đã ghim'}
-          >
-            {isLinksTab ? (
-              onlyFavorites ? (
-                <SFStarFill size={14} className="text-amber-500 scale-110 transition-transform" />
-              ) : (
-                <SFStar size={14} className="text-[#8e8e93] transition-transform" />
-              )
-            ) : onlyFavorites ? (
-              <SFPinFill size={13.5} className="text-amber-500 scale-110 transition-transform" />
-            ) : (
-              <SFPin size={13.5} className="text-[#8e8e93] transition-transform" />
-            )}
-            <span>{pinLabel}</span>
-            {pinnedCount > 0 && (
-              <span
-                className={`px-1.5 py-0.5 rounded-full text-[10.5px] font-mono leading-none ${
-                  onlyFavorites
-                    ? 'bg-amber-500/25 text-amber-700 dark:text-amber-300 font-bold'
-                    : 'bg-black/5 dark:bg-white/10 text-[#76767b]'
-                }`}
-              >
-                {pinnedCount}
-              </span>
-            )}
-          </button>
-
           {activeTab === 'links' && (
             <>
 

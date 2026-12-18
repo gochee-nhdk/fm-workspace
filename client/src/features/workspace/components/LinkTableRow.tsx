@@ -1,8 +1,6 @@
 import React, { useRef } from 'react';
 import {
   SFLine3Horizontal,
-  SFStar,
-  SFStarFill,
   SFArrowUpRightSquare,
   SFCheckmark,
   SFSquareOnSquare,
@@ -25,7 +23,6 @@ export interface LinkTableRowProps {
   onDragLeave: (id: string, e: React.DragEvent) => void;
   onDrop: (id: string, e: React.DragEvent) => void;
   onDragEnd: () => void;
-  onToggleFavorite: (id: string, e: React.MouseEvent) => void;
   onCopy: (text: string, label: string, key: string) => void;
   onEdit: (item: LinkItem) => void;
   onDelete: (item: LinkItem) => void;
@@ -43,7 +40,6 @@ export const LinkTableRow = React.memo<LinkTableRowProps>(({
   onDragLeave,
   onDrop,
   onDragEnd,
-  onToggleFavorite,
   onCopy,
   onEdit,
   onDelete,
@@ -85,22 +81,6 @@ export const LinkTableRow = React.memo<LinkTableRowProps>(({
             title="Chọn để thao tác hàng loạt (Xóa hoặc quản lý)"
           />
         )}
-      </td>
-
-      {/* Star */}
-      <td className="w-10 px-2 py-3 text-center">
-        <button
-          type="button"
-          onClick={(e) => onToggleFavorite(item.id, e)}
-          className="text-[#cccccc] hover:text-amber-500 transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 active:scale-75 cursor-pointer p-1 touch-manipulation"
-          title={item.favorite ? 'Bỏ yêu thích' : 'Đánh dấu yêu thích'}
-        >
-          {item.favorite ? (
-            <SFStarFill size={16} className="text-amber-500" />
-          ) : (
-            <SFStar size={16} className="text-[#cccccc] hover:text-amber-500" />
-          )}
-        </button>
       </td>
 
       {/* Hang Muc */}

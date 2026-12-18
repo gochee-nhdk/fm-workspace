@@ -86,7 +86,6 @@ export const UnifiedWorkspacePage: React.FC = () => {
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('ALL');
   const [selectedStoreType, setSelectedStoreType] = useState('ALL');
-  const [onlyFavorites, setOnlyFavorites] = useState(false);
   const [quickPasteOpen, setQuickPasteOpen] = useState(false);
   const [hasOpenedQuickPaste, setHasOpenedQuickPaste] = useState(false);
 
@@ -204,8 +203,7 @@ export const UnifiedWorkspacePage: React.FC = () => {
       setSearch('');
       setSelectedCategory('ALL');
       setSelectedStoreType('ALL');
-      setOnlyFavorites(false);
-      setSelectedIds(new Set());
+        setSelectedIds(new Set());
       startTransition(() => {
         setSearchParams({ tab }, { replace: true });
       });
@@ -293,7 +291,6 @@ export const UnifiedWorkspacePage: React.FC = () => {
 
   const filteredLinks = useMemo(() => {
     let result = links;
-    if (onlyFavorites) result = result.filter((l) => l.favorite);
     if (selectedCategory !== 'ALL') result = result.filter((l) => l.category === selectedCategory);
     if (debouncedSearch.trim()) {
       const q = debouncedSearch.trim().toLowerCase();
@@ -306,7 +303,7 @@ export const UnifiedWorkspacePage: React.FC = () => {
       );
     }
     return sortLinksWithFavorites(result);
-  }, [links, debouncedSearch, selectedCategory, onlyFavorites]);
+  }, [links, debouncedSearch, selectedCategory]);
 
   const { storeTypes, storeTypeCounts } = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -324,7 +321,6 @@ export const UnifiedWorkspacePage: React.FC = () => {
 
   const filteredAccounts = useMemo(() => {
     let result = accounts;
-    if (onlyFavorites) result = result.filter((a) => a.favorite);
     if (debouncedSearch.trim()) {
       const q = debouncedSearch.trim().toLowerCase();
       result = result.filter(
@@ -336,11 +332,10 @@ export const UnifiedWorkspacePage: React.FC = () => {
       );
     }
     return [...result].sort((a, b) => Number(Boolean(b.favorite)) - Number(Boolean(a.favorite)));
-  }, [accounts, debouncedSearch, onlyFavorites]);
+  }, [accounts, debouncedSearch]);
 
   const filteredStores = useMemo(() => {
     let result = stores;
-    if (onlyFavorites) result = result.filter((s) => s.favorite);
     if (selectedStoreType !== 'ALL') {
       result = result.filter((s) => s.type?.trim() === selectedStoreType);
     }
@@ -354,21 +349,7 @@ export const UnifiedWorkspacePage: React.FC = () => {
       );
     }
     return [...result].sort((a, b) => Number(Boolean(b.favorite)) - Number(Boolean(a.favorite)));
-  }, [stores, debouncedSearch, onlyFavorites, selectedStoreType]);
-
-  const pinnedCountForTab = useMemo(() => {
-    if (activeTab === 'links') return links.filter((l) => l.favorite).length;
-    if (activeTab === 'accounts') return accounts.filter((a) => a.favorite).length;
-    return stores.filter((s) => s.favorite).length;
-  }, [activeTab, links, accounts, stores]);
-
-  const totalPinnedCount = useMemo(
-    () =>
-      links.filter((l) => l.favorite).length +
-      accounts.filter((a) => a.favorite).length +
-      stores.filter((s) => s.favorite).length,
-    [links, accounts, stores]
-  );
+  }, [stores, debouncedSearch, selectedStoreType]);
 
   // Prune selectedIds whenever visible list changes so hidden rows are never targeted
   useEffect(() => {
@@ -397,7 +378,6 @@ export const UnifiedWorkspacePage: React.FC = () => {
     setDebouncedSearch('');
     setSelectedCategory('ALL');
     setSelectedStoreType('ALL');
-    setOnlyFavorites(false);
   }, []);
 
   const handleToggleSelect = useCallback((id: string, e?: React.MouseEvent) => {
@@ -423,6 +403,32 @@ export const UnifiedWorkspacePage: React.FC = () => {
       setSelectedIds(new Set(currentList.map((i) => i.id)));
     }
   }, [activeTab, filteredLinks, filteredAccounts, filteredStores, selectedIds.size]);
+
+
+  const handleBatchOpenLinks = useCallback(() => {
+    if (activeTab !== 'links' || selectedIds.size === 0) return;
+    const chosen = filteredLinks.filter((l) => selectedIds.has(l.id) && l.link?.trim());
+    if (chosen.length === 0) {
+      toast.error('Không có đường dẫn hợp lệ trong các mục đã chọn.');
+      return;
+    }
+    const maxTabs = 10;
+    const targets = chosen.slice(0, maxTabs);
+    let opened = 0;
+    for (const item of targets) {
+      const safe = item.link.trim();
+      const url = /^https?:\/\//i.test(safe) ? safe : `https://${safe}`;
+      const win = window.open(url, '_blank', 'noopener,noreferrer');
+      if (win) opened += 1;
+    }
+    if (opened === 0) {
+      toast.error('Trình duyệt đang chặn mở nhiều tab (Pop-up). Hãy cho phép Pop-up cho trang này.');
+    } else if (chosen.length > maxTabs) {
+      toast.success(`Đã mở ${opened}/${maxTabs} link đầu tiên (giới hạn 10 tab/lần).`);
+    } else {
+      toast.success(`Đã mở ${opened} link trong tab mới!`);
+    }
+  }, [activeTab, selectedIds, filteredLinks]);
 
   const handleBatchCopy = useCallback(async () => {
     if (selectedIds.size === 0) return;
@@ -561,19 +567,12 @@ export const UnifiedWorkspacePage: React.FC = () => {
       </div>
 
       <div className="max-w-7xl mx-auto space-y-4 mt-4">
-        <TodayFocusStrip
-          pinnedCount={totalPinnedCount}
-          onFilterPinned={() => setOnlyFavorites((prev) => !prev)}
-          onlyFavoritesActive={onlyFavorites}
-        />
+        <TodayFocusStrip />
 
         <WorkspaceSearchBar
           activeTab={activeTab}
           search={search}
           onSearchChange={setSearch}
-          onlyFavorites={onlyFavorites}
-          onToggleFavorites={() => setOnlyFavorites((prev) => !prev)}
-          pinnedCount={pinnedCountForTab}
           selectedCategory={selectedCategory}
           onSelectCategory={setSelectedCategory}
           categories={categories}
@@ -593,7 +592,6 @@ export const UnifiedWorkspacePage: React.FC = () => {
           loadError={loadError}
           onRetryLoad={loadData}
           search={search}
-          onlyFavorites={onlyFavorites}
           selectedCategory={selectedCategory}
           selectedStoreType={selectedStoreType}
           onClearFilters={handleClearFilters}
@@ -619,9 +617,6 @@ export const UnifiedWorkspacePage: React.FC = () => {
           onCopy={handleCopy}
           showPasswordMap={showPasswordMap}
           onTogglePassword={handleTogglePassword}
-          onToggleFavorite={handleToggleFavorite}
-          onToggleFavoriteAccount={handleToggleFavoriteAccount}
-          onToggleFavoriteStore={handleToggleFavoriteStore}
           onEditLink={handleEditLink}
           onDeleteLink={handleDeleteLink}
           onEditAccount={handleEditAccount}
@@ -696,6 +691,7 @@ export const UnifiedWorkspacePage: React.FC = () => {
         <BatchActionBar
           selectedCount={selectedIds.size}
           onBatchCopy={handleBatchCopy}
+          onBatchOpenLinks={activeTab === 'links' ? handleBatchOpenLinks : undefined}
           onBatchDelete={() => setBatchDeleteOpen(true)}
           onClearSelection={() => setSelectedIds(new Set())}
         />

@@ -6,8 +6,6 @@ import {
   SFEye,
   SFEyeSlash,
   SFArrowUpRightSquare,
-  SFPin,
-  SFPinFill,
   SFKey,
   SFPencil,
   SFTrash,
@@ -30,7 +28,6 @@ export interface AccountTableRowProps {
   onDragLeave: (id: string, e: React.DragEvent) => void;
   onDrop: (id: string, e: React.DragEvent) => void;
   onDragEnd: () => void;
-  onToggleFavorite?: (id: string, e: React.MouseEvent) => void;
   onCopy: (text: string, label: string, key: string) => void;
   onEdit: (item: AccountItem) => void;
   onDelete: (item: AccountItem) => void;
@@ -50,7 +47,6 @@ export const AccountTableRow = React.memo<AccountTableRowProps>(({
   onDragLeave,
   onDrop,
   onDragEnd,
-  onToggleFavorite,
   onCopy,
   onEdit,
   onDelete,
@@ -110,22 +106,6 @@ export const AccountTableRow = React.memo<AccountTableRowProps>(({
           >
             <SFLine3Horizontal size={13} />
           </span>
-          {onToggleFavorite && (
-            <button
-              type="button"
-              onClick={(e) => onToggleFavorite(item.id, e)}
-              className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 transition-[transform,opacity,background-color,color] duration-150 ease-spring active:scale-85 cursor-pointer touch-manipulation ${
-                item.favorite
-                  ? 'text-amber-500 bg-amber-500/10 hover:bg-amber-500/20'
-                  : 'text-[#8e8e93] opacity-40 group-hover:opacity-100 hover:text-amber-500 hover:bg-black/5 dark:hover:bg-white/10'
-              }`}
-              title={item.favorite ? 'Bỏ ghim tài khoản' : 'Ghim tài khoản lên đầu'}
-              aria-label={item.favorite ? 'Bỏ ghim tài khoản' : 'Ghim tài khoản'}
-              aria-pressed={!!item.favorite}
-            >
-              {item.favorite ? <SFPinFill size={12.5} /> : <SFPin size={12.5} />}
-            </button>
-          )}
           <span className="truncate" title={item.software}>{item.software}</span>
         </div>
       </td>

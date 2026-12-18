@@ -3,16 +3,12 @@ import {
   SFLink,
   SFShieldFill,
   SFStorefront,
-  SFStar,
-  SFStarFill,
   SFArrowUpRightSquare,
   SFCheckmark,
   SFSquareOnSquare,
   SFEye,
   SFEyeSlash,
   SFMappinAndEllipse,
-  SFPin,
-  SFPinFill,
   SFDocumentOnClipboard,
   SFPencil,
   SFTrash,
@@ -34,7 +30,6 @@ interface WorkspaceTablesProps {
   loadError: string | null;
   onRetryLoad: () => void;
   search: string;
-  onlyFavorites: boolean;
   selectedCategory: string;
   selectedStoreType?: string;
   onClearFilters: () => void;
@@ -60,9 +55,6 @@ interface WorkspaceTablesProps {
   onCopy: (text: string, label: string, key: string) => void;
   showPasswordMap: Record<string, boolean>;
   onTogglePassword: (id: string) => void;
-  onToggleFavorite: (id: string, e: React.MouseEvent) => void;
-  onToggleFavoriteAccount?: (id: string, e: React.MouseEvent) => void;
-  onToggleFavoriteStore?: (id: string, e: React.MouseEvent) => void;
   onEditLink: (item: LinkItem) => void;
   onDeleteLink: (item: LinkItem) => void;
   onEditAccount: (item: AccountItem) => void;
@@ -80,7 +72,6 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
     loadError,
     onRetryLoad,
     search,
-    onlyFavorites,
     selectedCategory,
     selectedStoreType = 'ALL',
     onClearFilters,
@@ -106,9 +97,6 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
     onCopy,
     showPasswordMap,
     onTogglePassword,
-    onToggleFavorite,
-    onToggleFavoriteAccount,
-    onToggleFavoriteStore,
     onEditLink,
     onDeleteLink,
     onEditAccount,
@@ -120,11 +108,11 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
     const openImportModal = () =>
       window.dispatchEvent(new CustomEvent('fm:open-import'));
     const hasActiveLinkFilter = Boolean(
-      search.trim() || onlyFavorites || selectedCategory !== 'ALL'
+      search.trim() || selectedCategory !== 'ALL'
     );
-    const hasActiveAccountFilter = Boolean(search.trim() || onlyFavorites);
+    const hasActiveAccountFilter = Boolean(search.trim());
     const hasActiveStoreFilter = Boolean(
-      search.trim() || onlyFavorites || selectedStoreType !== 'ALL'
+      search.trim() || selectedStoreType !== 'ALL'
     );
 
     const linksBodyRef = useRef<HTMLTableSectionElement>(null);
@@ -299,18 +287,6 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
                         >
                           <div className="flex items-start justify-between gap-2">
                             <div className="flex items-start gap-2 min-w-0 flex-1">
-                              <button
-                                type="button"
-                                onClick={(e) => onToggleFavorite(item.id, e)}
-                                className="w-10 h-10 -ml-1.5 -mt-1.5 rounded-full flex items-center justify-center shrink-0 active:scale-90 touch-manipulation cursor-pointer"
-                                aria-label={item.favorite ? 'Bỏ yêu thích' : 'Đánh dấu yêu thích'}
-                              >
-                                {item.favorite ? (
-                                  <SFStarFill size={17} className="text-amber-500" />
-                                ) : (
-                                  <SFStar size={17} className="text-[#b0b0b5]" />
-                                )}
-                              </button>
                               <div className="min-w-0 flex-1">
                                 <p className="text-[14.5px] font-semibold text-[#1d1d1f] dark:text-white leading-snug break-words">
                                   {item.hangMuc}
@@ -404,7 +380,6 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
                           aria-label="Chọn tất cả liên kết"
                         />
                       </th>
-                      <th className="w-10 px-2 py-3.5 text-center whitespace-nowrap" aria-label="Đánh dấu yêu thích" title="Đánh dấu yêu thích"><SFStarFill size={14} className="text-amber-500 mx-auto" /></th>
                       <th className="px-4 py-3.5 whitespace-nowrap min-w-[140px] max-w-[220px] text-[#1d1d1f] dark:text-white font-bold">Tên Hạng Mục</th>
                       <th className="px-3.5 py-3.5 whitespace-nowrap min-w-[130px] text-[#1d1d1f] dark:text-white font-bold">Đường Dẫn</th>
                       <th className="px-3.5 py-3.5 whitespace-nowrap min-w-[110px] text-[#1d1d1f] dark:text-white font-bold">Danh Mục</th>
@@ -442,7 +417,6 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
                           onDragLeave={onDragLeave}
                           onDrop={onDrop}
                           onDragEnd={onDragEnd}
-                          onToggleFavorite={onToggleFavorite}
                           onCopy={onCopy}
                           onEdit={onEditLink}
                           onDelete={onDeleteLink}
@@ -501,20 +475,6 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
                               </p>
                             </div>
                             <div className="flex items-center gap-0.5 shrink-0">
-                              {onToggleFavoriteAccount && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => onToggleFavoriteAccount(item.id, e)}
-                                  className={`w-10 h-10 rounded-full flex items-center justify-center active:scale-90 touch-manipulation cursor-pointer ${
-                                    item.favorite
-                                      ? 'text-amber-500'
-                                      : 'text-[#8e8e93] hover:text-amber-500'
-                                  }`}
-                                  aria-label={item.favorite ? 'Bỏ ghim tài khoản' : 'Ghim tài khoản'}
-                                >
-                                  {item.favorite ? <SFPinFill size={15} /> : <SFPin size={15} />}
-                                </button>
-                              )}
                               <button
                                 type="button"
                                 onClick={() => onEditAccount(item)}
@@ -664,7 +624,6 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
                           onDragLeave={onDragLeave}
                           onDrop={onDrop}
                           onDragEnd={onDragEnd}
-                          onToggleFavorite={onToggleFavoriteAccount}
                           onCopy={onCopy}
                           onEdit={onEditAccount}
                           onDelete={onDeleteAccount}
@@ -736,20 +695,6 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
                               )}
                             </div>
                             <div className="flex items-center gap-0.5 shrink-0">
-                              {onToggleFavoriteStore && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => onToggleFavoriteStore(item.id, e)}
-                                  className={`w-10 h-10 rounded-full flex items-center justify-center active:scale-90 touch-manipulation cursor-pointer ${
-                                    item.favorite
-                                      ? 'text-amber-500'
-                                      : 'text-[#8e8e93] hover:text-amber-500'
-                                  }`}
-                                  aria-label={item.favorite ? 'Bỏ ghim cửa hàng' : 'Ghim cửa hàng'}
-                                >
-                                  {item.favorite ? <SFPinFill size={15} /> : <SFPin size={15} />}
-                                </button>
-                              )}
                               <button
                                 type="button"
                                 onClick={() => onEditStore(item)}
@@ -876,7 +821,6 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
                           onDragLeave={onDragLeave}
                           onDrop={onDrop}
                           onDragEnd={onDragEnd}
-                          onToggleFavorite={onToggleFavoriteStore}
                           onCopy={onCopy}
                           onPreviewMap={onPreviewMapStore}
                           onEdit={onEditStore}

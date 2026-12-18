@@ -26,6 +26,14 @@ export interface LiveTextLine {
   confidence?: number;
 }
 
+export type LiveTextEngine = 'gemini' | 'native' | 'tesseract';
+
+export interface SmartOcrChip {
+  type: 'url' | 'phone' | 'store';
+  label: string;
+  value: string;
+}
+
 export interface LiveTextResult {
   lines: LiveTextLine[];
   fullText: string;
@@ -33,6 +41,8 @@ export interface LiveTextResult {
   updatedAt: number;
   /** True when line/word bboxes come from real OCR coordinates (false for plain-text fallback). */
   hasAccurateBBoxes?: boolean;
+  /** Which OCR engine produced this result. */
+  engine?: LiveTextEngine;
 }
 
 export interface RecognizeLiveTextOptions {
@@ -48,7 +58,7 @@ const IDB_NAME = 'fm_live_text_cache';
 const IDB_VERSION = 1;
 const IDB_STORE = 'entries';
 const IDB_LRU_LIMIT = 200;
-const CACHE_KEY_VERSION = 'v4';
+const CACHE_KEY_VERSION = 'v5';
 const MAX_IMAGE_EDGE = 1800;
 const FAST_SCAN_EDGE = 1600;
 const MIN_UPSCALE_TRIGGER_EDGE = 480;
@@ -1112,6 +1122,7 @@ async function tryNativeTextDetector(
       fullText: lines.map((l) => l.text).join('\n'),
       refined: false,
       hasAccurateBBoxes: true,
+      engine: 'native',
       updatedAt: Date.now(),
     };
   } catch (err) {
@@ -1121,9 +1132,15 @@ async function tryNativeTextDetector(
 }
 
 
+const GEMINI_FAST_VISION_EDGE = 1280;
+
 async function imageUrlToUnpaddedDataUrl(imageUrl: string, signal?: AbortSignal): Promise<string | null> {
   if (signal?.aborted) return null;
-  if (imageUrl.startsWith('data:image/')) {
+  // Fast-pass already compact JPEG/WebP data URLs under 180KB without re-encoding
+  if (
+    (imageUrl.startsWith('data:image/jpeg') || imageUrl.startsWith('data:image/webp')) &&
+    imageUrl.length <= 240_000
+  ) {
     return imageUrl;
   }
   try {
@@ -1135,18 +1152,23 @@ async function imageUrlToUnpaddedDataUrl(imageUrl: string, signal?: AbortSignal)
       el.src = imageUrl;
     });
     if (signal?.aborted) return null;
-    const scale = Math.min(1, FAST_SCAN_EDGE / Math.max(1, img.naturalWidth || img.width, img.naturalHeight || img.height));
+    const maxDim = Math.max(1, img.naturalWidth || img.width, img.naturalHeight || img.height);
+    const scale = Math.min(1, GEMINI_FAST_VISION_EDGE / maxDim);
     const w = Math.max(1, Math.round((img.naturalWidth || img.width) * scale));
     const h = Math.max(1, Math.round((img.naturalHeight || img.height) * scale));
     const c = document.createElement('canvas');
     c.width = w;
     c.height = h;
     const ctx = c.getContext('2d');
-    if (!ctx) return null;
+    if (!ctx) return imageUrl.startsWith('data:image/') ? imageUrl : null;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, w, h);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(img, 0, 0, w, h);
-    return c.toDataURL('image/jpeg', 0.88);
+    return c.toDataURL('image/jpeg', 0.84);
   } catch {
-    return null;
+    return imageUrl.startsWith('data:image/') ? imageUrl : null;
   }
 }
 
@@ -1212,6 +1234,7 @@ async function tryGeminiVisionBBoxPrimary(
     fullText: lines.map((l) => l.text).join('\n'),
     refined: true,
     hasAccurateBBoxes: true,
+    engine: 'gemini',
     updatedAt: Date.now(),
   };
 }
@@ -1333,6 +1356,7 @@ async function executeOcrPipeline(
         fullText,
         refined: false,
         hasAccurateBBoxes: true,
+        engine: 'tesseract',
         updatedAt: Date.now(),
       };
     }, signal);
@@ -1528,4 +1552,97 @@ export async function recognizeImageLiveText(
   }
 
   return result;
+}
+
+
+/**
+ * Groups horizontally-aligned OCR lines into visual table rows separated by tabs (`\t`),
+ * so users can paste recognized invoices/lists directly into Excel, Google Sheets, or QuickPaste.
+ */
+export function extractTabularTextFromLines(lines: LiveTextLine[]): string {
+  if (!Array.isArray(lines) || lines.length === 0) return '';
+
+  const sorted = [...lines].sort((a, b) => {
+    const aMidY = (a.bbox.y0 + a.bbox.y1) / 2;
+    const bMidY = (b.bbox.y0 + b.bbox.y1) / 2;
+    const avgH = Math.max(0.008, ((a.bbox.y1 - a.bbox.y0) + (b.bbox.y1 - b.bbox.y0)) / 2);
+    if (Math.abs(aMidY - bMidY) > avgH * 0.55) return aMidY - bMidY;
+    return a.bbox.x0 - b.bbox.x0;
+  });
+
+  const rows: LiveTextLine[][] = [];
+  for (const line of sorted) {
+    const midY = (line.bbox.y0 + line.bbox.y1) / 2;
+    const lineH = Math.max(0.008, line.bbox.y1 - line.bbox.y0);
+    const lastRow = rows[rows.length - 1];
+    if (lastRow) {
+      const ref = lastRow[0];
+      const refMidY = (ref.bbox.y0 + ref.bbox.y1) / 2;
+      const refH = Math.max(0.008, ref.bbox.y1 - ref.bbox.y0);
+      const tol = Math.max(lineH, refH) * 0.6;
+      if (Math.abs(midY - refMidY) <= tol) {
+        lastRow.push(line);
+        continue;
+      }
+    }
+    rows.push([line]);
+  }
+
+  return rows
+    .map((row) =>
+      row
+        .sort((a, b) => a.bbox.x0 - b.bbox.x0)
+        .map((cell) => cell.text.trim())
+        .filter(Boolean)
+        .join('\t')
+    )
+    .filter(Boolean)
+    .join('\n');
+}
+
+/**
+ * Extracts actionable Smart Chips (URLs, Vietnamese phone numbers, FM/FF store codes)
+ * from recognized OCR text for 1-tap actions in the Lightbox.
+ */
+export function extractSmartChipsFromText(fullText: string): SmartOcrChip[] {
+  if (!fullText || !fullText.trim()) return [];
+  const chips: SmartOcrChip[] = [];
+  const seen = new Set<string>();
+
+  const pushUnique = (chip: SmartOcrChip) => {
+    const key = `${chip.type}::${chip.value.toLowerCase()}`;
+    if (seen.has(key) || chips.length >= 6) return;
+    seen.add(key);
+    chips.push(chip);
+  };
+
+  // 1. URLs
+  const urlMatches = fullText.match(/https?:\/\/[^\s<>()\[\]"']+/gi) ?? [];
+  for (const raw of urlMatches) {
+    const cleaned = raw.replace(/[.,;:!?]+$/, '');
+    try {
+      const host = new URL(cleaned).hostname.replace(/^www\./i, '');
+      pushUnique({ type: 'url', label: host, value: cleaned });
+    } catch {
+      // Ignore invalid URL
+    }
+  }
+
+  // 2. Store codes (FM01, FF02, etc.)
+  const storeMatches = fullText.match(/\b(?:FM|FF)\d{2,3}\b/gi) ?? [];
+  for (const code of storeMatches) {
+    const upper = code.toUpperCase();
+    pushUnique({ type: 'store', label: upper, value: upper });
+  }
+
+  // 3. Vietnamese phone numbers (03/05/07/08/09 + 8 digits, allowing dots/spaces/dashes)
+  const phoneMatches = fullText.match(/(?:\+84|0)(?:3|5|7|8|9)(?:[\s.-]?\d){8}\b/g) ?? [];
+  for (const rawPhone of phoneMatches) {
+    const digits = rawPhone.replace(/[\s.-]/g, '');
+    if (digits.length >= 10 && digits.length <= 12) {
+      pushUnique({ type: 'phone', label: rawPhone.trim(), value: digits });
+    }
+  }
+
+  return chips;
 }
