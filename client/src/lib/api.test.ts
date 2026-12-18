@@ -1,4 +1,4 @@
-import { resolveApiBaseUrl } from './api.js';
+import { isSafeRetryableRequest, resolveApiBaseUrl } from './api.js';
 
 function assert(condition: boolean, testName: string) {
   if (condition) {
@@ -75,4 +75,27 @@ assert(
   '12. Undefined defaults to /api'
 );
 
-console.log('\n=== ALL 12 API URL RESOLUTION TESTS PASSED! ===');
+// 13. Safe retry policy: never auto-retry non-idempotent email send endpoints
+assert(
+  isSafeRetryableRequest('get', '/health', false) === true,
+  '13. GET requests remain retryable'
+);
+assert(
+  isSafeRetryableRequest('post', '/notifications/verify-smtp', true) === true,
+  '14. POST /notifications/verify-smtp is idempotent and retryable'
+);
+assert(
+  isSafeRetryableRequest('post', '/notifications/send-reminder-email', false) === false,
+  '15. POST /notifications/send-reminder-email must NOT auto-retry (prevents duplicate emails)'
+);
+assert(
+  isSafeRetryableRequest('post', '/notifications/test-email', true) === false,
+  '16. POST /notifications/test-email must NOT auto-retry (prevents duplicate emails)'
+);
+assert(
+  isSafeRetryableRequest('post', '/ai/chat', false) === true &&
+    isSafeRetryableRequest('post', '/ai/chat', true) === false,
+  '17. POST /ai/* retries only on network/no-response errors'
+);
+
+console.log('\n=== ALL 17 API CLIENT TESTS PASSED! ===');

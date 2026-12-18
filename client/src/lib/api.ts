@@ -35,10 +35,20 @@ const RETRYABLE_STATUSES = new Set([502, 503, 504]);
 const RETRY_DELAYS_MS = [2000, 4500];
 const RAW_AXIOS_ERROR_RE = /^(network error|request failed with status code \d+|timeout of \d+ms exceeded)$/i;
 
-const isSmtpNotificationUrl = (url: string): boolean =>
-  url.includes('/notifications/verify-smtp') ||
-  url.includes('/notifications/send-reminder-email') ||
-  url.includes('/notifications/test-email');
+const isIdempotentSmtpUrl = (url: string): boolean =>
+  url.includes('/notifications/verify-smtp');
+
+export const isSafeRetryableRequest = (
+  method: string,
+  url: string,
+  hasResponse: boolean
+): boolean => {
+  const normalizedMethod = (method || 'get').toLowerCase();
+  if (normalizedMethod === 'get') return true;
+  if (normalizedMethod === 'post' && isIdempotentSmtpUrl(url)) return true;
+  if (normalizedMethod === 'post' && !hasResponse && url.startsWith('/ai/')) return true;
+  return false;
+};
 
 export const sanitizeUserErrorMessage = (
   message: string | undefined | null,
@@ -109,19 +119,16 @@ api.interceptors.response.use(
     // Retry transient network / Render Free cold-start errors with backoff
     if (config && isNetworkOrColdStart && !config.signal?.aborted) {
       const url = String(config.url || '');
-      const isSmtpEndpoint = isSmtpNotificationUrl(url);
-      const isRetryableMethod =
-        method === 'get' ||
-        (method === 'post' && isSmtpEndpoint) ||
-        (method === 'post' && !error.response && url.startsWith('/ai/'));
+      const isIdempotentSmtp = isIdempotentSmtpUrl(url);
+      const isRetryableMethod = isSafeRetryableRequest(method, url, Boolean(error.response));
       const retryCount = config._retryCount || 0;
 
       if (isRetryableMethod && retryCount < RETRY_DELAYS_MS.length) {
         config._retryCount = retryCount + 1;
-        if (isSmtpEndpoint && (!config.timeout || config.timeout < COLD_START_TIMEOUT_MS)) {
+        if (isIdempotentSmtp && (!config.timeout || config.timeout < COLD_START_TIMEOUT_MS)) {
           config.timeout = COLD_START_TIMEOUT_MS;
         }
-        if (retryCount === 0 && (config.showWakeupToast || (isSmtpEndpoint && !suppressErrorToast))) {
+        if (retryCount === 0 && (config.showWakeupToast || (isIdempotentSmtp && !suppressErrorToast))) {
           toast.loading(
             'Máy chủ đang khởi động lại (Render Free, khoảng 30–55 giây), đang tự động thử lại…',
             {

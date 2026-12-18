@@ -1,4 +1,6 @@
 const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
 const { createServer } = require('../index');
 const {
   getClientIp,
@@ -429,6 +431,21 @@ async function runTests() {
       if (prevLocalDev !== undefined) process.env.LOCAL_DEV = prevLocalDev;
       if (prevRender !== undefined) process.env.RENDER = prevRender;
       else delete process.env.RENDER;
+    }
+
+    // Security parity check between Express server and Vercel serverless handlers
+    const repoRoot = path.resolve(__dirname, '..', '..', '..');
+    const serverNotifSrc = fs.readFileSync(path.join(repoRoot, 'server', 'src', 'routes', 'notifications.js'), 'utf8');
+    const vercelNotifSrc = fs.readFileSync(path.join(repoRoot, 'client', 'api', 'notifications', '[action].js'), 'utf8');
+    for (const guard of ['assertSafeSmtpHost', 'isPrivateOrReservedIp', 'isAlternativeIpNotation', 'ALLOWED_SMTP_PORTS', 'noHeaderInjectionString']) {
+      assert.ok(serverNotifSrc.includes(guard), `server notifications.js missing guard: ${guard}`);
+      assert.ok(vercelNotifSrc.includes(guard), `client/api notifications/[action].js missing guard: ${guard}`);
+    }
+    const serverAiSrc = fs.readFileSync(path.join(repoRoot, 'server', 'src', 'routes', 'ai.js'), 'utf8');
+    const vercelAiSrc = fs.readFileSync(path.join(repoRoot, 'client', 'api', 'ai', '[action].js'), 'utf8');
+    for (const guard of ['isSafeApiKey', 'redactSecrets', 'parseSafeImageDataUrl']) {
+      assert.ok(serverAiSrc.includes(guard), `server ai.js missing guard: ${guard}`);
+      assert.ok(vercelAiSrc.includes(guard), `client/api ai/[action].js missing guard: ${guard}`);
     }
 
     console.log('✅ All stateless backend server & adversarial security tests passed.');

@@ -1,4 +1,5 @@
 const DANGEROUS_PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+// shortcut: in-memory per-instance rate limiter (resets on Vercel serverless cold start; upgrade to Upstash Redis/Vercel KV if multi-instance strict throttling is needed)
 const RATE_LIMIT_BUCKETS = new Map();
 const MAX_RATE_LIMIT_KEYS = 2000;
 const MAX_JSON_DEPTH = 12;
