@@ -1,7 +1,8 @@
 import React from 'react';
 import { useNoteStore } from '@/stores/note-store';
 import { SFSquareAndPencil } from 'sf-symbols-lib';
-import { useAnimatedPresence, motionTokens } from '@/lib/motion';
+import { motionTokens } from '@/lib/motion';
+import { useAnimatedPresence } from '@/hooks/useAnimatedPresence';
 
 export const QuickNoteFloatingButton: React.FC = () => {
   const { isOpen, isMinimized, toggleNote, notes } = useNoteStore();

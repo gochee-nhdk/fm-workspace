@@ -26,6 +26,7 @@ import { ConfirmDeleteDialog } from '@/components/ui/ConfirmDeleteDialog';
 import { AppleSwitch } from '@/components/ui/AppleCheckbox';
 import { motionTokens } from '@/lib/motion';
 import { useAnimatedPresence } from '@/hooks/useAnimatedPresence';
+import { acquireBodyScrollLock } from '@/lib/scrollLock';
 import toast from 'react-hot-toast';
 import {
   type AnnotationTool,

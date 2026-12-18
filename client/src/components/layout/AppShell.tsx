@@ -32,6 +32,7 @@ import { Button } from '@/components/ui/button';
 import { CloseButton } from '@/components/ui/close-button';
 import { useAppleTabSpring, motionTokens } from '@/lib/motion';
 import { useAnimatedPresence } from '@/hooks/useAnimatedPresence';
+import { acquireBodyScrollLock } from '@/lib/scrollLock';
 import { useSecurityStore } from '@/stores/security-store';
 import { LocalLockScreen } from '@/components/security/LocalLockScreen';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';

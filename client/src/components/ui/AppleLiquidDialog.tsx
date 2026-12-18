@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { cn } from '@/lib/utils';
 import { motionTokens } from '@/lib/motion';
 import { useAnimatedPresence } from '@/hooks/useAnimatedPresence';
+import { acquireBodyScrollLock } from '@/lib/scrollLock';
 
 export interface AppleLiquidDialogProps {
   isOpen: boolean;

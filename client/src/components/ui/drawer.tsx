@@ -4,6 +4,7 @@ import { cn } from '@/lib/utils';
 import { CloseButton } from '@/components/ui/close-button';
 import { motionTokens } from '@/lib/motion';
 import { useAnimatedPresence } from '@/hooks/useAnimatedPresence';
+import { acquireBodyScrollLock } from '@/lib/scrollLock';
 
 export interface DrawerProps {
   isOpen: boolean;
