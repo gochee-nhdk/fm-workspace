@@ -81,10 +81,17 @@ export const buildGeminiGenerationConfig = (
     temperature?: number;
     maxOutputTokens?: number;
     responseMimeType?: string;
-    thinkingLevel?: 'low' | 'medium' | 'high';
+    responseSchema?: Record<string, unknown>;
+    thinkingLevel?: 'minimal' | 'low' | 'medium' | 'high';
   } = {}
 ) => {
-  const { temperature = 0.2, maxOutputTokens = 2048, responseMimeType, thinkingLevel = 'low' } = options;
+  const {
+    temperature = 0.2,
+    maxOutputTokens = 2048,
+    responseMimeType,
+    responseSchema,
+    thinkingLevel = 'low',
+  } = options;
   const isGen4Or35 = /^gemini-(?:4|3\.5)/i.test(model || '');
   const is25 = /^gemini-2\.5/i.test(model || '');
 
@@ -96,6 +103,7 @@ export const buildGeminiGenerationConfig = (
     return {
       maxOutputTokens: effectiveTokens,
       ...(responseMimeType ? { responseMimeType } : {}),
+      ...(responseSchema ? { responseSchema } : {}),
       thinkingConfig: { thinkingLevel },
     };
   }
@@ -104,6 +112,7 @@ export const buildGeminiGenerationConfig = (
     temperature,
     ...(maxOutputTokens ? { maxOutputTokens } : {}),
     ...(responseMimeType ? { responseMimeType } : {}),
+    ...(responseSchema ? { responseSchema } : {}),
     ...(is25 ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
   };
 };

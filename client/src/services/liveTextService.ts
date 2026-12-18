@@ -29,7 +29,7 @@ export interface LiveTextLine {
 export type LiveTextEngine = 'gemini' | 'native' | 'tesseract';
 
 export interface SmartOcrChip {
-  type: 'url' | 'email' | 'phone' | 'store';
+  type: 'url' | 'email' | 'phone' | 'store' | 'money' | 'date' | 'bank' | 'code';
   label: string;
   value: string;
 }
@@ -1142,14 +1142,14 @@ async function tryNativeTextDetector(
 }
 
 
-const GEMINI_FAST_VISION_EDGE = 1600;
+const GEMINI_FAST_VISION_EDGE = 1920;
 
 async function imageUrlToUnpaddedDataUrl(imageUrl: string, signal?: AbortSignal): Promise<string | null> {
   if (signal?.aborted) return null;
-  // Fast-pass already compact WebP/JPEG data URLs under ~315KB without lossy re-encoding
+  // Fast-pass already compact WebP/JPEG data URLs under ~450KB without lossy re-encoding
   if (
     (imageUrl.startsWith('data:image/webp') || imageUrl.startsWith('data:image/jpeg')) &&
-    imageUrl.length <= 420_000
+    imageUrl.length <= 600_000
   ) {
     return imageUrl;
   }
@@ -1456,11 +1456,15 @@ export async function hydrateLiveTextMemoryCache(
  * so opening Live Text feels instant (0ms cache hit).
  * Skips automatically in Low-Power Mode to protect weak PCs.
  */
-export function prefetchImagesLiveText(images: Array<{ id: string; url: string }>): void {
+export function prefetchImagesLiveText(
+  images: Array<{ id: string; url: string }>,
+  options?: { immediate?: boolean }
+): void {
   if (typeof window === 'undefined' || typeof Worker === 'undefined') return;
   if (isLowPowerModeEnabled()) return;
   if (!Array.isArray(images) || images.length === 0) return;
 
+  const useGeminiPrimary = hasActiveGeminiVisionKey();
   const seenKeys = new Set<string>();
   const targets: Array<{ url: string; cacheKey: string }> = [];
 
@@ -1472,40 +1476,74 @@ export function prefetchImagesLiveText(images: Array<{ id: string; url: string }
     if (seenKeys.has(cacheKey)) continue;
     seenKeys.add(cacheKey);
 
-    if (memoryCache.has(cacheKey) || inFlightScans.has(cacheKey)) continue;
+    if (inFlightScans.has(cacheKey)) continue;
+    const memHit = memoryCache.get(cacheKey);
+    // Skip if already cached (unless it was an offline Tesseract scan and Gemini Vision is now active)
+    if (memHit && (!useGeminiPrimary || memHit.engine === 'gemini')) continue;
     targets.push({ url: img.url, cacheKey });
   }
 
   if (targets.length === 0) return;
 
-  // Pre-warm the shared Tesseract worker once before idle prefetch runs
-  warmupLiveTextWorker();
+  // Pre-warm the shared Tesseract worker only when running offline (avoid wasted WASM init if Gemini Vision is active)
+  if (!useGeminiPrimary) {
+    warmupLiveTextWorker();
+  }
 
-  scheduleIdleTask(() => {
+  const runPrefetch = () => {
     void (async () => {
       for (const target of targets) {
         if (isLowPowerModeEnabled()) break;
-        if (memoryCache.has(target.cacheKey) || inFlightScans.has(target.cacheKey)) {
+        if (inFlightScans.has(target.cacheKey)) {
           continue;
         }
         try {
           // Hydrate memoryCache from IndexedDB if already cached in a previous session
           const idbHit = await readCache(target.cacheKey);
-          if (idbHit && (idbHit.lines.length > 0 || idbHit.fullText.trim().length > 0)) {
+          const hasText = Boolean(idbHit && (idbHit.lines.length > 0 || idbHit.fullText.trim().length > 0));
+          if (hasText && (!useGeminiPrimary || idbHit?.engine === 'gemini')) {
             continue;
           }
           if (isLowPowerModeEnabled() || inFlightScans.has(target.cacheKey)) {
             continue;
           }
           await startInFlightScan(target.cacheKey, target.url, {
-            allowGeminiFallback: false,
+            allowGeminiFallback: useGeminiPrimary,
           });
         } catch {
           // Swallow errors silently so background prefetch never disturbs the user
         }
       }
     })();
-  });
+  };
+
+  if (options?.immediate) {
+    runPrefetch();
+  } else {
+    scheduleIdleTask(runPrefetch);
+  }
+}
+
+async function upgradeCachedOfflineWithGemini(
+  cacheKey: string,
+  imageUrl: string,
+  options?: RecognizeLiveTextOptions
+): Promise<void> {
+  const signal = options?.signal;
+  if (signal?.aborted || !hasActiveGeminiVisionKey()) return;
+  options?.onRefiningStart?.();
+  try {
+    const visionResult = await tryGeminiVisionBBoxPrimary(imageUrl, signal);
+    if (signal?.aborted) return;
+    if (visionResult && visionResult.lines.length > 0) {
+      await writeCache(cacheKey, visionResult);
+      options?.onRefinedResult?.(visionResult);
+    }
+  } catch {
+    // Keep existing cached offline OCR result untouched on failure
+  } finally {
+    options?.onRefiningEnd?.();
+  }
 }
 
 export async function recognizeImageLiveText(
@@ -1522,13 +1560,15 @@ export async function recognizeImageLiveText(
 
   const cacheKey = buildLiveTextCacheKey(imageId, imageUrl);
 
-  // 1. Fast cache hit (<10ms from IDB / <1ms from memory)
+  // 1. Fast cache hit (<10ms from IDB / <1ms from memory — true 0ms open)
   if (!options?.forceRefresh) {
     const cached = await readCache(cacheKey);
     if (signal?.aborted) throw createAbortError();
     if (cached && (cached.lines.length > 0 || cached.fullText.trim().length > 0)) {
       options?.onRawResult?.(cached);
-      if (!cached.refined && cached.lines.length > 0) {
+      if (cached.engine !== 'gemini' && hasActiveGeminiVisionKey()) {
+        void upgradeCachedOfflineWithGemini(cacheKey, imageUrl, options);
+      } else if (!cached.refined && cached.lines.length > 0) {
         void tryRefineLinesWithAi(cached, cacheKey, options);
       }
       return cached;
@@ -1630,11 +1670,15 @@ export function extractSmartChipsFromText(fullText: string): SmartOcrChip[] {
     email: 0,
     phone: 0,
     store: 0,
+    money: 0,
+    date: 0,
+    bank: 0,
+    code: 0,
   };
 
   const pushUnique = (chip: SmartOcrChip) => {
     const key = `${chip.type}::${chip.value.toLowerCase()}`;
-    if (seen.has(key) || perTypeCount[chip.type] >= 12 || chips.length >= 24) return;
+    if (seen.has(key) || perTypeCount[chip.type] >= 12 || chips.length >= 36) return;
     seen.add(key);
     perTypeCount[chip.type] += 1;
     chips.push(chip);
@@ -1735,6 +1779,52 @@ export function extractSmartChipsFromText(fullText: string): SmartOcrChip[] {
   for (const code of storeMatches) {
     const upper = code.toUpperCase();
     pushUnique({ type: 'store', label: upper, value: upper });
+  }
+
+  // 5. Currency / Money amounts (VND, đ, USD, EUR, JPY)
+  const moneyMatches =
+    normalized.match(
+      /(?:(?:USD|EUR|JPY|GBP|VND|\$|€|¥|£)\s?\d{1,3}(?:[.,]\d{3})*(?:[.,]\d{1,2})?|\b\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?\s?(?:đ|₫|vnđ|vnd|usd|eur)(?![\p{L}\p{N}])|\b\d{1,4}(?:[.,]\d{1,2})?\s?(?:đ|₫|vnđ|vnd)(?![\p{L}\p{N}]))/giu
+    ) ?? [];
+  for (const rawMoney of moneyMatches) {
+    const cleaned = rawMoney.trim().replace(/\s+/g, ' ');
+    if (cleaned.length >= 3) {
+      pushUnique({ type: 'money', label: cleaned, value: cleaned });
+    }
+  }
+
+  // 6. Bank Accounts & Vietnamese Tax IDs (STK / Bank Name + digits, MST + 10-13 digits)
+  const bankRegex =
+    /(?:STK|Số\s*TK|Tài\s*khoản|Account|VCB|Vietcombank|TCB|Techcombank|MB|MBBank|ACB|BIDV|VPBank|TPBank|VietinBank|Agribank|Sacombank|VIB|HDBank|OCB|MSB|SHB|Eximbank|MST|Mã\s*số\s*thuế)[:\s#-]*([0-9][0-9\s.-]{7,18}[0-9])/gi;
+  let bankMatch: RegExpExecArray | null;
+  while ((bankMatch = bankRegex.exec(normalized)) !== null) {
+    const rawDigits = bankMatch[1].replace(/[\s.-]/g, '');
+    if (rawDigits.length >= 8 && rawDigits.length <= 16) {
+      const prefix = bankMatch[0].split(/[:\s#-]/)[0].trim().toUpperCase();
+      const tag = prefix === 'MST' || prefix === 'MÃ' ? 'MST' : prefix;
+      pushUnique({ type: 'bank', label: `${tag}: ${rawDigits}`, value: rawDigits });
+    }
+  }
+
+  // 7. Dates (DD/MM/YYYY, YYYY-MM-DD, DD-MM-YYYY)
+  const dateMatches =
+    normalized.match(
+      /\b(?:(?:0?[1-9]|[12]\d|3[01])[/-](?:0?[1-9]|1[0-2])[/-](?:20\d{2}|19\d{2})|(?:20\d{2}|19\d{2})[/-](?:0?[1-9]|1[0-2])[/-](?:0?[1-9]|[12]\d|3[01]))\b/g
+    ) ?? [];
+  for (const rawDate of dateMatches) {
+    pushUnique({ type: 'date', label: rawDate, value: rawDate });
+  }
+
+  // 8. SKU / Order / Invoice codes & EAN-13 Barcodes
+  const codeMatches =
+    normalized.match(
+      /\b(?:SKU|PO|INV|HD|DH|SO|ORDER)[-_#: ]?[A-Z0-9]{3,16}\b|\b893\d{10}\b/gi
+    ) ?? [];
+  for (const rawCode of codeMatches) {
+    const cleaned = rawCode.trim().replace(/\s+/g, '');
+    if (cleaned.length >= 5) {
+      pushUnique({ type: 'code', label: cleaned.toUpperCase(), value: cleaned.toUpperCase() });
+    }
   }
 
   return chips;

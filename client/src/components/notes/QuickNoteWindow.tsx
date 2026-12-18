@@ -903,6 +903,12 @@ export const QuickNoteWindow: React.FC = () => {
           images: nextImages,
         });
 
+        // Start zero-wait background OCR immediately on upload
+        prefetchImagesLiveText(
+          newAttachments.map((a) => ({ id: a.id, url: a.url })),
+          { immediate: true }
+        );
+
         playAppleChime();
         toast.success(`Đã chèn ${newAttachments.length} hình ảnh trực tiếp vào ghi chú!`, { id: 'note-img-process' });
       } else {
@@ -2337,6 +2343,10 @@ export const QuickNoteWindow: React.FC = () => {
             content: updatedHtml,
             images: nextImages,
           });
+          prefetchImagesLiveText(
+            newAttachments.map((a) => ({ id: a.id, url: a.url })),
+            { immediate: true }
+          );
           playAppleChime();
           toast.success(`Đã dán ${newAttachments.length} hình ảnh vào ghi chú!`, { id: 'note-img-paste' });
         } catch (err: any) {
@@ -4362,6 +4372,12 @@ export const QuickNoteWindow: React.FC = () => {
                 content: updatedHtml,
                 images: nextImages,
               });
+              if (newAttachments.length > 0) {
+                prefetchImagesLiveText(
+                  newAttachments.map((a) => ({ id: a.id, url: a.url })),
+                  { immediate: true }
+                );
+              }
               playAppleChime();
               toast.success(`Đã thêm ${files.length} tệp trực tiếp vào ghi chú!`, { id: 'note-drop-process' });
             }

@@ -151,3 +151,22 @@ const urlChipsOnly = queryUrlChips.filter((c) => c.type === 'url');
 assert.strictEqual(urlChipsOnly.length, 1, `Expected 1 URL chip, got ${urlChipsOnly.length}`);
 assert.strictEqual(urlChipsOnly[0].value, queryUrlSample);
 console.log('✓ Query-string domain inside full URL is not duplicated as bare URL chip!');
+
+// Smart Entity Recognition v6: Money, Bank/Tax ID, Dates, SKU/Order/Barcode
+const smartSample = [
+  'Tổng cộng: 1.250.000đ | Phí giao hàng: $12.50',
+  'Chuyển khoản VCB: 0071 0009 87654 | MST: 0312345678',
+  'Ngày giao: 19/12/2026 | Hạn chót: 2026-12-25',
+  'Đơn hàng PO-20261219 | Mã vạch: 8934567890123 | SKU-FM998',
+].join('\n');
+const smartChips = extractSmartChipsFromText(smartSample);
+assert.ok(smartChips.some((c) => c.type === 'money' && c.value.includes('1.250.000đ')), 'Detects VND currency amount');
+assert.ok(smartChips.some((c) => c.type === 'money' && c.value.includes('$12.50')), 'Detects USD currency amount');
+assert.ok(smartChips.some((c) => c.type === 'bank' && c.value === '0071000987654'), 'Detects bank account number');
+assert.ok(smartChips.some((c) => c.type === 'bank' && c.value === '0312345678'), 'Detects Vietnamese Tax ID (MST)');
+assert.ok(smartChips.some((c) => c.type === 'date' && c.value === '19/12/2026'), 'Detects DD/MM/YYYY date');
+assert.ok(smartChips.some((c) => c.type === 'date' && c.value === '2026-12-25'), 'Detects YYYY-MM-DD date');
+assert.ok(smartChips.some((c) => c.type === 'code' && c.value === 'PO-20261219'), 'Detects PO order code');
+assert.ok(smartChips.some((c) => c.type === 'code' && c.value === '8934567890123'), 'Detects EAN-13 barcode');
+assert.ok(smartChips.some((c) => c.type === 'code' && c.value === 'SKU-FM998'), 'Detects SKU code');
+console.log('✓ v6 Smart Entity extraction (Money, Bank/MST, Date, SKU/PO/EAN-13) passed!');

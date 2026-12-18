@@ -2229,10 +2229,10 @@ export const extractLiveTextBlocksWithGeminiFailover = async (
 
   const isAlreadyCompact =
     (imageDataUrl.startsWith('data:image/jpeg') || imageDataUrl.startsWith('data:image/webp')) &&
-    imageDataUrl.length <= 520_000;
+    imageDataUrl.length <= 600_000;
   const preparedImageDataUrl = isAlreadyCompact
     ? imageDataUrl
-    : await prepareOcrImageDataUrl(imageDataUrl, 1600, 1.5 * 1024 * 1024);
+    : await prepareOcrImageDataUrl(imageDataUrl, 1920, 1.8 * 1024 * 1024);
   if (signal?.aborted) return null;
 
   const dataUrlMatch = preparedImageDataUrl.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/s);
@@ -2241,13 +2241,25 @@ export const extractLiveTextBlocksWithGeminiFailover = async (
   const base64Data = dataUrlMatch[2];
 
   const bboxPrompt =
-    'Precision Vietnamese & English Live Text OCR. Extract EVERY visible text line, table cell, URL, email, phone number, SKU/store code, date, and UI label in reading order.\n' +
+    'Precision Multilingual Live Text OCR (auto-detect Vietnamese, English, Chinese, Japanese, Korean, French, German, Thai, and mixed scripts). Extract EVERY visible text line, table cell, URL, email, phone, bank account, tax ID, currency amount, SKU/barcode, store code, date, and UI label in natural reading order.\n' +
     'Output ONLY JSON array: [{"t":"exact text","b":[ymin,xmin,ymax,xmax]}]\n' +
     'Rules:\n' +
-    '- "t": 100% accurate Vietnamese diacritics, numbers, and punctuation. Keep URLs, emails (no spaces around @ or dots), and phone numbers intact. Skip masked password dots (••••••).\n' +
+    '- "t": 100% verbatim characters in original language/script (exact Vietnamese diacritics, CJK/Kana/Hangul glyphs, numbers, symbols, punctuation). Keep URLs, emails (zero spaces around @ or dots), phone numbers, and codes intact. Never translate. Skip masked password dots (••••••).\n' +
     '- "b": tight integer bbox [ymin,xmin,ymax,xmax] in 0..1000.\n' +
-    '- Split distinct table columns/buttons into separate items.\n' +
+    '- Split distinct table columns, badges, or buttons into separate items.\n' +
     '- Return [] if no text.';
+
+  const liveTextResponseSchema = {
+    type: 'ARRAY',
+    items: {
+      type: 'OBJECT',
+      properties: {
+        t: { type: 'STRING' },
+        b: { type: 'ARRAY', items: { type: 'INTEGER' } },
+      },
+      required: ['t', 'b'],
+    },
+  };
 
   for (const keyObj of visionKeys.slice(0, 2)) {
     if (signal?.aborted) return null;
@@ -2286,9 +2298,11 @@ export const extractLiveTextBlocksWithGeminiFailover = async (
                     },
                   ],
                   generationConfig: buildGeminiGenerationConfig(model, {
-                    temperature: 0.05,
+                    temperature: 0.0,
                     maxOutputTokens: 8192,
                     responseMimeType: 'application/json',
+                    responseSchema: liveTextResponseSchema,
+                    thinkingLevel: 'minimal',
                   }),
                 }),
                 signal: reqController.signal,

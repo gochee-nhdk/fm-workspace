@@ -37,7 +37,7 @@ export const fileToDataUrl = (file: File | Blob): Promise<string> => {
   });
 };
 
-const HD_ORIGINAL_PASSTHROUGH_BYTES = 2.5 * 1024 * 1024; // 2.5 MB lossless fast-path for PNG/WebP
+const HD_ORIGINAL_PASSTHROUGH_BYTES = 5 * 1024 * 1024; // 5 MB lossless fast-path for FullHD/2K PNG/WebP
 
 /**
  * Estimate decoded byte size from a base64 data URL accurately regardless of MIME header length.
@@ -51,12 +51,12 @@ const estimateDataUrlBytes = (dataUrl: string, fallbackBytes: number): number =>
 };
 
 /**
- * Encode a canvas at HD sharpness: prefers WebP (crisp UI text without JPEG 4:2:0 chroma blur)
- * and falls back cleanly to high-quality JPEG if WebP encoding is unsupported.
+ * Encode a canvas at FullHD+ sharpness: prefers high-quality WebP (crisp UI text without JPEG 4:2:0 chroma blur)
+ * and falls back cleanly to near-lossless JPEG if WebP encoding is unsupported.
  */
 const encodeCanvasHD = (
   canvas: HTMLCanvasElement,
-  quality = 0.92
+  quality = 0.95
 ): { dataUrl: string; ext: 'webp' | 'jpg' } => {
   try {
     const webp = canvas.toDataURL('image/webp', quality);
@@ -67,22 +67,22 @@ const encodeCanvasHD = (
     // Fall through to JPEG
   }
   return {
-    dataUrl: canvas.toDataURL('image/jpeg', Math.min(0.95, quality + 0.02)),
+    dataUrl: canvas.toDataURL('image/jpeg', Math.min(0.96, quality + 0.01)),
     ext: 'jpg',
   };
 };
 
 /**
- * Process an image file or blob for Note attachment while preserving HD sharpness.
- * - Keeps original PNG/WebP lossless when already <= maxWidth x maxHeight and <= 2.5 MB.
- * - Uses off-thread createImageBitmap + HD WebP encoding for oversized/heavy images.
+ * Process an image file or blob for Note attachment while preserving FullHD+ sharpness.
+ * - Keeps original PNG/WebP 100% lossless when <= maxWidth x maxHeight and <= 5 MB.
+ * - Uses off-thread createImageBitmap + WebP 0.95 encoding for oversized/heavy images.
  * - Always resolves to a permanent data:image/...;base64 string (strictly NO blob: URLs).
  */
 export const compressImageFile = async (
   file: File | Blob,
   maxWidth = 2560,
   maxHeight = 2560,
-  quality = 0.92
+  quality = 0.95
 ): Promise<{ dataUrl: string; size: number }> => {
   const isLosslessOrSharpType = file.type === 'image/png' || file.type === 'image/webp';
 
@@ -265,8 +265,8 @@ export const captureScreenViaMedia = async (): Promise<ProcessedImage | null> =>
     video.srcObject = null;
     stream = null;
 
-    // Convert to HD WebP (crisp UI text without JPEG 4:2:0 blur; falls back to JPEG 95%)
-    const { dataUrl, ext } = encodeCanvasHD(canvas, 0.94);
+    // Convert to FullHD+ WebP (crisp UI text without JPEG 4:2:0 blur; falls back to JPEG 96%)
+    const { dataUrl, ext } = encodeCanvasHD(canvas, 0.95);
     const estimatedSize = estimateDataUrlBytes(dataUrl, width * height);
 
     const now = new Date();
@@ -339,7 +339,7 @@ export const captureScreenSnapshot = async (): Promise<string | null> => {
     video.srcObject = null;
     stream = null;
 
-    return encodeCanvasHD(canvas, 0.94).dataUrl;
+    return encodeCanvasHD(canvas, 0.95).dataUrl;
   } catch (err: any) {
     if (stream) stream.getTracks().forEach((t) => t.stop());
     if (err.name === 'NotAllowedError' || err.message?.includes('Permission denied')) {
