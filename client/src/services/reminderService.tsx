@@ -1,8 +1,4 @@
-import {
-  getCachedLocalSecret,
-  setCachedLocalSecret,
-  removeCachedLocalSecret,
-} from './localSecretVault';
+import React from 'react';
 import axios, { AxiosError } from 'axios';
 import { noteService } from './noteService';
 import { QuickNoteItem, TaskReminder, EmailProviderType } from '@/types/workspace';
@@ -78,9 +74,9 @@ interface StoredSmtpConfig {
 
 function getLocalSmtp(): StoredSmtpConfig | null {
   try {
-    const unsealed = getCachedLocalSecret(LOCAL_SMTP_KEY);
-    if (!unsealed) return null;
-    return JSON.parse(unsealed);
+    const raw = localStorage.getItem(LOCAL_SMTP_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw);
   } catch (_) {
     return null;
   }
@@ -88,12 +84,14 @@ function getLocalSmtp(): StoredSmtpConfig | null {
 
 function saveLocalSmtp(config: StoredSmtpConfig): void {
   try {
-    void setCachedLocalSecret(LOCAL_SMTP_KEY, JSON.stringify(config));
+    localStorage.setItem(LOCAL_SMTP_KEY, JSON.stringify(config));
   } catch (_) {}
 }
 
 function removeLocalSmtp(): void {
-  removeCachedLocalSecret(LOCAL_SMTP_KEY);
+  try {
+    localStorage.removeItem(LOCAL_SMTP_KEY);
+  } catch (_) {}
 }
 
 function stripHtmlToText(html?: string | null): string {
@@ -517,6 +515,7 @@ class ReminderService {
     content?: string;
     noteTitle?: string;
     taskText?: string;
+    dueAt?: string;
   }): Promise<{ success: boolean; message?: string; configured?: boolean }> {
     const local = getLocalSmtp();
     if (!local || !local.user || !local.pass) {
@@ -728,6 +727,7 @@ class ReminderService {
         subject: `${titlePrefix}${note.title || 'Ghi chú công việc'}`,
         content: plainContent ? plainContent.slice(0, 500) : 'Đã đến thời gian nhắc nhở công việc bạn đã hẹn.',
         noteTitle: note.title || 'Ghi chú công việc',
+        dueAt: note.reminderAt,
       }).then((res) => {
         if (res.success) {
           toast.success(`📧 Đã gửi email nhắc việc tới ${targetEmail}`, { id: `email-sent-${note.id}` });
@@ -812,6 +812,7 @@ class ReminderService {
         content: `Mục việc: "${task.taskText}" trong ghi chú "${note.title || 'Ghi chú công việc'}" đã đến hạn hoàn thành.`,
         noteTitle: note.title || 'Ghi chú công việc',
         taskText: task.taskText,
+        dueAt: task.reminderAt,
       }).then((res) => {
         if (res.success) {
           toast.success(`📧 Đã gửi email nhắc việc tới ${targetEmail}`, { id: `email-sent-task-${task.id}` });

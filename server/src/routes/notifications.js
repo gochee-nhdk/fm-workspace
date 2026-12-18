@@ -51,6 +51,7 @@ const sendEmailSchema = z.object({
   content: z.string().max(50000).optional(),
   noteTitle: z.string().max(500).optional(),
   taskText: z.string().max(5000).optional(),
+  dueAt: z.string().max(100).optional(),
   smtpConfig: z
     .object({
       user: noHeaderInjectionString(254, 'Email SMTP').pipe(z.string().trim().email()),
@@ -303,6 +304,8 @@ async function verifySmtpConnection(host, primaryPort, user, pass, resolvedAddre
 
 function formatEditorialDate(date = new Date()) {
   try {
+    const d = date instanceof Date ? date : new Date(date);
+    if (Number.isNaN(d.getTime())) throw new Error('Invalid date');
     const parts = new Intl.DateTimeFormat('vi-VN', {
       timeZone: 'Asia/Ho_Chi_Minh',
       day: '2-digit',
@@ -311,236 +314,520 @@ function formatEditorialDate(date = new Date()) {
       hour: '2-digit',
       minute: '2-digit',
       hour12: false,
-    }).formatToParts(date);
+    }).formatToParts(d);
     const get = (t) => parts.find((p) => p.type === t)?.value || '';
     return {
-      shortHeader: `${get('day')}/${get('month')} • ${get('hour')}:${get('minute')}`,
+      shortHeader: `${get('hour')}:${get('minute')} · ${get('day')}/${get('month')}/${get('year')}`,
       fullDate: `${get('hour')}:${get('minute')}, ${get('day')}/${get('month')}/${get('year')}`,
     };
   } catch (_) {
-    const iso = date.toISOString().slice(0, 16).replace('T', ' ');
+    const iso = new Date().toISOString().slice(0, 16).replace('T', ' ');
     return { shortHeader: iso, fullDate: iso };
   }
 }
 
-function buildReminderEmailHtml({ content = '', taskText = '', noteTitle = '', subject = '' }) {
-  const safeContent = escapeHtml(content || '').replace(/\r?\n/g, '<br />');
+function formatAppleBodyParagraphs(rawText, fontStack) {
+  const normalized = String(rawText || '').trim();
+  if (!normalized) return '';
+  const blocks = normalized
+    .split(/\r?\n+/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (blocks.length === 0) return '';
+  return blocks
+    .map((line, idx) => {
+      const isGreeting = idx === 0 && /^(chào|kính chào|xin chào|thân gửi)/i.test(line) && line.length <= 60;
+      const isLast = idx === blocks.length - 1;
+      const mb = isLast ? '0' : isGreeting ? '8px' : '11px';
+      const weight = isGreeting ? '500' : '400';
+      const color = isGreeting ? '#1D1D1F' : '#3A3A3C';
+      const cls = isGreeting ? 'lg-primary' : 'lg-body';
+      return `<p class="${cls}" style="margin:0 0 ${mb} 0;font-family:${fontStack};font-size:15px;font-weight:${weight};line-height:24px;letter-spacing:-0.008em;color:${color};">${escapeHtml(line)}</p>`;
+    })
+    .join('\n');
+}
+
+function buildSpecRow({ label, valueHtml, isLast = false, fontText }) {
+  const borderStyle = isLast ? '' : 'border-bottom:1px solid rgba(0,0,0,0.055);';
+  const borderClass = isLast ? '' : 'lg-sep';
+  return `
+                <tr>
+                  <td class="${borderClass}" style="padding:11px 18px;${borderStyle}">
+                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                      <tr>
+                        <td class="lg-row-l lg-secondary" valign="top" style="font-family:${fontText};font-size:13.5px;font-weight:400;line-height:19px;letter-spacing:-0.006em;color:#6E6E73;padding-right:12px;white-space:nowrap;">
+                          ${label}
+                        </td>
+                        <td class="lg-row-v lg-primary" align="right" valign="top" style="font-family:${fontText};font-size:13.5px;font-weight:500;line-height:19px;letter-spacing:-0.006em;color:#1D1D1F;word-break:break-word;">
+                          ${valueHtml}
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>`;
+}
+
+function buildReminderEmailHtml({
+  content = '',
+  taskText = '',
+  noteTitle = '',
+  subject = '',
+  to = '',
+  smtpHost = '',
+  smtpPort = '',
+  dueAt = '',
+} = {}) {
+  const FONT_DISPLAY =
+    "'SF Pro Display',-apple-system,BlinkMacSystemFont,'SF Pro Text',system-ui,sans-serif";
+  const FONT_TEXT =
+    "'SF Pro Text',-apple-system,BlinkMacSystemFont,system-ui,sans-serif";
+  const FONT_MONO =
+    "'SF Mono',ui-monospace,SFMono-Regular,Menlo,monospace";
+
+  const workspaceUrl = 'https://fm-workspace.vercel.app';
+  const logoUrl = `${workspaceUrl}/logo.png`;
+  const fontBase = `${workspaceUrl}/fonts`;
+
   const safeTaskText = escapeHtml(taskText || '').replace(/\r?\n/g, '<br />');
   const safeNoteTitle = escapeHtml(noteTitle || '');
+  const safeTo = escapeHtml(to || '');
+  const safeSmtpHost = escapeHtml(smtpHost || 'smtp.gmail.com');
+  const safePortNum = smtpPort ? Number(smtpPort) : 465;
+  const safeSmtpSecurity = escapeHtml(
+    `Cổng ${safePortNum} · ${safePortNum === 465 ? 'SSL/TLS' : 'STARTTLS'}`
+  );
   const rawMeta = `${subject || ''} ${noteTitle || ''}`.toLowerCase();
 
   const isOverdue = /quá hạn|overdue/i.test(rawMeta);
-  const isTestEmail = /kiểm tra|kết nối|test/i.test(rawMeta);
+  const isTestEmail = !isOverdue && /kiểm tra|kết nối|test|smtp/i.test(rawMeta);
 
-  const statusBadge = isOverdue
+  // Restrained Apple Semantic Tokens (WCAG 2.1 AA)
+  const tone = isOverdue
     ? {
-        text: 'NHẮC VIỆC QUÁ HẠN',
-        dot: '#FF3B30',
-        fg: '#C81E1E',
-        bg: '#FEF2F2',
-        border: '#FECACA',
-        stateLabel: 'Cần xử lý ngay',
-        stateColor: '#C81E1E',
+        eyebrow: 'Nhắc việc quá hạn',
+        pillText: 'Quá hạn',
+        dotColor: '#FF3B30',
+        semanticColor: '#C9182B',
+        semanticClass: 'lg-red',
+        statusDetail: 'Đã quá mốc thời gian hẹn',
+        taskLabel: 'Đầu việc cần xử lý ngay',
+        ctaLabel: 'Xử lý trên Workspace',
+        ctaBg: '#C9182B',
+        ctaGrad: 'linear-gradient(180deg, rgba(255, 59, 48, 0.92) 0%, rgba(201, 24, 43, 0.98) 100%)',
+        ctaShadow: '0 6px 18px -4px rgba(201, 24, 43, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.32)',
       }
     : isTestEmail
     ? {
-        text: 'XÁC NHẬN KẾT NỐI SMTP',
-        dot: '#34C759',
-        fg: '#15803D',
-        bg: '#F0FDF4',
-        border: '#BBF7D0',
-        stateLabel: 'Kết nối ổn định',
-        stateColor: '#15803D',
+        eyebrow: 'Xác nhận kết nối SMTP',
+        pillText: 'Đã kết nối',
+        dotColor: '#34C759',
+        semanticColor: '#1D7A3F',
+        semanticClass: 'lg-green',
+        statusDetail: 'Sẵn sàng · Mã hóa TLS 1.2+',
+        taskLabel: '',
+        ctaLabel: 'Mở FM Workspace',
+        ctaBg: '#0071E3',
+        ctaGrad: 'linear-gradient(180deg, rgba(16, 132, 255, 0.94) 0%, rgba(0, 113, 227, 0.98) 100%)',
+        ctaShadow: '0 6px 18px -4px rgba(0, 113, 227, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.36)',
       }
     : {
-        text: 'LỊCH NHẮC THU MUA',
-        dot: '#0071E3',
-        fg: '#0066CC',
-        bg: '#EFF6FF',
-        border: '#BFDBFE',
-        stateLabel: 'Đến giờ thực hiện',
-        stateColor: '#0066CC',
+        eyebrow: 'Lịch nhắc thu mua',
+        pillText: 'Đến giờ hẹn',
+        dotColor: '#FF9500',
+        semanticColor: '#B25000',
+        semanticClass: 'lg-orange',
+        statusDetail: 'Nhắc tự động từ FM Workspace',
+        taskLabel: 'Đầu việc cần thực hiện',
+        ctaLabel: 'Xem trên Workspace',
+        ctaBg: '#0071E3',
+        ctaGrad: 'linear-gradient(180deg, rgba(16, 132, 255, 0.94) 0%, rgba(0, 113, 227, 0.98) 100%)',
+        ctaShadow: '0 6px 18px -4px rgba(0, 113, 227, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.36)',
       };
 
   const heroTitle =
     safeNoteTitle ||
     (safeTaskText ? safeTaskText.slice(0, 120) : 'Thông báo công việc');
 
-  const showLinkedNoteMeta = Boolean(safeNoteTitle && safeTaskText);
-
+  const bodyHtml = formatAppleBodyParagraphs(content, FONT_TEXT);
   const preheaderText = escapeHtml(
-    (taskText || content || noteTitle || 'Thông báo từ Trợ Lý Thu Mua • Farmers Market Vietnam').slice(0, 140)
+    (taskText || content || noteTitle || 'Thông báo từ Trợ Lý Thu Mua • Farmers Market').slice(0, 150)
   );
-  const { shortHeader, fullDate } = formatEditorialDate();
-  const safeShortHeader = escapeHtml(shortHeader);
-  const safeFullDate = escapeHtml(fullDate);
-  const workspaceUrl = 'https://fm-workspace.vercel.app';
-  const logoUrl = `${workspaceUrl}/logo.png`;
-  const appleFont =
-    "-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+  const nowFmt = formatEditorialDate();
+  const dueFmt = dueAt ? formatEditorialDate(dueAt) : null;
+  const safeShortHeader = escapeHtml(nowFmt.shortHeader);
+  const safeFullDate = escapeHtml(nowFmt.fullDate);
+  const safeTimeValue = escapeHtml(dueFmt ? dueFmt.fullDate : nowFmt.fullDate);
 
-  const politeIntro = isOverdue
-    ? 'Xin chào, hệ thống ghi nhận đầu việc dưới đây đã quá thời gian dự kiến. Vui lòng kiểm tra và cập nhật tiến độ trên FM Workspace.'
-    : isTestEmail
-    ? 'Xin chào, cấu hình gửi email tự động (Gmail SMTP) của bạn đã hoạt động ổn định và sẵn sàng gửi thông báo nhắc việc.'
-    : 'Xin chào, đã đến thời gian nhắc nhở cho công việc bạn đã hẹn. Dưới đây là thông tin chi tiết để bạn tiện theo dõi và xử lý.';
+  // Build Precision Specification Rows
+  const rows = [];
+  if (isTestEmail) {
+    rows.push({
+      label: 'Trạng thái',
+      valueHtml: `<span class="${tone.semanticClass}" style="color:${tone.semanticColor};font-weight:600;">${tone.statusDetail}</span>`,
+    });
+    rows.push({
+      label: 'Máy chủ',
+      valueHtml: `<span style="font-family:${FONT_MONO};font-size:13px;">${safeSmtpHost}</span>`,
+    });
+    rows.push({
+      label: 'Bảo mật',
+      valueHtml: safeSmtpSecurity,
+    });
+    if (safeTo) {
+      rows.push({
+        label: 'Hộp thư nhận',
+        valueHtml: safeTo,
+      });
+    }
+    rows.push({
+      label: 'Thời gian',
+      valueHtml: `${safeFullDate} (GMT+7)`,
+    });
+  } else {
+    rows.push({
+      label: 'Trạng thái',
+      valueHtml: `<span class="${tone.semanticClass}" style="color:${tone.semanticColor};font-weight:600;">${tone.statusDetail}</span>`,
+    });
+    rows.push({
+      label: dueFmt ? 'Thời điểm hẹn' : 'Thời gian',
+      valueHtml: `${safeTimeValue} (GMT+7)`,
+    });
+    if (safeNoteTitle && safeTaskText) {
+      rows.push({
+        label: 'Ghi chú',
+        valueHtml: safeNoteTitle,
+      });
+    }
+    if (safeTo) {
+      rows.push({
+        label: 'Hộp thư nhận',
+        valueHtml: safeTo,
+      });
+    }
+  }
+
+  const specRowsHtml = rows
+    .map((r, idx) =>
+      buildSpecRow({
+        label: r.label,
+        valueHtml: r.valueHtml,
+        isLast: idx === rows.length - 1,
+        fontText: FONT_TEXT,
+      })
+    )
+    .join('');
+
+  const focusCardHtml = safeTaskText
+    ? `
+              <!-- Serene Focus Card -->
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="lg-well" style="margin:0 0 14px 0;background-color:#F7F8FB;border:1px solid rgba(0,0,0,0.06);border-radius:16px;">
+                <tr>
+                  <td style="padding:16px 18px;">
+                    <div class="${tone.semanticClass}" style="font-family:${FONT_TEXT};font-size:12px;font-weight:600;line-height:16px;letter-spacing:-0.004em;color:${tone.semanticColor};margin-bottom:6px;">
+                      ${tone.taskLabel}
+                    </div>
+                    <div class="lg-primary" style="font-family:${FONT_DISPLAY};font-size:15.5px;font-weight:600;line-height:22px;letter-spacing:-0.014em;color:#1D1D1F;">
+                      ${safeTaskText}
+                    </div>
+                  </td>
+                </tr>
+              </table>`
+    : '';
 
   return `<!doctype html>
-<html lang="vi">
+<html lang="vi" xmlns="http://www.w3.org/1999/xhtml">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <meta name="color-scheme" content="light" />
-  <meta name="supported-color-schemes" content="light" />
+  <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+  <meta name="x-apple-disable-message-reformatting" />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="supported-color-schemes" content="light dark" />
   <title>${heroTitle}</title>
+  <style type="text/css">
+    @font-face {
+      font-family: 'SF Pro Display';
+      src: url('${fontBase}/SF-Pro-Display-Semibold.otf') format('opentype');
+      font-weight: 600;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'SF Pro Display';
+      src: url('${fontBase}/SF-Pro-Display-Bold.otf') format('opentype');
+      font-weight: 700;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'SF Pro Text';
+      src: url('${fontBase}/SF-Pro-Text-Regular.otf') format('opentype');
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'SF Pro Text';
+      src: url('${fontBase}/SF-Pro-Text-Medium.otf') format('opentype');
+      font-weight: 500;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'SF Pro Text';
+      src: url('${fontBase}/SF-Pro-Text-Semibold.otf') format('opentype');
+      font-weight: 600;
+      font-style: normal;
+      font-display: swap;
+    }
+    :root {
+      color-scheme: light dark;
+      supported-color-schemes: light dark;
+    }
+    body, table, td, p, a, div, span, h1 {
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      text-rendering: optimizeLegibility;
+    }
+    /* Whisper-Quiet Platinum-Ice Ambient Canvas */
+    .lg-canvas {
+      background-color: #EEF1F6;
+      background-image:
+        radial-gradient(ellipse 70% 42% at 18% 0%, rgba(190, 214, 252, 0.45) 0%, rgba(190, 214, 252, 0) 70%),
+        radial-gradient(ellipse 58% 36% at 86% 6%, rgba(255, 236, 192, 0.30) 0%, rgba(255, 236, 192, 0) 68%),
+        linear-gradient(180deg, #EDF1F7 0%, #F4F5F8 100%);
+    }
+    /* Unified Sculptural Apple Liquid Glass Monolith */
+    .lg-monolith {
+      background-color: #FFFFFF;
+      background-color: rgba(255, 255, 255, 0.82);
+      -webkit-backdrop-filter: blur(32px) saturate(185%);
+      backdrop-filter: blur(32px) saturate(185%);
+      border: 1px solid rgba(255, 255, 255, 0.92);
+      box-shadow:
+        inset 0 1px 0 0 rgba(255, 255, 255, 1),
+        inset 0 -1px 0 0 rgba(15, 23, 42, 0.04),
+        0 0 0 1px rgba(15, 23, 42, 0.055),
+        0 22px 48px -18px rgba(15, 23, 42, 0.12),
+        0 4px 12px -2px rgba(15, 23, 42, 0.04);
+    }
+    /* Optical Refraction Top Bar */
+    .lg-header-strip {
+      background-color: #FAFBFD;
+      background-image: linear-gradient(135deg, rgba(255, 255, 255, 0.78) 0%, rgba(236, 243, 255, 0.48) 55%, rgba(255, 250, 236, 0.38) 100%);
+      border-bottom: 1px solid rgba(0, 0, 0, 0.055);
+    }
+    /* Minimal Frosted Status Capsule */
+    .lg-status-pill {
+      background-color: #FFFFFF;
+      background-color: rgba(255, 255, 255, 0.86);
+      border: 1px solid rgba(0, 0, 0, 0.075);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 1), 0 1px 3px rgba(0, 0, 0, 0.04);
+    }
+    /* Concentric Frosted Detail Sheet */
+    .lg-well {
+      background-color: #F6F7FA;
+      background-color: rgba(245, 246, 250, 0.78);
+      border: 1px solid rgba(0, 0, 0, 0.055);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95);
+    }
+    /* Refined Liquid Glass Pill CTA */
+    .lg-cta {
+      border: 1px solid rgba(255, 255, 255, 0.28);
+    }
+    .lg-cta:hover {
+      opacity: 0.92;
+    }
+    @media only screen and (max-width: 600px) {
+      .lg-outer {
+        padding: 18px 12px 32px 12px !important;
+      }
+      .lg-h-pad {
+        padding: 15px 20px !important;
+      }
+      .lg-b-pad {
+        padding: 24px 20px 22px 20px !important;
+      }
+      .lg-title {
+        font-size: 21px !important;
+        line-height: 28px !important;
+      }
+      .lg-row-l, .lg-row-v {
+        display: block !important;
+        width: 100% !important;
+        text-align: left !important;
+        padding-right: 0 !important;
+      }
+      .lg-row-v {
+        margin-top: 2px !important;
+      }
+      .lg-act-l, .lg-act-r {
+        display: block !important;
+        width: 100% !important;
+        text-align: left !important;
+        padding-left: 0 !important;
+      }
+      .lg-act-r {
+        padding-top: 12px !important;
+      }
+      .lg-cta {
+        display: block !important;
+        text-align: center !important;
+      }
+    }
+    @media (prefers-color-scheme: dark) {
+      .lg-canvas {
+        background-color: #07090E !important;
+        background-image:
+          radial-gradient(ellipse 68% 40% at 18% 0%, rgba(10, 132, 255, 0.18) 0%, rgba(10, 132, 255, 0) 70%),
+          radial-gradient(ellipse 55% 34% at 85% 8%, rgba(255, 214, 10, 0.08) 0%, rgba(255, 214, 10, 0) 68%),
+          linear-gradient(180deg, #07090F 0%, #0B0E16 100%) !important;
+      }
+      .lg-monolith {
+        background-color: #16181F !important;
+        background-color: rgba(26, 29, 38, 0.84) !important;
+        border-color: rgba(255, 255, 255, 0.12) !important;
+        box-shadow:
+          inset 0 1px 0 0 rgba(255, 255, 255, 0.16),
+          0 0 0 1px rgba(255, 255, 255, 0.06),
+          0 28px 60px -16px rgba(0, 0, 0, 0.65) !important;
+      }
+      .lg-header-strip {
+        background-color: #1B1E27 !important;
+        background-image: linear-gradient(135deg, rgba(255, 255, 255, 0.05) 0%, rgba(10, 132, 255, 0.06) 55%, rgba(255, 255, 255, 0.02) 100%) !important;
+        border-bottom-color: rgba(255, 255, 255, 0.08) !important;
+      }
+      .lg-status-pill {
+        background-color: rgba(255, 255, 255, 0.08) !important;
+        border-color: rgba(255, 255, 255, 0.12) !important;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14) !important;
+      }
+      .lg-well {
+        background-color: #1E212B !important;
+        background-color: rgba(255, 255, 255, 0.05) !important;
+        border-color: rgba(255, 255, 255, 0.08) !important;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
+      }
+      .lg-primary { color: #F5F5F7 !important; }
+      .lg-body { color: #D1D1D6 !important; }
+      .lg-secondary { color: #98989D !important; }
+      .lg-tertiary { color: #6E6E73 !important; }
+      .lg-sep { border-bottom-color: rgba(255, 255, 255, 0.08) !important; }
+      .lg-green { color: #30D158 !important; }
+      .lg-orange { color: #FF9F0A !important; }
+      .lg-red { color: #FF453A !important; }
+    }
+  </style>
 </head>
-<body style="margin:0;padding:0;background-color:#EEF2F7;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;">
-  <div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;font-size:1px;line-height:1px;color:#EEF2F7;">
-    ${preheaderText}
+<body class="lg-canvas" style="margin:0;padding:0;background-color:#EEF1F6;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;">
+  <div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;font-size:1px;line-height:1px;color:#EEF1F6;">
+    ${preheaderText}&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;
   </div>
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#EEF2F7;background-image:linear-gradient(180deg,#EEF2F7 0%,#E6ECF5 100%);width:100%;margin:0;padding:0;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="lg-canvas" style="background-color:#EEF1F6;width:100%;margin:0;padding:0;">
     <tr>
-      <td align="center" style="padding:36px 16px 44px 16px;">
-        <!-- Apple Liquid Glass 2027 Main Card -->
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:580px;width:100%;background-color:#FFFFFF;border-radius:28px;border:1px solid #FFFFFF;box-shadow:0 24px 60px rgba(15,23,42,0.10),0 4px 16px rgba(15,23,42,0.04);overflow:hidden;">
-          <!-- Liquid Glass Deep Navy Header -->
+      <td align="center" class="lg-outer" style="padding:40px 16px 48px 16px;">
+
+        <!-- Unified Sculptural Apple Liquid Glass Monolith -->
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="lg-monolith" style="max-width:560px;width:100%;background-color:#FFFFFF;border-radius:26px;border:1px solid #E2E6EE;overflow:hidden;">
+
+          <!-- Top Optical Refraction Header Strip -->
           <tr>
-            <td style="background-color:#0F172A;background-image:linear-gradient(135deg,#0F172A 0%,#162A54 58%,#102042 100%);padding:22px 28px;border-bottom:1px solid rgba(255,255,255,0.12);">
+            <td class="lg-header-strip lg-h-pad" style="padding:16px 28px;background-color:#FAFBFD;border-bottom:1px solid rgba(0,0,0,0.055);">
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
                 <tr>
                   <td valign="middle" style="padding:0;">
                     <table role="presentation" cellpadding="0" cellspacing="0" border="0">
                       <tr>
-                        <td valign="middle" style="padding-right:13px;">
-                          <img src="${logoUrl}" width="42" height="42" alt="Farmers Market" style="display:block;width:42px;height:42px;border-radius:12px;border:1px solid rgba(255,212,0,0.55);object-fit:cover;background-color:#FFD400;" />
+                        <td valign="middle" style="padding-right:10px;">
+                          <img src="${logoUrl}" width="28" height="28" alt="Farmers Market" style="display:block;width:28px;height:28px;border-radius:7px;object-fit:cover;background-color:#FFD400;border:1px solid rgba(0,0,0,0.06);" />
                         </td>
                         <td valign="middle">
-                          <div style="font-family:${appleFont};font-size:16px;font-weight:700;letter-spacing:-0.015em;color:#FFFFFF;line-height:1.2;">
+                          <span class="lg-primary" style="font-family:${FONT_DISPLAY};font-size:14px;font-weight:600;letter-spacing:-0.014em;color:#1D1D1F;line-height:18px;">
                             Farmers Market
-                          </div>
-                          <div style="font-family:${appleFont};font-size:10.5px;font-weight:600;letter-spacing:0.11em;color:#FFD400;text-transform:uppercase;margin-top:3px;">
-                            FM Workspace &bull; Trợ Lý Thu Mua
-                          </div>
+                          </span>
+                          <span class="lg-tertiary" style="font-family:${FONT_TEXT};font-size:13px;color:#AEAEB2;padding:0 5px;">&middot;</span>
+                          <span class="lg-secondary" style="font-family:${FONT_TEXT};font-size:13px;font-weight:400;color:#6E6E73;line-height:18px;">
+                            FM Workspace
+                          </span>
                         </td>
                       </tr>
                     </table>
                   </td>
-                  <td align="right" valign="middle" style="padding-left:12px;">
-                    <span style="display:inline-block;padding:6px 12px;border-radius:999px;background-color:rgba(255,255,255,0.12);border:1px solid rgba(255,255,255,0.20);font-family:${appleFont};font-size:11.5px;font-weight:600;color:#E2E8F0;white-space:nowrap;">
+                  <td align="right" valign="middle" style="padding-left:10px;">
+                    <span class="lg-status-pill lg-primary" style="display:inline-block;padding:4px 11px;border-radius:999px;background-color:#FFFFFF;border:1px solid rgba(0,0,0,0.075);font-family:${FONT_TEXT};font-size:12px;font-weight:500;line-height:16px;color:#1D1D1F;white-space:nowrap;">
+                      <span style="color:${tone.dotColor};font-size:9px;vertical-align:middle;">&#9679;</span>&nbsp;&nbsp;${tone.pillText}
+                    </span>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Editorial Content Body -->
+          <tr>
+            <td class="lg-b-pad" style="padding:32px 32px 28px 32px;">
+
+              <!-- Subtle Semantic Eyebrow -->
+              <div class="${tone.semanticClass}" style="font-family:${FONT_TEXT};font-size:12px;font-weight:600;line-height:16px;letter-spacing:-0.004em;color:${tone.semanticColor};margin:0 0 6px 0;">
+                ${tone.eyebrow}
+              </div>
+
+              <!-- Refined SF Pro Display Semibold Headline -->
+              <h1 class="lg-title lg-primary" style="margin:0 0 16px 0;font-family:${FONT_DISPLAY};font-size:24px;font-weight:600;line-height:31px;letter-spacing:-0.024em;color:#1D1D1F;">
+                ${heroTitle}
+              </h1>
+
+              ${
+                bodyHtml
+                  ? `<!-- Airy SF Pro Text Body -->
+              <div style="margin:0 0 24px 0;">
+                ${bodyHtml}
+              </div>`
+                  : ''
+              }
+
+              ${focusCardHtml}
+
+              <!-- Precision Frosted Specification Table -->
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="lg-well" style="margin:0 0 26px 0;background-color:#F6F7FA;border:1px solid rgba(0,0,0,0.055);border-radius:16px;">
+                ${specRowsHtml}
+              </table>
+
+              <!-- Understated Action Dock -->
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td class="lg-act-l" valign="middle">
+                    <a href="${workspaceUrl}" target="_blank" rel="noopener noreferrer" class="lg-cta" style="display:inline-block;padding:10px 22px;border-radius:999px;background-color:${tone.ctaBg};background-image:${tone.ctaGrad};box-shadow:${tone.ctaShadow};color:#FFFFFF;font-family:${FONT_TEXT};font-size:14px;font-weight:500;line-height:20px;letter-spacing:-0.01em;text-decoration:none;">
+                      ${tone.ctaLabel}&nbsp;&nbsp;&rarr;
+                    </a>
+                  </td>
+                  <td class="lg-act-r" align="right" valign="middle" style="padding-left:12px;">
+                    <span class="lg-tertiary" style="font-family:${FONT_TEXT};font-size:12px;font-weight:400;line-height:16px;color:#86868B;white-space:nowrap;">
                       ${safeShortHeader}
                     </span>
                   </td>
                 </tr>
               </table>
+
             </td>
           </tr>
+        </table>
 
-          <!-- Main Content Surface -->
+        <!-- Whisper-Quiet Footer -->
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;width:100%;margin-top:18px;">
           <tr>
-            <td style="padding:28px 28px 26px 28px;background-color:#FFFFFF;">
-              <!-- Status Pill -->
-              <div style="margin:0 0 14px 0;">
-                <span style="display:inline-block;padding:5px 12px;border-radius:999px;background-color:${statusBadge.bg};border:1px solid ${statusBadge.border};font-family:${appleFont};font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:${statusBadge.fg};">
-                  <span style="color:${statusBadge.dot};font-size:10px;vertical-align:middle;">&#9679;</span>&nbsp; ${statusBadge.text}
-                </span>
+            <td align="center" style="padding:0 16px;">
+              <div class="lg-tertiary" style="font-family:${FONT_TEXT};font-size:11.5px;font-weight:400;line-height:18px;color:#86868B;">
+                Farmers Market Vietnam &middot; Hệ thống nội bộ Trợ Lý Thu Mua
               </div>
-
-              <!-- Hero Title -->
-              <h1 style="margin:0 0 10px 0;font-family:${appleFont};font-size:24px;font-weight:700;line-height:1.25;letter-spacing:-0.025em;color:#0F172A;">
-                ${heroTitle}
-              </h1>
-
-              <!-- Polite Intro -->
-              <p style="margin:0 0 20px 0;font-family:${appleFont};font-size:14.5px;line-height:1.65;color:#475569;">
-                ${politeIntro}
-              </p>
-
-              <!-- Smart Info Bento Grid (2 columns) -->
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 18px 0;">
-                <tr>
-                  <td width="50%" valign="top" style="padding-right:6px;">
-                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#F8FAFC;border:1px solid #E2E8F0;border-radius:16px;">
-                      <tr>
-                        <td style="padding:12px 14px;">
-                          <div style="font-family:${appleFont};font-size:10.5px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:#64748B;margin-bottom:4px;">
-                            Thời gian nhắc
-                          </div>
-                          <div style="font-family:${appleFont};font-size:13.5px;font-weight:600;color:#0F172A;">
-                            ${safeFullDate}
-                          </div>
-                        </td>
-                      </tr>
-                    </table>
-                  </td>
-                  <td width="50%" valign="top" style="padding-left:6px;">
-                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#F8FAFC;border:1px solid #E2E8F0;border-radius:16px;">
-                      <tr>
-                        <td style="padding:12px 14px;">
-                          <div style="font-family:${appleFont};font-size:10.5px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:#64748B;margin-bottom:4px;">
-                            Trạng thái
-                          </div>
-                          <div style="font-family:${appleFont};font-size:13.5px;font-weight:600;color:${statusBadge.stateColor};">
-                            ${statusBadge.stateLabel}
-                          </div>
-                        </td>
-                      </tr>
-                    </table>
-                  </td>
-                </tr>
-              </table>
-
-              <!-- Task / Note Detail Glass Card -->
-              ${(safeTaskText || safeContent) ? `
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 20px 0;background-color:#F8FAFC;background-image:linear-gradient(180deg,#F8FAFC 0%,#F1F5F9 100%);border-radius:18px;border:1px solid #E2E8F0;">
-                <tr>
-                  <td style="padding:16px 18px;">
-                    <div style="font-family:${appleFont};font-size:10.5px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#64748B;margin-bottom:8px;">
-                      ${safeTaskText ? 'Đầu việc cần xử lý' : 'Nội dung chi tiết'}
-                    </div>
-                    ${safeTaskText ? `
-                    <div style="font-family:${appleFont};font-size:15.5px;font-weight:600;line-height:1.5;color:#0F172A;${safeContent ? 'margin-bottom:8px;' : ''}">
-                      ${safeTaskText}
-                    </div>` : ''}
-                    ${safeContent ? `
-                    <div style="font-family:${appleFont};font-size:14px;line-height:1.65;color:#334155;">
-                      ${safeContent}
-                    </div>` : ''}
-                    ${showLinkedNoteMeta ? `
-                    <div style="margin-top:12px;padding-top:10px;border-top:1px solid #E2E8F0;font-family:${appleFont};font-size:12px;color:#64748B;">
-                      Thuộc ghi chú: <strong style="color:#0F172A;font-weight:600;">${safeNoteTitle}</strong>
-                    </div>` : ''}
-                  </td>
-                </tr>
-              </table>` : ''}
-
-              <!-- Action Bar -->
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="padding-top:18px;border-top:1px solid #E2E8F0;">
-                <tr>
-                  <td valign="middle">
-                    <a href="${workspaceUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:11px 22px;border-radius:999px;background-color:#0071E3;background-image:linear-gradient(180deg,#0A84FF 0%,#0066CC 100%);color:#FFFFFF;font-family:${appleFont};font-size:13.5px;font-weight:600;text-decoration:none;letter-spacing:-0.01em;box-shadow:0 4px 14px rgba(0,113,227,0.28);">
-                      Mở FM Workspace &rarr;
-                    </a>
-                  </td>
-                  <td align="right" valign="middle" style="padding-left:12px;">
-                    <span style="font-family:${appleFont};font-size:11.5px;color:#94A3B8;">
-                      Cập nhật tức thì trên hệ thống
-                    </span>
-                  </td>
-                </tr>
-              </table>
+              <div class="lg-tertiary" style="font-family:${FONT_TEXT};font-size:11.5px;font-weight:400;line-height:18px;color:#86868B;margin-top:2px;">
+                Gửi tự động từ cấu hình SMTP cá nhân &middot;
+                <a href="${workspaceUrl}" target="_blank" rel="noopener noreferrer" class="lg-secondary" style="color:#6E6E73;text-decoration:none;">fm-workspace.vercel.app</a>
+              </div>
             </td>
           </tr>
         </table>
 
-        <!-- Minimalist Apple Footer -->
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:580px;width:100%;margin-top:18px;">
-          <tr>
-            <td align="center" style="font-family:${appleFont};font-size:11.5px;line-height:1.65;color:#64748B;padding:0 16px;">
-              <strong>Farmers Market Vietnam</strong> &bull; Hệ thống Trợ Lý Thu Mua (FM Workspace)<br />
-              <span style="color:#94A3B8;font-size:11px;">Email thông báo tự động &mdash; Vui lòng không trả lời trực tiếp email này.</span>
-            </td>
-          </tr>
-        </table>
       </td>
     </tr>
   </table>
@@ -638,7 +925,7 @@ async function handleNotificationsRoute(req, res, pathname) {
       return sendError(res, 400, 'ValidationError', parseZodError(parsed.error));
     }
 
-    const { to, subject, content, noteTitle, taskText, smtpConfig: passedConfig } = parsed.data;
+    const { to, subject, content, noteTitle, taskText, dueAt, smtpConfig: passedConfig } = parsed.data;
     if (!passedConfig || !passedConfig.user || !passedConfig.pass) {
       return res.status(400).json({
         success: false,
@@ -674,7 +961,16 @@ async function handleNotificationsRoute(req, res, pathname) {
       subject || `[FM Workspace] Nhắc việc: ${taskText || noteTitle || 'Thông báo từ hệ thống'}`
     );
 
-    const mailHtml = buildReminderEmailHtml({ content, taskText, noteTitle, subject: mailSubject });
+    const mailHtml = buildReminderEmailHtml({
+      content,
+      taskText,
+      noteTitle,
+      subject: mailSubject,
+      to: cleanTo,
+      smtpHost,
+      smtpPort: primaryPort,
+      dueAt,
+    });
 
     let lastSendErr = null;
     const ports = getSmtpPortCandidates(primaryPort);
@@ -720,8 +1016,7 @@ async function handleNotificationsRoute(req, res, pathname) {
     });
   }
 
-  const safePath = sanitizeHeaderValue(pathname).slice(0, 120);
-  return sendError(res, 404, 'NotFound', `Endpoint ${safePath} không tồn tại`);
+  return sendError(res, 404, 'NotFound', `Endpoint ${pathname} không tồn tại`);
 }
 
 module.exports = {
