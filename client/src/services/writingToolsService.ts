@@ -1156,8 +1156,8 @@ export const testSingleGeminiKey = async (
       return {
         success: true,
         status: 'active',
-        message: res.data.message || `Khóa hoạt động chính xác! (${res.data.model || 'gemini-2.0-flash'})`,
-        model: res.data.model || 'gemini-2.0-flash',
+        message: res.data.message || `Khóa hoạt động chính xác! (${res.data.model || FALLBACK_STABLE_FLASH_MODELS[0]})`,
+        model: res.data.model || FALLBACK_STABLE_FLASH_MODELS[0],
         provider: 'gemini',
       };
     }

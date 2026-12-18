@@ -157,9 +157,25 @@ export const buildGeminiInteractionsPayload = (options: {
 
 export const extractGeminiInteractionsText = (data: any): string => {
   const outputs = Array.isArray(data?.outputs) ? data.outputs : [];
-  return outputs
+  const fromOutputs = outputs
     .filter((o: any) => o && (o.type === 'text' || typeof o.text === 'string'))
     .map((o: any) => o.text || '')
     .join('')
     .trim();
+  if (fromOutputs) return fromOutputs;
+
+  const steps = Array.isArray(data?.steps) ? data.steps : [];
+  const fromSteps = steps
+    .flatMap((step: any) => {
+      if (Array.isArray(step?.outputs)) return step.outputs;
+      if (Array.isArray(step?.content?.parts)) return step.content.parts;
+      return step ? [step] : [];
+    })
+    .filter((part: any) => part && typeof part.text === 'string' && !part.thought)
+    .map((part: any) => part.text || '')
+    .join('')
+    .trim();
+  if (fromSteps) return fromSteps;
+
+  return typeof data?.output?.text === 'string' ? data.output.text.trim() : '';
 };

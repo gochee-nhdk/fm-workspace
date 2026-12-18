@@ -8,6 +8,7 @@ import {
   sortGeminiModelsNewestFirst,
   extractGeminiCandidateText,
 } from './writingToolsService.js';
+import { extractGeminiInteractionsText } from './geminiModelRegistry.js';
 
 let passed = 0;
 let failed = 0;
@@ -320,6 +321,25 @@ Gửi báo cáo tồn kho cho nhà cung cấp.`;
   assert(
     extractGeminiCandidateText(null) === '',
     'extractGeminiCandidateText safely handles null/malformed response'
+  );
+
+  // Test 10: Gemini Interactions API response extraction (outputs + steps fallback)
+  console.log('\n--- TEST GROUP 10: Gemini Interactions Text Extraction ---');
+  assert(
+    extractGeminiInteractionsText({ outputs: [{ type: 'text', text: 'OK outputs' }] }) === 'OK outputs',
+    'extractGeminiInteractionsText extracts text from outputs array'
+  );
+  assert(
+    extractGeminiInteractionsText({
+      steps: [
+        { content: { parts: [{ thought: true, text: 'hidden' }, { text: 'OK steps' }] } },
+      ],
+    }) === 'OK steps',
+    'extractGeminiInteractionsText extracts non-thought text from steps fallback'
+  );
+  assert(
+    extractGeminiInteractionsText({ output: { text: 'OK single output' } }) === 'OK single output',
+    'extractGeminiInteractionsText extracts text from single output object'
   );
 
   console.log(`\n=== TỔNG KẾT KIỂM THỬ WRITING TOOLS: ${passed} ĐẠT, ${failed} THẤT BẠI ===`);

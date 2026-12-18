@@ -308,7 +308,7 @@ export const QuickPasteModal: React.FC<QuickPasteModalProps> = ({
         } else if (targetTab === 'links') {
           await dataService.createLink({
             hangMuc: c[0],
-            link: sanitizeUrl(c[1]) || c[1],
+            link: c[1] ? sanitizeUrl(c[1]) : '',
             category: c[2] || 'Chung',
             note: c[3] || '',
             favorite: false,

@@ -71,17 +71,32 @@ function createRandomRecoveryKey(): string {
   return `FM-${chars.slice(0, 4)}-${chars.slice(4, 8)}-${chars.slice(8, 12)}-${chars.slice(12, 16)}`;
 }
 
+let inMemoryDeviceSalt: string | null = null;
+
+function createRandomSaltHex(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 function getOrCreateDeviceSalt(): string {
   if (typeof localStorage === 'undefined') {
-    return 'fm_fallback_memory_salt';
+    return (inMemoryDeviceSalt ??= 'fm_fallback_memory_salt');
   }
-  let salt = localStorage.getItem(DEVICE_SALT_KEY);
-  if (!salt) {
-    const bytes = crypto.getRandomValues(new Uint8Array(32));
-    salt = Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('');
-    localStorage.setItem(DEVICE_SALT_KEY, salt);
+  try {
+    let salt = localStorage.getItem(DEVICE_SALT_KEY);
+    if (!salt) {
+      salt = inMemoryDeviceSalt ?? createRandomSaltHex();
+      try {
+        localStorage.setItem(DEVICE_SALT_KEY, salt);
+      } catch {
+        // Storage quota or private mode; retain salt in memory for this session
+      }
+    }
+    inMemoryDeviceSalt = salt;
+    return salt;
+  } catch {
+    return (inMemoryDeviceSalt ??= createRandomSaltHex());
   }
-  return salt;
 }
 
 function timingSafeEqual(a: string, b: string): boolean {

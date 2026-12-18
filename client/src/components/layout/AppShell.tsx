@@ -502,7 +502,9 @@ export const AppShell: React.FC = () => {
         {/* Page Content Viewport */}
         <main ref={mainRef} className="flex-1 p-4 sm:p-5 lg:p-6 pb-24 sm:pb-24 lg:pb-24 overflow-y-auto overflow-x-hidden scroll-smooth">
           <div key={location.pathname} className="page-glide-enter">
-            <Outlet />
+            <ErrorBoundary key={location.pathname} compact fallbackTitle="Trang này gặp sự cố hiển thị">
+              <Outlet />
+            </ErrorBoundary>
           </div>
         </main>
       </div>

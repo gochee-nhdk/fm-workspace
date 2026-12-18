@@ -19,6 +19,7 @@ import { ConfirmDeleteDialog } from '@/components/ui/ConfirmDeleteDialog';
 import { MapPreviewModal } from '@/components/ui/MapPreviewModal';
 import { SegmentedNavigation } from '@/components/ui/SegmentedNavigation';
 import { useDirectionalTab } from '@/lib/motion';
+import { sanitizeUrl } from '@/lib/utils';
 import toast from 'react-hot-toast';
 import { useWorkspaceData, type WorkspaceTabType, type DeleteTarget } from './hooks/useWorkspaceData';
 import { useTableDragAndDrop } from './hooks/useTableDragAndDrop';
@@ -416,9 +417,9 @@ export const UnifiedWorkspacePage: React.FC = () => {
     const targets = chosen.slice(0, maxTabs);
     let opened = 0;
     for (const item of targets) {
-      const safe = item.link.trim();
-      const url = /^https?:\/\//i.test(safe) ? safe : `https://${safe}`;
-      const win = window.open(url, '_blank', 'noopener,noreferrer');
+      const safeUrl = sanitizeUrl(item.link);
+      if (!safeUrl) continue;
+      const win = window.open(safeUrl, '_blank', 'noopener,noreferrer');
       if (win) opened += 1;
     }
     if (opened === 0) {
