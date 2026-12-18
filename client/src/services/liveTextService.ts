@@ -49,6 +49,7 @@ const IDB_STORE = 'entries';
 const IDB_LRU_LIMIT = 200;
 const CACHE_KEY_VERSION = 'v3';
 const MAX_IMAGE_EDGE = 1600;
+const FAST_SCAN_EDGE = 1280;
 const MIN_UPSCALE_TRIGGER_EDGE = 480;
 const MAX_UPSCALE_EDGE = 960;
 const MAX_REFINE_LINES = 200;
@@ -601,8 +602,9 @@ async function preprocessImageToCanvas(
 
     const longestEdge = Math.max(naturalWidth, naturalHeight);
     let scale = 1;
-    if (longestEdge > MAX_IMAGE_EDGE) {
-      scale = MAX_IMAGE_EDGE / longestEdge;
+    const targetMaxEdge = Math.min(MAX_IMAGE_EDGE, FAST_SCAN_EDGE);
+    if (longestEdge > targetMaxEdge) {
+      scale = targetMaxEdge / longestEdge;
     } else if (longestEdge < MIN_UPSCALE_TRIGGER_EDGE) {
       // Gently upscale small/low-DPI snippets for sharper OCR accuracy
       scale = Math.min(2, MAX_UPSCALE_EDGE / longestEdge);
@@ -653,9 +655,14 @@ function canvasToFastBlob(canvas: HTMLCanvasElement): Promise<Blob | HTMLCanvasE
     try {
       canvas.toBlob(
         (blob) => {
-          resolve(blob || canvas);
+          if (blob) {
+            resolve(blob);
+            return;
+          }
+          canvas.toBlob((pngBlob) => resolve(pngBlob || canvas), 'image/png');
         },
-        'image/png'
+        'image/webp',
+        0.94
       );
     } catch {
       resolve(canvas);
@@ -1032,9 +1039,83 @@ function scheduleIdleTask(callback: () => void): void {
     requestIdleCallback?: (cb: () => void, opts?: { timeout?: number }) => number;
   };
   if (typeof win.requestIdleCallback === 'function') {
-    win.requestIdleCallback(() => callback(), { timeout: 300 });
+    win.requestIdleCallback(() => callback(), { timeout: 120 });
   } else {
-    window.setTimeout(callback, 120);
+    window.setTimeout(callback, 60);
+  }
+}
+
+interface NativeDetectedText {
+  rawValue?: string;
+  boundingBox?: { x: number; y: number; width: number; height: number };
+}
+
+interface NativeTextDetectorCtor {
+  new (): { detect: (source: CanvasImageSource) => Promise<NativeDetectedText[]> };
+}
+
+async function tryNativeTextDetector(
+  canvas: HTMLCanvasElement,
+  normWidth: number,
+  normHeight: number,
+  pad: number,
+  signal?: AbortSignal
+): Promise<LiveTextResult | null> {
+  try {
+    const Detector = (globalThis as unknown as { TextDetector?: NativeTextDetectorCtor }).TextDetector;
+    if (typeof Detector !== 'function') return null;
+    if (signal?.aborted) throw createAbortError();
+
+    const detector = new Detector();
+    const detected = await withTimeout(
+      detector.detect(canvas),
+      4000,
+      'Native TextDetector timeout',
+      signal
+    );
+    if (!Array.isArray(detected) || detected.length === 0) return null;
+
+    const lines: LiveTextLine[] = [];
+    for (const item of detected) {
+      const text = (item?.rawValue || '').replace(/\s+/g, ' ').trim();
+      const box = item?.boundingBox;
+      if (!text || !box || box.width <= 0 || box.height <= 0) continue;
+      if (!ALNUM_REGEX.test(text)) continue;
+
+      const x0 = clamp01(Math.max(0, box.x - pad) / normWidth);
+      const y0 = clamp01(Math.max(0, box.y - pad) / normHeight);
+      const x1 = clamp01(Math.min(normWidth, box.x + box.width - pad) / normWidth);
+      const y1 = clamp01(Math.min(normHeight, box.y + box.height - pad) / normHeight);
+      if (x1 <= x0 || y1 <= y0) continue;
+
+      const baseLine: LiveTextLine = {
+        text,
+        bbox: { x0, y0, x1, y1 },
+        words: [],
+        confidence: 95,
+      };
+      lines.push(applyRefinedLineText(baseLine, text));
+    }
+
+    if (lines.length === 0) return null;
+
+    lines.sort((a, b) => {
+      const yDiff = a.bbox.y0 - b.bbox.y0;
+      const avgHeight = ((a.bbox.y1 - a.bbox.y0) + (b.bbox.y1 - b.bbox.y0)) / 2;
+      if (Math.abs(yDiff) > avgHeight * 0.5) return yDiff;
+      return a.bbox.x0 - b.bbox.x0;
+    });
+
+    return {
+      lines,
+      fullText: lines.map((l) => l.text).join('\n'),
+      refined: false,
+      hasAccurateBBoxes: true,
+      updatedAt: Date.now(),
+    };
+  } catch (err) {
+    if (signal?.aborted || isAbortError(err)) throw err;
+    return null;
   }
 }
 
@@ -1049,11 +1130,19 @@ async function executeOcrPipeline(
   const signal = options?.signal;
   if (signal?.aborted) throw createAbortError();
 
-  // 1. Preprocess image on detached canvas (downscaled <= 1600px, 16px quiet border, adaptive contrast)
+  // 1. Preprocess image on detached canvas (downscaled <= 1280px, 16px quiet border, adaptive contrast)
   const { canvas, width, height, pad } = await preprocessImageToCanvas(imageUrl, signal);
   if (signal?.aborted) throw createAbortError();
 
-  // Encode compact JPEG blob off main thread for fast worker transfer & Leptonica decode
+  // 1.5 Ultra-fast OS-native TextDetector API path (40-90ms on Chrome/Edge when enabled)
+  const nativeResult = await tryNativeTextDetector(canvas, width, height, pad, signal);
+  if (nativeResult && nativeResult.lines.length > 0) {
+    await writeCache(cacheKey, nativeResult);
+    return nativeResult;
+  }
+  if (signal?.aborted) throw createAbortError();
+
+  // Encode compact high-quality WebP blob off main thread for fast worker transfer & Leptonica decode
   const ocrInput = await canvasToFastBlob(canvas);
   if (signal?.aborted) throw createAbortError();
 

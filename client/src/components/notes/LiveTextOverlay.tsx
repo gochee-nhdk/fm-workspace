@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import toast from 'react-hot-toast';
 import { SFSquareOnSquare } from '@/components/ui/AppleIcon';
@@ -20,6 +20,7 @@ export interface LiveTextOverlayProps {
   imageId: string;
   imageUrl: string;
   enabled: boolean; // true = selectable text layer active; false = pointer-events-none (for pan/zoom)
+  highlightAll?: boolean; // true = Zalo-style spotlight overlay illuminating all detected text blocks
   imageRef?: React.RefObject<HTMLImageElement | null>;
   retryToken?: number;
   onStatusChange?: (status: LiveTextStatus) => void;
@@ -170,15 +171,8 @@ const LIVE_TEXT_SCOPED_STYLES = `
   transition: background-color 140ms cubic-bezier(0.22, 1, 0.36, 1), border-color 140ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 140ms ease;
 }
 
-.fm-live-text-layer[data-interactive="true"] .fm-live-text-line:hover {
-  background-color: rgba(10, 132, 255, 0.14);
-  border-color: rgba(10, 132, 255, 0.48);
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14) inset;
-}
-
 .fm-live-text-layer[data-interactive="true"] .fm-live-text-line[data-copied="true"] {
-  background-color: rgba(48, 209, 88, 0.24);
-  border-color: rgba(48, 209, 88, 0.78);
+  background-color: rgba(48, 209, 88, 0.22);
 }
 
 @keyframes fmLiveTextScanSweep {
@@ -197,14 +191,22 @@ const LIVE_TEXT_SCOPED_STYLES = `
 }
 `;
 
+const SPOTLIGHT_PAD_PX = 3;
+
 export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
   imageId,
   imageUrl,
   enabled,
+  highlightAll = false,
   imageRef,
   retryToken = 0,
   onStatusChange,
 }) => {
+  const rawMaskId = useId();
+  const spotlightMaskId = useMemo(
+    () => `fm-live-text-spotlight-${rawMaskId.replace(/[^a-zA-Z0-9_-]/g, '')}`,
+    [rawMaskId]
+  );
   const containerRef = useRef<HTMLDivElement | null>(null);
   const onStatusChangeRef = useRef(onStatusChange);
   onStatusChangeRef.current = onStatusChange;
@@ -440,6 +442,11 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
           ? clampScaleX(lineTargetPx / lineMeasuredPx)
           : 1;
 
+      const cutoutX = Math.max(0, lineLeftPx - SPOTLIGHT_PAD_PX);
+      const cutoutY = Math.max(0, lineTopPx - SPOTLIGHT_PAD_PX);
+      const cutoutW = Math.min(widthPx - cutoutX, lineTargetPx + SPOTLIGHT_PAD_PX * 2);
+      const cutoutH = Math.min(heightPx - cutoutY, lineHeightPx + SPOTLIGHT_PAD_PX * 2);
+
       return {
         key: `line-${lineIdx}`,
         text: line.text,
@@ -447,6 +454,10 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
         topPct: lineTopPct,
         widthPct: lineWidthPct,
         heightPct: lineHeightPct,
+        cutoutX,
+        cutoutY,
+        cutoutW,
+        cutoutH,
         fontSizePx,
         lineScaleX,
         words,
@@ -642,6 +653,47 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
           >
             <div className="fm-live-text-scan-bar h-full w-1/2 bg-gradient-to-r from-transparent via-[#0A84FF] to-transparent opacity-90" />
           </div>
+        )}
+
+        {/* Toggleable Zalo-style Spotlight Overlay (only visible when user enables Highlight All Text) */}
+        {isInteractive && imageRect.width > 0 && imageRect.height > 0 && (
+          <svg
+            aria-hidden="true"
+            width={imageRect.width}
+            height={imageRect.height}
+            viewBox={`0 0 ${imageRect.width} ${imageRect.height}`}
+            preserveAspectRatio="none"
+            className={`absolute inset-0 w-full h-full pointer-events-none select-none transition-opacity duration-200 ease-out will-change-[opacity] ${
+              highlightAll ? 'opacity-100' : 'opacity-0'
+            }`}
+            style={{ transform: 'translateZ(0)' }}
+          >
+            <defs>
+              <mask id={spotlightMaskId}>
+                <rect x="0" y="0" width={imageRect.width} height={imageRect.height} fill="white" />
+                {renderedLines.map((line) => (
+                  <rect
+                    key={line.key}
+                    x={line.cutoutX}
+                    y={line.cutoutY}
+                    width={line.cutoutW}
+                    height={line.cutoutH}
+                    rx="5"
+                    ry="5"
+                    fill="black"
+                  />
+                ))}
+              </mask>
+            </defs>
+            <rect
+              x="0"
+              y="0"
+              width={imageRect.width}
+              height={imageRect.height}
+              fill="rgba(0, 0, 0, 0.44)"
+              mask={`url(#${spotlightMaskId})`}
+            />
+          </svg>
         )}
 
         {/* Transparent selectable text layer locked 1:1 to painted image pixels */}

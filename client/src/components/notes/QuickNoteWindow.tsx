@@ -510,6 +510,7 @@ export const QuickNoteWindow: React.FC = () => {
   const [isEditingImage, setIsEditingImage] = useState(false);
   // Live Text (auto on-image selectable OCR) state
   const [liveTextEnabled, setLiveTextEnabled] = useState(true);
+  const [liveTextHighlightAll, setLiveTextHighlightAll] = useState(false);
   const [liveTextRetryToken, setLiveTextRetryToken] = useState(0);
   const [liveTextCopied, setLiveTextCopied] = useState(false);
   const liveTextCopiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -2071,6 +2072,7 @@ export const QuickNoteWindow: React.FC = () => {
   // ─── Live Text (Auto on-image selectable OCR in Lightbox) ─────────────────
   useEffect(() => {
     setLiveTextEnabled(true);
+    setLiveTextHighlightAll(false);
     setLiveTextRetryToken(0);
     setLiveTextCopied(false);
     if (!lightboxImage) {
@@ -3972,34 +3974,36 @@ export const QuickNoteWindow: React.FC = () => {
         {/* ───────── Collapsible Notes List Sidebar (Absolute Overlay — không thu nhỏ editor) ───────── */}
         {!isCompactWindow && (
           <>
-            {/* Backdrop click outside to close sidebar — Trong suốt, không làm tối màn hình bất chợt */}
+            {/* Soft GPU Scrim Backdrop — fades smoothly on both open & close */}
             <div
               onClick={() => setShowSidebar(false)}
               className={cn(
-                "absolute inset-0 z-20 bg-transparent transition-opacity duration-200",
-                showSidebar ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"
+                "absolute inset-0 z-20 bg-black/[0.10] dark:bg-black/35 transition-opacity will-change-[opacity]",
+                showSidebar
+                  ? "opacity-100 duration-[260ms] ease-out pointer-events-auto"
+                  : "opacity-0 duration-[200ms] ease-in pointer-events-none"
               )}
             />
             <div
               aria-hidden={!showSidebar}
               className={cn(
-                "absolute top-0 left-0 bottom-0 w-full max-w-[285px] z-30 flex flex-col bg-white dark:bg-[#181820] shrink-0 transition-[transform,opacity] duration-200 ease-spring",
+                "absolute top-0 left-0 bottom-0 w-full max-w-[280px] z-30 flex flex-col bg-[#fbfbfd]/95 dark:bg-[#17171f]/95 backdrop-blur-2xl shrink-0 border-r border-black/[0.08] dark:border-white/[0.10] shadow-[12px_0_36px_rgba(0,0,0,0.10)] dark:shadow-[12px_0_40px_rgba(0,0,0,0.48)] transition-[transform,opacity] will-change-[transform,opacity]",
                 showSidebar
-                  ? "translate-x-0 opacity-100 border-r border-black/[0.08] dark:border-white/10 shadow-[8px_0_28px_rgba(0,0,0,0.08)] dark:shadow-[8px_0_32px_rgba(0,0,0,0.42)] pointer-events-auto"
-                  : "-translate-x-full opacity-0 border-r-0 shadow-none pointer-events-none"
+                  ? "translate-x-0 opacity-100 duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] pointer-events-auto"
+                  : "-translate-x-full opacity-0 duration-[210ms] ease-[cubic-bezier(0.32,0.72,0,1)] pointer-events-none"
               )}
             >
-              {/* Sidebar Search Bar & Close button */}
-              <div className="p-3 border-b border-black/[0.06] dark:border-white/10 space-y-2.5">
+              {/* Sidebar Search Bar & Actions — Apple Notes Frosted Header */}
+              <div className="px-3 py-2.5 border-b border-black/[0.06] dark:border-white/[0.08]">
                 <div className="flex items-center gap-1.5">
                   <div className="relative flex-1">
-                    <SFMagnifyingglass size={14} className="text-[#86868b] absolute left-3 top-2.5 pointer-events-none" />
+                    <SFMagnifyingglass size={13.5} className="text-[#86868b] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       type="text"
                       placeholder="Tìm kiếm..."
                       value={searchTerm}
                       onChange={(e) => setSearchTerm(e.target.value)}
-                      className="w-full pl-8 pr-3 py-1.5 rounded-full text-[12px] bg-white/80 dark:bg-white/10 border border-black/10 dark:border-white/10 focus:border-[#0071e3]/40 focus:ring-0 focus:outline-none outline-none text-[#1d1d1f] dark:text-[#f5f5f7] placeholder:text-[#86868b]"
+                      className="w-full h-8 pl-8 pr-3 rounded-xl text-[12px] bg-black/[0.045] dark:bg-white/[0.08] border border-transparent focus:border-[#0071e3]/45 focus:bg-white dark:focus:bg-white/[0.12] focus:outline-none text-[#1d1d1f] dark:text-[#f5f5f7] placeholder:text-[#86868b] transition-[background-color,border-color] duration-150"
                     />
                   </div>
 
@@ -4007,7 +4011,7 @@ export const QuickNoteWindow: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => handleCreateNewNote(editorMode === 'checklist' ? 'checklist' : 'note')}
-                    className="w-7 h-7 rounded-full flex items-center justify-center text-[#0071e3] dark:text-[#2997ff] bg-[#0071e3]/10 hover:bg-[#0071e3]/20 dark:bg-[#0071e3]/15 dark:hover:bg-[#0071e3]/25 transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer shrink-0 active:scale-95 shadow-2xs"
+                    className="w-8 h-8 rounded-xl flex items-center justify-center text-[#0071e3] dark:text-[#2997ff] bg-[#0071e3]/10 hover:bg-[#0071e3]/18 dark:bg-[#0071e3]/15 dark:hover:bg-[#0071e3]/25 transition-[transform,background-color] duration-150 ease-spring cursor-pointer shrink-0 active:scale-92"
                     title="Tạo sổ ghi chú mới"
                     aria-label="Tạo ghi chú mới"
                   >
@@ -4018,21 +4022,17 @@ export const QuickNoteWindow: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setShowSidebar(false)}
-                    className="w-7 h-7 rounded-full flex items-center justify-center text-[#76767b] hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 hover:scale-105 active:scale-90 transition-[transform,background-color,color] duration-150 ease-spring touch-manipulation cursor-pointer shrink-0"
+                    className="w-8 h-8 rounded-xl flex items-center justify-center text-[#76767b] hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/10 active:scale-92 transition-[transform,background-color,color] duration-150 ease-spring touch-manipulation cursor-pointer shrink-0"
                     title="Đóng danh sách ghi chú"
                     aria-label="Đóng danh sách"
                   >
                     <SFSidebarLeft size={15} />
                   </button>
                 </div>
-
-
-
-
               </div>
 
-            {/* Notes List — stable-layout container with clear distinction between Ghi chú vs Checklist */}
-            <div className="flex-1 overflow-y-auto overscroll-y-contain touch-pan-y p-2 space-y-1" style={{ contain: 'layout' }}>
+            {/* Notes List — sleek thin scrollbar & crisp Apple Notes spacing */}
+            <div className="flex-1 overflow-y-auto overscroll-y-contain touch-pan-y px-2 py-2 space-y-1.5 [scrollbar-width:thin] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-black/10 dark:[&::-webkit-scrollbar-thumb]:bg-white/15" style={{ contain: 'layout' }}>
               {filteredNotes.map((note) => {
                 const isSelected = note.id === activeNote?.id;
                 const dotColor = COLOR_MAP[note.color || 'amber'].dot;
@@ -4059,12 +4059,12 @@ export const QuickNoteWindow: React.FC = () => {
                     <div
                       key={note.id}
                       onClick={() => handleSelectNote(note.id)}
-                      className={`group relative p-3 rounded-2xl cursor-pointer transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-180 border ${
+                      className={`group relative px-3 py-2.5 rounded-[14px] cursor-pointer transition-[transform,background-color,border-color,box-shadow] duration-150 border ${
                         isSelected
                           ? isChecklistNote
-                            ? 'bg-[#0071e3]/10 dark:bg-[#0071e3]/20 border-[#0071e3]/30 shadow-xs'
-                            : 'bg-amber-500/12 dark:bg-amber-500/20 border-amber-500/30 shadow-xs'
-                          : 'bg-black/[0.02] dark:bg-white/[0.03] border-black/[0.04] dark:border-white/[0.06] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] hover:border-black/[0.08]'
+                            ? 'bg-[#0071e3]/[0.11] dark:bg-[#0071e3]/[0.20] border-[#0071e3]/28 shadow-[0_2px_10px_rgba(0,113,227,0.08)]'
+                            : 'bg-amber-500/[0.11] dark:bg-amber-400/[0.16] border-amber-500/28 shadow-[0_2px_10px_rgba(245,158,11,0.08)]'
+                          : 'bg-white/75 dark:bg-white/[0.03] border-black/[0.05] dark:border-white/[0.06] hover:bg-white dark:hover:bg-white/[0.07] hover:border-black/[0.09] dark:hover:border-white/[0.12]'
                       }`}
                     >
                       {/* Action buttons: Top-right cluster (Thứ tự chuẩn Apple: Khóa -> Ghim -> Xóa) */}
@@ -4099,14 +4099,15 @@ export const QuickNoteWindow: React.FC = () => {
                         <button
                           type="button"
                           onClick={(e) => { e.stopPropagation(); togglePinNote(note.id); }}
-                          className={`w-7 h-7 rounded-full flex items-center justify-center transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer ${
+                          aria-label={note.pinned ? 'Bỏ ghim ghi chú' : 'Ghim ghi chú lên đầu'}
+                          className={`w-6 h-6 rounded-lg flex items-center justify-center transition-[transform,opacity,background-color,color] duration-150 cursor-pointer active:scale-90 ${
                             note.pinned
-                              ? 'text-amber-500 dark:text-amber-400 bg-amber-500/15 opacity-100 shadow-2xs'
-                              : 'text-[#86868b] hover:text-amber-500 hover:bg-black/5 dark:hover:bg-white/10 opacity-70 group-hover:opacity-100'
+                              ? 'text-amber-500 dark:text-amber-400 bg-amber-500/12 opacity-100'
+                              : 'text-[#86868b] hover:text-amber-500 hover:bg-black/5 dark:hover:bg-white/10 opacity-0 group-hover:opacity-100'
                           }`}
                           title={note.pinned ? 'Bỏ ghim' : 'Ghim lên đầu'}
                         >
-                          <SFPin size={15.5} className={note.pinned ? 'fill-amber-500' : ''} />
+                          <SFPin size={13.5} className={note.pinned ? 'fill-amber-500' : ''} />
                         </button>
 
                         <button
@@ -4115,10 +4116,11 @@ export const QuickNoteWindow: React.FC = () => {
                             e.stopPropagation();
                             setNoteToDelete({ id: note.id, title: note.title?.trim() || 'Ghi chú không tên' });
                           }}
-                          className="w-7 h-7 rounded-full flex items-center justify-center text-[#86868b] hover:text-rose-500 dark:hover:text-rose-400 hover:bg-rose-500/12 opacity-70 group-hover:opacity-100 transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer"
+                          aria-label="Xóa ghi chú"
+                          className="w-6 h-6 rounded-lg flex items-center justify-center text-[#86868b] hover:text-rose-500 dark:hover:text-rose-400 hover:bg-rose-500/12 opacity-0 group-hover:opacity-100 transition-[transform,opacity,background-color,color] duration-150 cursor-pointer active:scale-90"
                           title="Xóa ghi chú"
                         >
-                          <SFTrash size={15} />
+                          <SFTrash size={13.5} />
                         </button>
                       </div>
 
@@ -4163,7 +4165,7 @@ export const QuickNoteWindow: React.FC = () => {
                         )}
 
                         {/* Footer info: Date & Reminder Icons aligned harmoniously */}
-                        <div className="flex items-center justify-between mt-1.5 pt-1 border-t border-black/[0.03] dark:border-white/[0.04]">
+                        <div className="flex items-center justify-between mt-1.5">
                           <div className="flex items-center gap-1.5 min-w-0">
                             <span className="text-[10px] text-[#86868b] dark:text-[#76767b] font-mono shrink-0">
                               {new Date(note.updatedAt).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' })}
@@ -6531,37 +6533,39 @@ export const QuickNoteWindow: React.FC = () => {
                     <SFPencil size={14} />
                   </button>
 
-                  {/* Live Text Status / Toggle (Select text on image vs Drag-pan when zoomed) */}
+                  {/* Spotlight Toggle: Highlight ALL recognized text blocks in the image (Zalo-style) */}
                   <button
                     type="button"
-                    onClick={() => setLiveTextEnabled((prev) => !prev)}
-                    aria-pressed={liveTextEnabled}
+                    disabled={liveTextScanning || !liveTextHasText}
+                    onClick={() => {
+                      if (!liveTextEnabled) setLiveTextEnabled(true);
+                      setLiveTextHighlightAll((prev) => !prev);
+                    }}
+                    aria-pressed={liveTextHighlightAll}
+                    aria-label={liveTextHighlightAll ? 'Tắt làm nổi bật chữ trong ảnh' : 'Làm nổi bật toàn bộ chữ trong ảnh'}
                     className={cn(
-                      "relative w-8 h-8 rounded-full flex items-center justify-center active:scale-90 transition-[transform,background-color,color] duration-180 ease-spring hover:scale-105 touch-manipulation cursor-pointer shrink-0",
-                      liveTextInteractive
-                        ? "bg-[#0A84FF]/25 hover:bg-[#0A84FF]/38 text-[#60A5FA]"
-                        : liveTextEnabled
-                        ? "bg-white/[0.08] hover:bg-white/15 text-white/90"
+                      "relative w-8 h-8 rounded-full flex items-center justify-center active:scale-90 transition-[transform,background-color,color,opacity] duration-180 ease-spring hover:scale-105 touch-manipulation cursor-pointer shrink-0 disabled:opacity-40 disabled:cursor-not-allowed",
+                      liveTextHighlightAll && liveTextHasText
+                        ? "bg-[#0A84FF] text-white shadow-[0_0_14px_rgba(10,132,255,0.45)]"
+                        : liveTextHasText
+                        ? "bg-white/[0.08] hover:bg-white/16 text-white/90"
                         : "text-white/55 hover:text-white hover:bg-white/12"
                     )}
                     title={
                       liveTextScanning
-                        ? 'Live Text đang nhận diện chữ trong nền...'
+                        ? 'Đang nhận diện chữ trong ảnh...'
+                        : !liveTextHasText
+                        ? 'Chưa phát hiện chữ trong ảnh này'
+                        : liveTextHighlightAll
+                        ? 'Đang làm nổi bật toàn bộ chữ — bấm để tắt'
                         : liveTextRefining
-                        ? 'Live Text đã sẵn sàng (đang tinh chỉnh dấu tiếng Việt)...'
-                        : liveTextEnabled
-                        ? 'Live Text đang bật — kéo bôi đen chữ trực tiếp trên ảnh (bấm để tắt và kéo ảnh)'
-                        : 'Live Text đang tắt — đang ở chế độ kéo ảnh (bấm để bật bôi đen chữ)'
+                        ? 'Làm nổi bật toàn bộ chữ trong ảnh (đang tinh chỉnh dấu...)'
+                        : 'Làm nổi bật toàn bộ chữ trong ảnh'
                     }
                   >
                     <SFTextBelowPhoto size={14} />
-                    {(liveTextInteractive || liveTextScanning) && (
-                      <span
-                        className={cn(
-                          "absolute top-1 right-1 w-2 h-2 rounded-full bg-[#0A84FF] ring-2 ring-[#16161b]",
-                          liveTextScanning && "animate-pulse"
-                        )}
-                      />
+                    {liveTextScanning && (
+                      <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-[#0A84FF] ring-2 ring-[#16161b] animate-pulse" />
                     )}
                   </button>
 
@@ -6772,6 +6776,7 @@ export const QuickNoteWindow: React.FC = () => {
                       imageUrl={activeImg.url}
                       imageRef={lightboxImgRef}
                       enabled={liveTextEnabled}
+                      highlightAll={liveTextHighlightAll}
                       retryToken={liveTextRetryToken}
                       onStatusChange={setLiveTextStatus}
                     />
