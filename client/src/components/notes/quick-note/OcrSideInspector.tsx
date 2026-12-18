@@ -86,16 +86,16 @@ export const OcrSideInspector: React.FC<OcrSideInspectorProps> = React.memo(
         data-testid="ocr-extractor-panel"
         onClick={(e) => e.stopPropagation()}
         className={cn(
-          'w-full lg:w-[392px] max-h-[52vh] lg:max-h-full shrink-0 lg:my-2 lg:mr-3 rounded-t-[24px] lg:rounded-[22px] bg-[#141419]/92 backdrop-blur-xl border border-white/[0.12] shadow-[0_24px_60px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.14)] text-white flex flex-col overflow-hidden z-30 pointer-events-auto antialiased transition-[transform,opacity] duration-200 ease-spring',
+          'absolute inset-x-2 bottom-2 lg:inset-x-auto lg:bottom-auto lg:top-2 lg:right-4 w-auto lg:w-[328px] max-h-[54vh] lg:max-h-[min(74vh,560px)] rounded-[20px] bg-[#18181e]/84 backdrop-blur-2xl border border-white/[0.14] shadow-[0_24px_64px_rgba(0,0,0,0.62),inset_0_1px_0_rgba(255,255,255,0.16)] text-white flex flex-col overflow-hidden z-30 pointer-events-auto antialiased transition-[transform,opacity] duration-200 ease-spring',
           isExiting
-            ? 'translate-y-4 lg:translate-y-0 lg:translate-x-6 opacity-0 pointer-events-none'
+            ? 'translate-y-3 lg:translate-y-0 lg:translate-x-4 opacity-0 pointer-events-none'
             : 'translate-y-0 lg:translate-x-0 opacity-100'
         )}
       >
         {/* Inspector Header */}
-        <div className="px-4 py-3 border-b border-white/[0.09] flex items-center justify-between gap-2 shrink-0">
+        <div className="px-3.5 py-2.5 border-b border-white/[0.09] flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="text-[13.5px] font-semibold tracking-[-0.015em] text-white truncate">
+            <span className="text-[13px] font-semibold tracking-[-0.015em] text-white truncate">
               Trích xuất văn bản
             </span>
             <span
@@ -139,7 +139,7 @@ export const OcrSideInspector: React.FC<OcrSideInspectorProps> = React.memo(
         </div>
 
         {/* Apple Sliding Pill Segmented Control: Thông tin nhanh vs Toàn bộ văn bản */}
-        <div className="px-3.5 pt-3 pb-2 shrink-0">
+        <div className="px-3 pt-2.5 pb-1.5 shrink-0">
           <div
             role="tablist"
             aria-label="Chế độ xem trích xuất"
@@ -204,7 +204,7 @@ export const OcrSideInspector: React.FC<OcrSideInspectorProps> = React.memo(
         </div>
 
         {/* Tab Body */}
-        <div className="flex-1 min-h-0 overflow-y-auto px-3.5 py-2 space-y-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <div className="flex-1 min-h-0 overflow-y-auto px-3 py-2 space-y-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {ocrInspectorTab === 'entities' ? (
             totalEntities === 0 ? (
               <div className="py-10 px-4 text-center space-y-2.5">
@@ -689,34 +689,34 @@ export const OcrSideInspector: React.FC<OcrSideInspectorProps> = React.memo(
           )}
         </div>
 
-        {/* Sticky Footer Actions — Unified Apple Liquid Glass Pill Bar */}
-        <div className="px-3.5 py-3 border-t border-white/[0.09] bg-black/25 grid grid-cols-3 gap-2 shrink-0">
+        {/* Sticky Footer Actions — Compact Apple Liquid Glass Pill Bar */}
+        <div className="px-3 py-2.5 border-t border-white/[0.09] bg-black/20 grid grid-cols-3 gap-1.5 shrink-0">
           <button
             type="button"
             onClick={() => void onCopyAllText()}
-            className="h-9 px-2.5 rounded-full bg-[#0A84FF] hover:bg-[#1a8dff] border border-white/15 shadow-[0_4px_14px_rgba(10,132,255,0.35),inset_0_1px_0_rgba(255,255,255,0.22)] text-white text-[12px] font-semibold flex items-center justify-center gap-1.5 active:scale-95 transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-180 ease-spring cursor-pointer touch-manipulation"
+            className="h-8 px-2 rounded-full bg-[#0A84FF] hover:bg-[#1a8dff] shadow-[0_2px_10px_rgba(10,132,255,0.35),inset_0_1px_0_rgba(255,255,255,0.22)] text-white text-[11.5px] font-semibold flex items-center justify-center gap-1 active:scale-95 transition-[transform,background-color] duration-180 ease-spring cursor-pointer touch-manipulation"
           >
-            {liveTextCopied ? <SFCheckmark size={12} /> : <SFDocumentOnDocument size={12} />}
+            {liveTextCopied ? <SFCheckmark size={11.5} /> : <SFDocumentOnDocument size={11.5} />}
             <span>{liveTextCopied ? 'Đã chép' : 'Chép chữ'}</span>
           </button>
 
           <button
             type="button"
             onClick={() => void onCopyTabularText()}
-            className="h-9 px-2.5 rounded-full bg-white/[0.09] hover:bg-white/[0.16] border border-white/12 text-white/92 text-[12px] font-semibold flex items-center justify-center gap-1.5 active:scale-95 transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-180 ease-spring cursor-pointer touch-manipulation"
+            className="h-8 px-2 rounded-full bg-white/[0.09] hover:bg-white/[0.16] border border-white/[0.11] text-white/92 text-[11.5px] font-medium flex items-center justify-center gap-1 active:scale-95 transition-[transform,background-color] duration-180 ease-spring cursor-pointer touch-manipulation"
             title="Sao chép theo cột (Tab) để dán vào Excel / Sheets"
           >
-            <SFListBulletRectangle size={12} className="text-white/75" />
+            <SFListBulletRectangle size={11.5} className="text-white/70" />
             <span>Chép bảng</span>
           </button>
 
           <button
             type="button"
             onClick={onInsertIntoActiveNote}
-            className="h-9 px-2.5 rounded-full bg-emerald-500/20 hover:bg-emerald-500/32 border border-emerald-400/25 text-emerald-200 text-[12px] font-semibold flex items-center justify-center gap-1.5 active:scale-95 transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-180 ease-spring cursor-pointer touch-manipulation"
+            className="h-8 px-2 rounded-full bg-white/[0.09] hover:bg-white/[0.16] border border-white/[0.11] text-white/92 text-[11.5px] font-medium flex items-center justify-center gap-1 active:scale-95 transition-[transform,background-color] duration-180 ease-spring cursor-pointer touch-manipulation"
             title="Chèn trực tiếp văn bản vào ghi chú hiện tại"
           >
-            <SFPlus size={12} />
+            <SFPlus size={11.5} className="text-white/80" />
             <span>Chèn Note</span>
           </button>
         </div>

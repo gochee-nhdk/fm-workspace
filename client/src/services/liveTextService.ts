@@ -41,6 +41,8 @@ export interface LiveTextResult {
   updatedAt: number;
   /** True when line/word bboxes come from real OCR coordinates (false for plain-text fallback). */
   hasAccurateBBoxes?: boolean;
+  /** True when Gemini Vision box_2d coordinates were produced with calibrated native spatial grounding. */
+  bboxCalibrated?: boolean;
   /** Which OCR engine produced this result. */
   engine?: LiveTextEngine;
 }
@@ -1251,6 +1253,7 @@ async function tryGeminiVisionBBoxPrimary(
     fullText: lines.map((l) => l.text).join('\n'),
     refined: true,
     hasAccurateBBoxes: true,
+    bboxCalibrated: true,
     engine: 'gemini',
     updatedAt: Date.now(),
   };
@@ -1566,7 +1569,7 @@ export async function recognizeImageLiveText(
     if (signal?.aborted) throw createAbortError();
     if (cached && (cached.lines.length > 0 || cached.fullText.trim().length > 0)) {
       options?.onRawResult?.(cached);
-      if (cached.engine !== 'gemini' && hasActiveGeminiVisionKey()) {
+      if ((cached.engine !== 'gemini' || !cached.bboxCalibrated) && hasActiveGeminiVisionKey()) {
         void upgradeCachedOfflineWithGemini(cacheKey, imageUrl, options);
       } else if (!cached.refined && cached.lines.length > 0) {
         void tryRefineLinesWithAi(cached, cacheKey, options);

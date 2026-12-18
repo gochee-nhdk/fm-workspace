@@ -180,6 +180,11 @@ const LIVE_TEXT_SCOPED_STYLES = `
   transition: background-color ${motionTokens.duration.micro}ms ${motionTokens.easing.smooth}, border-color ${motionTokens.duration.micro}ms ${motionTokens.easing.smooth}, box-shadow ${motionTokens.duration.micro}ms ease;
 }
 
+.fm-live-text-layer[data-interactive="true"] .fm-live-text-line:hover {
+  background-color: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
 .fm-live-text-layer[data-interactive="true"] .fm-live-text-line[data-copied="true"] {
   background-color: rgba(48, 209, 88, 0.22);
 }
@@ -200,7 +205,7 @@ const LIVE_TEXT_SCOPED_STYLES = `
 }
 `;
 
-const SPOTLIGHT_PAD_PX = 3;
+const SPOTLIGHT_PAD_PX = 4;
 
 export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
   imageId,
@@ -313,7 +318,7 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
       // 0ms instant hydration — zero "Đang đọc..." flash
       setResult(syncCached);
       emitStatus(statusFromLiveTextResult(syncCached));
-      if (syncCached.refined) {
+      if (syncCached.refined && (syncCached.engine !== 'gemini' || syncCached.bboxCalibrated)) {
         return () => {
           controller.abort();
         };
@@ -699,7 +704,7 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
               y="0"
               width={imageRect.width}
               height={imageRect.height}
-              fill="rgba(0, 0, 0, 0.44)"
+              fill="rgba(0, 0, 0, 0.34)"
               mask={`url(#${spotlightMaskId})`}
             />
           </svg>

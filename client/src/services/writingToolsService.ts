@@ -2241,11 +2241,11 @@ export const extractLiveTextBlocksWithGeminiFailover = async (
   const base64Data = dataUrlMatch[2];
 
   const bboxPrompt =
-    'Precision Multilingual Live Text OCR (auto-detect Vietnamese, English, Chinese, Japanese, Korean, French, German, Thai, and mixed scripts). Extract EVERY visible text line, table cell, URL, email, phone, bank account, tax ID, currency amount, SKU/barcode, store code, date, and UI label in natural reading order.\n' +
-    'Output ONLY JSON array: [{"t":"exact text","b":[ymin,xmin,ymax,xmax]}]\n' +
+    'Precision Multilingual Live Text OCR (auto-detect Vietnamese, English, Chinese, Japanese, Korean, French, German, Thai, and mixed scripts). Detect EVERY visible text line, table cell, URL, email, phone, bank account, tax ID, currency amount, SKU/barcode, store code, date, and UI label in natural reading order.\n' +
+    'Return ONLY a JSON array of objects: [{"text":"exact text","box_2d":[ymin,xmin,ymax,xmax]}]\n' +
     'Rules:\n' +
-    '- "t": 100% verbatim characters in original language/script (exact Vietnamese diacritics, CJK/Kana/Hangul glyphs, numbers, symbols, punctuation). Keep URLs, emails (zero spaces around @ or dots), phone numbers, and codes intact. Never translate. Skip masked password dots (••••••).\n' +
-    '- "b": tight integer bbox [ymin,xmin,ymax,xmax] in 0..1000.\n' +
+    '- "text": 100% verbatim characters in original language/script (exact Vietnamese diacritics, CJK/Kana/Hangul glyphs, numbers, symbols, punctuation). Keep URLs, emails (zero spaces around @ or dots), phone numbers, and codes intact. Never translate. Skip masked password dots (••••••).\n' +
+    '- "box_2d": pixel-accurate integer bounding box [ymin, xmin, ymax, xmax] normalized 0..1000 relative to the full image. Must enclose the ENTIRE span from the very first character to the very last character (including trailing digits, punctuation, and closing parentheses) without shifting left or clipping the right edge.\n' +
     '- Split distinct table columns, badges, or buttons into separate items.\n' +
     '- Return [] if no text.';
 
@@ -2254,10 +2254,10 @@ export const extractLiveTextBlocksWithGeminiFailover = async (
     items: {
       type: 'OBJECT',
       properties: {
-        t: { type: 'STRING' },
-        b: { type: 'ARRAY', items: { type: 'INTEGER' } },
+        text: { type: 'STRING' },
+        box_2d: { type: 'ARRAY', items: { type: 'INTEGER' } },
       },
-      required: ['t', 'b'],
+      required: ['text', 'box_2d'],
     },
   };
 
@@ -2287,13 +2287,13 @@ export const extractLiveTextBlocksWithGeminiFailover = async (
                   contents: [
                     {
                       parts: [
-                        { text: bboxPrompt },
                         {
                           inlineData: {
                             mimeType,
                             data: base64Data,
                           },
                         },
+                        { text: bboxPrompt },
                       ],
                     },
                   ],
@@ -2302,7 +2302,6 @@ export const extractLiveTextBlocksWithGeminiFailover = async (
                     maxOutputTokens: 8192,
                     responseMimeType: 'application/json',
                     responseSchema: liveTextResponseSchema,
-                    thinkingLevel: 'minimal',
                   }),
                 }),
                 signal: reqController.signal,
