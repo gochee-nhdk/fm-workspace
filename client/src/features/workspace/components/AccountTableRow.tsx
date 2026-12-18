@@ -8,6 +8,7 @@ import {
   SFArrowUpRightSquare,
   SFPin,
   SFPinFill,
+  SFKey,
   SFPencil,
   SFTrash,
 } from 'sf-symbols-lib';
@@ -189,8 +190,13 @@ export const AccountTableRow = React.memo<AccountTableRowProps>(({
               href={sanitizeUrl(item.link)}
               target="_blank"
               rel="noopener noreferrer"
+              onClick={() => {
+                if (item.username) {
+                  onCopy(item.username, 'tên đăng nhập (sẵn sàng Ctrl+V)', `login-user-${item.id}`);
+                }
+              }}
               className="group/acc inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[12px] font-semibold transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 active:scale-[0.95] hover:scale-[1.02] cursor-pointer bg-white/70 dark:bg-white/[0.08] hover:bg-white dark:hover:bg-white/[0.16] text-[#1d1d1f] dark:text-[#f5f5f7] hover:text-[#0071e3] dark:hover:text-[#2997ff] border border-black/[0.08] dark:border-white/12 shadow-[0_1px_3px_rgba(0,0,0,0.04),inset_0_1px_0.5px_rgba(255,255,255,0.9)] hover:shadow-[0_4px_14px_rgba(0,113,227,0.18)] touch-manipulation"
-              title="Mở trang đăng nhập trong tab mới"
+              title="Mở trang đăng nhập & tự sao chép Tên đăng nhập"
             >
               <span>Đăng nhập</span>
               <span className="w-3.5 h-3.5 rounded-full bg-[#0071e3]/12 dark:bg-[#2997ff]/20 flex items-center justify-center text-[#0066cc] dark:text-[#2997ff] group-hover/acc:bg-[#0071e3] group-hover/acc:text-white transition-colors duration-150 shrink-0">
@@ -199,14 +205,21 @@ export const AccountTableRow = React.memo<AccountTableRowProps>(({
             </a>
             <button
               type="button"
-              onClick={() => onCopy(item.link || '', 'đường dẫn', `acc-link-${item.id}`)}
+              onClick={() =>
+                onCopy(
+                  `${item.software}\nTK: ${item.username}${item.password ? `\nMK: ${item.password}` : ''}${item.link ? `\nLink: ${item.link}` : ''}`,
+                  'cặp TK & MK',
+                  `acc-cred-${item.id}`
+                )
+              }
               className="w-6 h-6 rounded-full flex items-center justify-center text-[#76767b] hover:text-[#0071e3] dark:hover:text-[#2997ff] hover:bg-black/5 dark:hover:bg-white/10 active:bg-black/10 dark:active:bg-white/20 transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 active:scale-85 cursor-pointer shrink-0 touch-manipulation"
-              title="Sao chép liên kết đăng nhập"
+              title="Sao chép nhanh cả Tài khoản & Mật khẩu"
+              aria-label="Sao chép cả tài khoản và mật khẩu"
             >
-              {copiedKey === `acc-link-${item.id}` ? (
-                <SFCheckmark size={14} className="text-[#34c759]" />
+              {copiedKey === `acc-cred-${item.id}` ? (
+                <SFCheckmark size={13.5} className="text-[#34c759]" />
               ) : (
-                <SFSquareOnSquare size={13} className="opacity-70 hover:opacity-100 transition-opacity duration-150" />
+                <SFKey size={12.5} className="opacity-70 hover:opacity-100 transition-opacity duration-150" />
               )}
             </button>
           </div>

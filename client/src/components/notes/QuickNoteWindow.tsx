@@ -146,6 +146,7 @@ export const QuickNoteWindow: React.FC = () => {
   const [copied, setCopied] = useState(false);
   const [copiedZalo, setCopiedZalo] = useState(false);
   const [showTemplatesMenu, setShowTemplatesMenu] = useState(false);
+  const templatesPresence = useAnimatedPresence(showTemplatesMenu, 180);
   const templatesMenuRef = useRef<HTMLDivElement>(null);
   const [editorMode, setEditorMode] = useState<'text' | 'checklist'>('text');
 
@@ -5782,8 +5783,8 @@ export const QuickNoteWindow: React.FC = () => {
                     <span className="hidden sm:inline">Mẫu</span>
                   </button>
 
-                  {showTemplatesMenu && (
-                    <div className="absolute right-0 bottom-full mb-2 w-72 max-w-[calc(100vw-2rem)] rounded-2xl bg-white/96 dark:bg-[#1c1c24]/96 backdrop-blur-xl border border-black/10 dark:border-white/15 p-1.5 shadow-[0_20px_48px_-6px_rgba(0,0,0,0.28),0_6px_16px_rgba(0,0,0,0.1)] z-[10020] apple-floating-toolbar-enter">
+                  {templatesPresence.shouldRender && (
+                    <div className={`absolute right-0 bottom-full mb-2 w-72 max-w-[calc(100vw-2rem)] rounded-2xl bg-white/96 dark:bg-[#1c1c24]/96 backdrop-blur-xl border border-black/10 dark:border-white/15 p-1.5 shadow-[0_20px_48px_-6px_rgba(0,0,0,0.28),0_6px_16px_rgba(0,0,0,0.1)] z-[10020] ${templatesPresence.isExiting ? 'apple-popover-close-br pointer-events-none' : 'apple-popover-br'}`}>
                       <div className="px-2.5 py-1.5 text-[11px] font-bold uppercase tracking-wider text-[#6e6e73] dark:text-[#98989f]">
                         Mẫu ghi chú nhanh
                       </div>

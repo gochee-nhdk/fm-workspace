@@ -5,11 +5,21 @@ import {
   SFPinFill,
   SFChevronDown,
   SFSparkles,
+  SFPlus,
+  SFCheckmark,
   SFArrowRight,
 } from 'sf-symbols-lib';
 import { useNoteStore } from '@/stores/note-store';
+import { noteService } from '@/services/noteService';
+import toast from 'react-hot-toast';
 
 const COLLAPSE_STORAGE_KEY = 'fm_today_strip_collapsed';
+
+interface PendingTodoItem {
+  noteId: string;
+  lineIndex: number;
+  text: string;
+}
 
 interface TodayFocusStripProps {
   pinnedCount: number;
@@ -22,7 +32,10 @@ export const TodayFocusStrip: React.FC<TodayFocusStripProps> = React.memo(
     const notes = useNoteStore((state) => state.notes);
     const openNote = useNoteStore((state) => state.openNote);
     const toggleNote = useNoteStore((state) => state.toggleNote);
+    const loadNotes = useNoteStore((state) => state.loadNotes);
+    const updateNote = useNoteStore((state) => state.updateNote);
 
+    const [quickTaskText, setQuickTaskText] = useState('');
     const [collapsed, setCollapsed] = useState<boolean>(() => {
       try {
         return localStorage.getItem(COLLAPSE_STORAGE_KEY) === 'true';
@@ -49,6 +62,7 @@ export const TodayFocusStrip: React.FC<TodayFocusStripProps> = React.memo(
       let dueReminders = 0;
       let firstTodoNoteId: string | null = null;
       let firstReminderNoteId: string | null = null;
+      const topPending: PendingTodoItem[] = [];
 
       const endOfToday = new Date();
       endOfToday.setHours(23, 59, 59, 999);
@@ -59,11 +73,22 @@ export const TodayFocusStrip: React.FC<TodayFocusStripProps> = React.memo(
           if (!firstTodoNoteId) firstTodoNoteId = note.id;
           const rawChecklist = (note.checklistContent || note.content || '').replace(/<[^>]+>/g, '\n');
           const lines = rawChecklist.split('\n');
-          for (const line of lines) {
+          lines.forEach((line, lineIndex) => {
             const trimmed = line.trim();
-            if (/^-\s*\[\s*\]/.test(trimmed)) pendingTasks += 1;
-            else if (/^-\s*\[x\]/i.test(trimmed)) completedTasks += 1;
-          }
+            const pendingMatch = trimmed.match(/^(?:-\s*)?\[\s*\][ \t]*(.+)$/);
+            if (pendingMatch) {
+              pendingTasks += 1;
+              if (topPending.length < 3) {
+                topPending.push({
+                  noteId: note.id,
+                  lineIndex,
+                  text: pendingMatch[1].trim(),
+                });
+              }
+            } else if (/^(?:-\s*)?\[x\]/i.test(trimmed)) {
+              completedTasks += 1;
+            }
+          });
           if (Array.isArray(note.taskReminders)) {
             for (const tr of note.taskReminders) {
               if (!tr.reminderCompleted && tr.reminderAt && new Date(tr.reminderAt).getTime() <= endOfTodayMs) {
@@ -87,8 +112,57 @@ export const TodayFocusStrip: React.FC<TodayFocusStripProps> = React.memo(
         dueReminders,
         firstTodoNoteId,
         firstReminderNoteId,
+        topPending,
       };
     }, [notes]);
+
+    const handleQuickAddTodo = useCallback(
+      async (e: React.FormEvent) => {
+        e.preventDefault();
+        const text = quickTaskText.trim();
+        if (!text) return;
+
+        try {
+          const checklistNote = notes.find((n) => n.noteType === 'checklist');
+          if (checklistNote) {
+            const existing = (checklistNote.checklistContent || checklistNote.content || '').trim();
+            const nextChecklist = existing ? `- [ ] ${text}\n${existing}` : `- [ ] ${text}`;
+            await updateNote(checklistNote.id, { checklistContent: nextChecklist });
+          } else {
+            await noteService.saveNote({
+              title: 'Việc hôm nay',
+              content: '<p><br></p>',
+              checklistContent: `- [ ] ${text}`,
+              noteType: 'checklist',
+              color: 'blue',
+              pinned: false,
+              images: [],
+            });
+            await loadNotes();
+          }
+          setQuickTaskText('');
+          if (collapsed) setCollapsed(false);
+          toast.success('Đã thêm việc cần làm!', { id: 'quick-todo-add' });
+        } catch {
+          toast.error('Không thể thêm việc lúc này.');
+        }
+      },
+      [quickTaskText, notes, updateNote, loadNotes, collapsed]
+    );
+
+    const handleCompleteInlineTodo = useCallback(
+      async (item: PendingTodoItem) => {
+        const target = notes.find((n) => n.id === item.noteId);
+        if (!target) return;
+        const raw = target.checklistContent || target.content || '';
+        const lines = raw.split('\n');
+        if (!lines[item.lineIndex]) return;
+        lines[item.lineIndex] = lines[item.lineIndex].replace(/\[\s*\]/, '[x]');
+        await updateNote(target.id, { checklistContent: lines.join('\n') });
+        toast.success('Đã hoàn thành việc!', { id: 'quick-todo-done' });
+      },
+      [notes, updateNote]
+    );
 
     const handleOpenTodos = useCallback(() => {
       if (summary.firstTodoNoteId) {
@@ -116,119 +190,143 @@ export const TodayFocusStrip: React.FC<TodayFocusStripProps> = React.memo(
 
     return (
       <section
-        aria-label="Tổng quan việc hôm nay"
-        className="glass-material rounded-[20px] px-3.5 py-2.5 sm:px-4 sm:py-3 shadow-xs transition-[transform,opacity,background-color,border-color,box-shadow] duration-250 ease-spring"
+        aria-label="Tổng quan và thêm nhanh việc hôm nay"
+        className="glass-material rounded-[20px] px-3.5 py-2.5 sm:px-4 shadow-xs transition-[transform,opacity,background-color,border-color,box-shadow] duration-250 ease-spring"
       >
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
+        {/* Single Compact Header + Inline Quick-Add To-do Row */}
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2 min-w-0 flex-wrap">
             <span className="w-6 h-6 rounded-full bg-[#0071e3]/12 dark:bg-[#2997ff]/18 text-[#0066cc] dark:text-[#2997ff] flex items-center justify-center shrink-0">
               <SFSparkles size={12.5} />
             </span>
-            <span className="text-[12.5px] font-semibold text-[#1d1d1f] dark:text-white tracking-tight truncate">
+            <span className="text-[12.5px] font-semibold text-[#1d1d1f] dark:text-white tracking-tight">
               Việc hôm nay
             </span>
-            <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-black/[0.04] dark:bg-white/[0.07] text-[#6e6e73] dark:text-[#a1a1a6] shrink-0">
+            <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-black/[0.04] dark:bg-white/[0.07] text-[#6e6e73] dark:text-[#a1a1a6]">
               {todayLabel}
             </span>
-            {collapsed && (
-              <span className="hidden sm:inline-flex items-center gap-2 text-[11.5px] text-[#6e6e73] dark:text-[#a1a1a6] ml-1 truncate animate-fade-in">
-                <span>• {summary.pendingTasks} việc cần làm</span>
-                {summary.dueReminders > 0 && (
-                  <span className="text-amber-600 dark:text-amber-400 font-medium">
-                    • {summary.dueReminders} lịch nhắc
-                  </span>
-                )}
-              </span>
-            )}
-          </div>
 
-          <button
-            type="button"
-            onClick={handleToggleCollapse}
-            aria-expanded={!collapsed}
-            aria-label={collapsed ? 'Mở rộng thanh Việc hôm nay' : 'Thu gọn thanh Việc hôm nay'}
-            className="w-7 h-7 rounded-full flex items-center justify-center text-[#76767b] hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/[0.05] dark:hover:bg-white/10 active:scale-90 transition-[transform,background-color,color] duration-180 ease-spring cursor-pointer shrink-0 touch-manipulation"
-            title={collapsed ? 'Mở rộng' : 'Thu gọn'}
-          >
-            <SFChevronDown
-              size={13}
-              className={`transition-transform duration-200 ease-spring ${collapsed ? '-rotate-90' : 'rotate-0'}`}
-            />
-          </button>
-        </div>
+            {/* Compact Live Status Pills */}
+            <button
+              type="button"
+              onClick={handleOpenTodos}
+              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11.5px] font-medium bg-[#0071e3]/10 dark:bg-[#2997ff]/15 text-[#0066cc] dark:text-[#2997ff] hover:bg-[#0071e3]/18 active:scale-95 transition-[transform,background-color] duration-150 ease-spring cursor-pointer"
+              title="Mở danh sách To-do trong Ghi chú nhanh"
+            >
+              <SFChecklist size={11.5} />
+              <span className="tabular-nums font-semibold">{summary.pendingTasks}</span>
+              <span>việc</span>
+            </button>
 
-        <div
-          className={`grid transition-[grid-template-rows,opacity,margin] duration-250 ease-spring ${
-            collapsed ? 'grid-rows-[0fr] opacity-0 mt-0' : 'grid-rows-[1fr] opacity-100 mt-2.5'
-          }`}
-        >
-          <div className="overflow-hidden">
-            <div className="flex items-center gap-2 flex-wrap">
-              {/* Pending To-do Pill */}
-              <button
-                type="button"
-                onClick={handleOpenTodos}
-                className="group inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-[12px] font-medium bg-white/80 dark:bg-white/[0.07] hover:bg-white dark:hover:bg-white/[0.14] text-[#1d1d1f] dark:text-[#f5f5f7] border border-black/[0.07] dark:border-white/[0.11] shadow-2xs hover:shadow-sm active:scale-[0.97] transition-[transform,background-color,box-shadow] duration-180 ease-spring cursor-pointer touch-manipulation"
-              >
-                <SFChecklist size={13.5} className="text-[#0071e3] dark:text-[#2997ff]" />
-                <span>
-                  <strong className="font-semibold tabular-nums">{summary.pendingTasks}</strong> việc chưa xong
-                </span>
-                {summary.completedTasks > 0 && (
-                  <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
-                    ({summary.completedTasks} xong)
-                  </span>
-                )}
-                <SFArrowRight
-                  size={11}
-                  className="text-[#8e8e93] group-hover:translate-x-0.5 group-hover:text-[#0071e3] dark:group-hover:text-[#2997ff] transition-transform duration-150"
-                />
-              </button>
-
-              {/* Due Reminders Pill */}
+            {summary.dueReminders > 0 && (
               <button
                 type="button"
                 onClick={handleOpenReminders}
-                className={`group inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-[12px] font-medium border shadow-2xs active:scale-[0.97] transition-[transform,background-color,box-shadow] duration-180 ease-spring cursor-pointer touch-manipulation ${
-                  summary.dueReminders > 0
-                    ? 'bg-amber-500/12 dark:bg-amber-500/18 text-amber-700 dark:text-amber-300 border-amber-500/35 hover:bg-amber-500/18'
-                    : 'bg-white/80 dark:bg-white/[0.07] hover:bg-white dark:hover:bg-white/[0.14] text-[#6e6e73] dark:text-[#a1a1a6] border-black/[0.07] dark:border-white/[0.11]'
-                }`}
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11.5px] font-semibold bg-amber-500/14 text-amber-700 dark:text-amber-300 hover:bg-amber-500/22 active:scale-95 transition-[transform,background-color] duration-150 ease-spring cursor-pointer"
+                title="Mở nhắc nhở đến hạn hôm nay"
               >
-                <SFBell size={13} className={summary.dueReminders > 0 ? 'text-amber-500' : 'text-[#8e8e93]'} />
-                <span>
-                  {summary.dueReminders > 0 ? (
-                    <>
-                      <strong className="font-semibold tabular-nums">{summary.dueReminders}</strong> lịch nhắc hôm nay
-                    </>
-                  ) : (
-                    'Không có nhắc nhở đến hạn'
-                  )}
-                </span>
+                <SFBell size={11} className="text-amber-500" />
+                <span className="tabular-nums">{summary.dueReminders}</span>
+                <span>nhắc nhở</span>
               </button>
+            )}
 
-              {/* Pinned Filter Shortcut Pill */}
+            {pinnedCount > 0 && (
               <button
                 type="button"
                 onClick={onFilterPinned}
                 aria-pressed={onlyFavoritesActive}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] font-medium border shadow-2xs active:scale-[0.97] transition-[transform,background-color,box-shadow,border-color] duration-180 ease-spring cursor-pointer touch-manipulation ${
+                className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11.5px] font-medium active:scale-95 transition-[transform,background-color,color] duration-150 ease-spring cursor-pointer ${
                   onlyFavoritesActive
-                    ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/40 font-semibold'
-                    : 'bg-white/80 dark:bg-white/[0.07] hover:bg-white dark:hover:bg-white/[0.14] text-[#1d1d1f] dark:text-[#f5f5f7] border-black/[0.07] dark:border-white/[0.11]'
+                    ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300 font-semibold'
+                    : 'bg-black/[0.04] dark:bg-white/[0.07] text-[#555558] dark:text-[#d1d1d6] hover:bg-black/[0.08] dark:hover:bg-white/[0.12]'
                 }`}
+                title="Lọc nhanh các mục đã ghim"
               >
-                <SFPinFill
-                  size={12}
-                  className={onlyFavoritesActive || pinnedCount > 0 ? 'text-amber-500' : 'text-[#8e8e93]'}
-                />
-                <span>
-                  <strong className="font-semibold tabular-nums">{pinnedCount}</strong> mục đã ghim
-                </span>
+                <SFPinFill size={10.5} className="text-amber-500" />
+                <span className="tabular-nums">{pinnedCount}</span>
+                <span>ghim</span>
               </button>
-            </div>
+            )}
+          </div>
+
+          {/* Inline Quick Add To-do + Collapse Toggle */}
+          <div className="flex items-center gap-1.5 w-full md:w-auto">
+            <form onSubmit={handleQuickAddTodo} className="relative flex-1 md:w-64 lg:w-72">
+              <input
+                type="text"
+                value={quickTaskText}
+                onChange={(e) => setQuickTaskText(e.target.value)}
+                placeholder="Thêm nhanh việc cần làm... (Enter)"
+                aria-label="Thêm nhanh việc cần làm"
+                className="glass-input w-full text-[12px] rounded-full pl-3.5 pr-8 py-1.5 placeholder:text-[#86868b]"
+              />
+              <button
+                type="submit"
+                disabled={!quickTaskText.trim()}
+                className="w-6 h-6 rounded-full bg-[#0071e3] disabled:bg-black/10 dark:disabled:bg-white/10 text-white disabled:text-[#86868b] flex items-center justify-center absolute right-1 top-1/2 -translate-y-1/2 active:scale-90 transition-[transform,background-color] duration-150 ease-spring cursor-pointer disabled:cursor-default"
+                title="Thêm vào To-do"
+                aria-label="Thêm việc"
+              >
+                <SFPlus size={11.5} />
+              </button>
+            </form>
+
+            {summary.topPending.length > 0 && (
+              <button
+                type="button"
+                onClick={handleToggleCollapse}
+                aria-expanded={!collapsed}
+                aria-label={collapsed ? 'Hiện danh sách việc chưa xong' : 'Thu gọn danh sách việc'}
+                className="w-7 h-7 rounded-full flex items-center justify-center text-[#76767b] hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/[0.05] dark:hover:bg-white/10 active:scale-90 transition-[transform,background-color,color] duration-180 ease-spring cursor-pointer shrink-0 touch-manipulation"
+                title={collapsed ? 'Hiện việc chưa xong' : 'Thu gọn'}
+              >
+                <SFChevronDown
+                  size={12.5}
+                  className={`transition-transform duration-200 ease-spring ${collapsed ? '-rotate-90' : 'rotate-0'}`}
+                />
+              </button>
+            )}
           </div>
         </div>
+
+        {/* Smooth Expandable Live Pending Tasks (only rendered when tasks exist) */}
+        {summary.topPending.length > 0 && (
+          <div
+            className={`grid transition-[grid-template-rows,opacity,margin] duration-250 ease-spring ${
+              collapsed ? 'grid-rows-[0fr] opacity-0 mt-0' : 'grid-rows-[1fr] opacity-100 mt-2.5'
+            }`}
+          >
+            <div className="overflow-hidden">
+              <div className="pt-2 border-t border-black/[0.05] dark:border-white/[0.07] flex items-center gap-2 flex-wrap">
+                {summary.topPending.map((task) => (
+                  <button
+                    key={`${task.noteId}-${task.lineIndex}`}
+                    type="button"
+                    onClick={() => handleCompleteInlineTodo(task)}
+                    className="group/task inline-flex items-center gap-1.5 max-w-full px-2.5 py-1 rounded-full text-[12px] bg-white/80 dark:bg-white/[0.06] hover:bg-emerald-500/10 dark:hover:bg-emerald-500/15 border border-black/[0.07] dark:border-white/[0.1] text-[#1d1d1f] dark:text-[#f5f5f7] active:scale-95 transition-[transform,background-color,border-color] duration-150 ease-spring cursor-pointer touch-manipulation"
+                    title="Bấm để đánh dấu hoàn thành ngay"
+                  >
+                    <span className="w-4 h-4 rounded-full border border-black/20 dark:border-white/25 group-hover/task:border-emerald-500 group-hover/task:bg-emerald-500 text-transparent group-hover/task:text-white flex items-center justify-center transition-colors shrink-0">
+                      <SFCheckmark size={9.5} />
+                    </span>
+                    <span className="truncate max-w-[220px] sm:max-w-[260px]">{task.text}</span>
+                  </button>
+                ))}
+                {summary.pendingTasks > summary.topPending.length && (
+                  <button
+                    type="button"
+                    onClick={handleOpenTodos}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11.5px] font-semibold text-[#0066cc] dark:text-[#2997ff] hover:bg-[#0071e3]/10 transition-colors cursor-pointer"
+                  >
+                    <span>+{summary.pendingTasks - summary.topPending.length} việc khác</span>
+                    <SFArrowRight size={10.5} />
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
       </section>
     );
   }

@@ -9,6 +9,7 @@ import {
   SFChevronDown,
 } from 'sf-symbols-lib';
 import { CloseButton } from '@/components/ui/close-button';
+import { useAnimatedPresence } from '@/hooks/useAnimatedPresence';
 import type { LinkItem } from '@/types/workspace';
 import type { WorkspaceTabType } from '../hooks/useWorkspaceData';
 
@@ -52,6 +53,8 @@ export const WorkspaceSearchBar: React.FC<WorkspaceSearchBarProps> = React.memo(
   }) => {
     const [categoryDropdownOpen, setCategoryDropdownOpen] = useState(false);
     const [storeTypeDropdownOpen, setStoreTypeDropdownOpen] = useState(false);
+    const categoryPresence = useAnimatedPresence(categoryDropdownOpen, 180);
+    const storeTypePresence = useAnimatedPresence(storeTypeDropdownOpen, 180);
     const categoryDropdownRef = useRef<HTMLDivElement>(null);
     const storeTypeDropdownRef = useRef<HTMLDivElement>(null);
     const searchInputRef = useRef<HTMLInputElement>(null);
@@ -229,8 +232,8 @@ export const WorkspaceSearchBar: React.FC<WorkspaceSearchBarProps> = React.memo(
                   />
                 </button>
 
-                {categoryDropdownOpen && (
-                  <div className="absolute left-0 md:left-auto md:right-0 top-full mt-2 w-64 max-w-[calc(100vw-2rem)] rounded-2xl bg-white/96 dark:bg-[#1c1c24]/96 backdrop-blur-lg border border-black/10 dark:border-white/15 p-1.5 shadow-[0_20px_48px_-6px_rgba(0,0,0,0.25),0_6px_16px_rgba(0,0,0,0.08)] z-50 apple-popover-tr">
+                {categoryPresence.shouldRender && (
+                  <div className={`absolute left-0 md:left-auto md:right-0 top-full mt-2 w-64 max-w-[calc(100vw-2rem)] rounded-2xl bg-white/96 dark:bg-[#1c1c24]/96 backdrop-blur-lg border border-black/10 dark:border-white/15 p-1.5 shadow-[0_20px_48px_-6px_rgba(0,0,0,0.25),0_6px_16px_rgba(0,0,0,0.08)] z-50 ${categoryPresence.isExiting ? 'apple-popover-close-tr pointer-events-none' : 'apple-popover-tr'}`}>
                     <div className="max-h-60 overflow-y-auto space-y-0.5 pr-0.5">
                       <button
                         type="button"
@@ -322,8 +325,8 @@ export const WorkspaceSearchBar: React.FC<WorkspaceSearchBarProps> = React.memo(
                 />
               </button>
 
-              {storeTypeDropdownOpen && (
-                <div className="absolute left-0 md:left-auto md:right-0 top-full mt-2 w-60 max-w-[calc(100vw-2rem)] rounded-2xl bg-white/96 dark:bg-[#1c1c24]/96 backdrop-blur-lg border border-black/10 dark:border-white/15 p-1.5 shadow-[0_20px_48px_-6px_rgba(0,0,0,0.25),0_6px_16px_rgba(0,0,0,0.08)] z-50 apple-popover-tr">
+              {storeTypePresence.shouldRender && (
+                <div className={`absolute left-0 md:left-auto md:right-0 top-full mt-2 w-60 max-w-[calc(100vw-2rem)] rounded-2xl bg-white/96 dark:bg-[#1c1c24]/96 backdrop-blur-lg border border-black/10 dark:border-white/15 p-1.5 shadow-[0_20px_48px_-6px_rgba(0,0,0,0.25),0_6px_16px_rgba(0,0,0,0.08)] z-50 ${storeTypePresence.isExiting ? 'apple-popover-close-tr pointer-events-none' : 'apple-popover-tr'}`}>
                   <div className="max-h-60 overflow-y-auto space-y-0.5 pr-0.5">
                     <button
                       type="button"

@@ -388,18 +388,22 @@ export const AppShell: React.FC = () => {
                   {({ isActive }) => (
                     <>
                       <span
-                        className={`relative p-1 rounded-lg transition-colors shrink-0 ${
+                        className={`p-1 rounded-lg transition-colors shrink-0 ${
                           isActive ? 'text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.25)]' : 'text-[#76767b] dark:text-[#8e8e93]'
                         }`}
                       >
                         {item.icon}
-                        {showBackupAlert && isSidebarCollapsed && (
-                          <span
-                            className="absolute top-0 right-0 w-2 h-2 rounded-full bg-amber-500 ring-2 ring-white dark:ring-[#1c1c22]"
-                            aria-label={backupHealth.label}
-                          />
-                        )}
                       </span>
+                      {showBackupAlert && isSidebarCollapsed && (
+                        <span
+                          className={`absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full pointer-events-none ${
+                            isActive
+                              ? 'bg-amber-300 ring-[1.5px] ring-white/50'
+                              : 'bg-amber-500 ring-[1.5px] ring-white/95 dark:ring-[#1c1c22]'
+                          }`}
+                          aria-label={backupHealth.label}
+                        />
+                      )}
                       {!isSidebarCollapsed && (
                         <>
                           <span className={`truncate whitespace-nowrap flex-1 ${isActive ? 'text-white font-semibold drop-shadow-[0_1px_1px_rgba(0,0,0,0.2)]' : ''}`}>

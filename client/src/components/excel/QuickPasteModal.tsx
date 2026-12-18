@@ -1,10 +1,17 @@
-import React, { useState, useMemo, useEffect } from 'react';
-import { createPortal } from 'react-dom';
-import { SFDocumentOnClipboard, SFCheckmarkCircleFill } from 'sf-symbols-lib';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import {
+  SFDocumentOnClipboard,
+  SFCheckmarkCircleFill,
+  SFShieldFill,
+  SFLink,
+  SFStorefront,
+} from 'sf-symbols-lib';
 import { Button } from '@/components/ui/button';
 import { CloseButton } from '@/components/ui/close-button';
+import { AppleLiquidDialog } from '@/components/ui/AppleLiquidDialog';
+import { AppleCheckbox } from '@/components/ui/AppleCheckbox';
 import { dataService } from '@/services/dataService';
-import { sanitizeUrl } from '@/lib/utils';
+import { sanitizeUrl, cn } from '@/lib/utils';
 import type { WorkspaceTabType } from '@/features/workspace/hooks/useWorkspaceData';
 import toast from 'react-hot-toast';
 
@@ -18,29 +25,44 @@ interface QuickPasteModalProps {
 interface ParsedRow {
   cols: string[];
   valid: boolean;
+  isDuplicate: boolean;
 }
 
 const TAB_META: Record<
   WorkspaceTabType,
-  { title: string; columns: string[]; placeholder: string; minCols: number }
+  {
+    shortLabel: string;
+    title: string;
+    columns: string[];
+    placeholder: string;
+    minCols: number;
+    headerKeywords: string[];
+  }
 > = {
   accounts: {
+    shortLabel: 'Tài khoản',
     title: 'Dán nhanh Tài khoản',
     columns: ['Phần mềm', 'Tên đăng nhập', 'Mật khẩu', 'Link', 'Ghi chú'],
-    placeholder: 'SAP Business One\tkhanh.nguyen\tMatKhau123\thttps://sap.farmersmarket.vn\tTài khoản thu mua',
+    placeholder:
+      'SAP Business One\tkhanh.nguyen\tMatKhau123\thttps://sap.farmersmarket.vn\tThu mua',
     minCols: 2,
+    headerKeywords: ['phần mềm', 'software', 'tên đăng nhập', 'username', 'tài khoản', 'mật khẩu'],
   },
   links: {
+    shortLabel: 'Links',
     title: 'Dán nhanh Links',
     columns: ['Hạng mục', 'Đường dẫn (URL)', 'Danh mục', 'Ghi chú'],
     placeholder: 'Báo cáo tồn kho tuần\thttps://docs.google.com/...\tBáo cáo\tCập nhật thứ 2',
     minCols: 2,
+    headerKeywords: ['hạng mục', 'tên', 'đường dẫn', 'url', 'link', 'danh mục'],
   },
   stores: {
+    shortLabel: 'Cửa hàng',
     title: 'Dán nhanh Cửa hàng',
     columns: ['Mã CH', 'Địa chỉ', 'Link Maps', 'Loại'],
     placeholder: 'FM01\t496 Nguyễn Thị Minh Khai, Q.3, TP.HCM\thttps://maps.google.com/...\tStandard',
     minCols: 2,
+    headerKeywords: ['mã ch', 'mã cửa hàng', 'store', 'địa chỉ', 'address', 'khu vực'],
   },
 };
 
@@ -57,28 +79,98 @@ function splitLineColumns(line: string): string[] {
   return line.split(',').map((c) => c.trim());
 }
 
+function looksLikeHeaderRow(cols: string[], keywords: string[]): boolean {
+  if (cols.length === 0) return false;
+  const joined = cols.slice(0, 3).join(' ').toLowerCase();
+  return keywords.some((kw) => joined.includes(kw));
+}
+
 export const QuickPasteModal: React.FC<QuickPasteModalProps> = ({
   isOpen,
   activeTab,
   onClose,
   onImported,
 }) => {
+  const [targetTab, setTargetTab] = useState<WorkspaceTabType>(activeTab);
   const [rawText, setRawText] = useState('');
   const [skipHeader, setSkipHeader] = useState(false);
+  const [skipDuplicates, setSkipDuplicates] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [existingKeys, setExistingKeys] = useState<Set<string>>(new Set());
 
-  const meta = TAB_META[activeTab];
+  // Sync targetTab and reset header toggle when modal opens
+  useEffect(() => {
+    if (!isOpen) return;
+    setTargetTab(activeTab);
+    setSkipHeader(false);
+  }, [isOpen, activeTab]);
 
   useEffect(() => {
     if (!isOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !submitting) {
-        onClose();
+    let cancelled = false;
+    const loadExisting = async () => {
+      try {
+        const keys = new Set<string>();
+        if (targetTab === 'accounts') {
+          const items = await dataService.getAccounts();
+          items.forEach((a) =>
+            keys.add(`${a.software.trim().toLowerCase()}::${a.username.trim().toLowerCase()}`)
+          );
+        } else if (targetTab === 'links') {
+          const items = await dataService.getLinks();
+          items.forEach((l) => {
+            if (l.link?.trim()) keys.add(l.link.trim().toLowerCase());
+            keys.add(l.hangMuc.trim().toLowerCase());
+          });
+        } else {
+          const items = await dataService.getStores();
+          items.forEach((s) => keys.add(s.storeCode.trim().toUpperCase()));
+        }
+        if (!cancelled) setExistingKeys(keys);
+      } catch {
+        // Ignore transient read error
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, submitting, onClose]);
+    void loadExisting();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, targetTab]);
+
+  const meta = TAB_META[targetTab];
+
+  const handleTextChange = useCallback(
+    (value: string) => {
+      setRawText(value);
+      const firstLine = value
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .find(Boolean);
+      if (firstLine) {
+        const firstCols = splitLineColumns(firstLine);
+        setSkipHeader(looksLikeHeaderRow(firstCols, meta.headerKeywords));
+      } else {
+        setSkipHeader(false);
+      }
+    },
+    [meta.headerKeywords]
+  );
+
+  const handlePasteFromClipboard = useCallback(async () => {
+    try {
+      const clipText = await navigator.clipboard.readText();
+      if (!clipText.trim()) {
+        toast('Clipboard hiện đang trống.', { icon: 'ℹ️', id: 'qp-clip' });
+        return;
+      }
+      handleTextChange(clipText);
+      toast.success('Đã dán nội dung từ Clipboard!', { id: 'qp-clip' });
+    } catch {
+      toast.error('Trình duyệt chặn đọc Clipboard tự động. Hãy bấm Ctrl+V vào ô bên dưới.', {
+        id: 'qp-clip',
+      });
+    }
+  }, [handleTextChange]);
 
   const parsedRows = useMemo<ParsedRow[]>(() => {
     const lines = rawText
@@ -86,25 +178,56 @@ export const QuickPasteModal: React.FC<QuickPasteModalProps> = ({
       .map((l) => l.trim())
       .filter(Boolean);
     const effective = skipHeader ? lines.slice(1) : lines;
+    const seenInBatch = new Set<string>();
+
     return effective.map((line) => {
       const cols = splitLineColumns(line);
       const valid = cols.length >= meta.minCols && Boolean(cols[0]) && Boolean(cols[1]);
-      return { cols, valid };
+      let isDuplicate = false;
+
+      if (valid) {
+        let key = '';
+        if (targetTab === 'accounts') {
+          key = `${cols[0].trim().toLowerCase()}::${cols[1].trim().toLowerCase()}`;
+        } else if (targetTab === 'links') {
+          const urlKey = cols[1].trim().toLowerCase();
+          const nameKey = cols[0].trim().toLowerCase();
+          isDuplicate = existingKeys.has(urlKey) || existingKeys.has(nameKey) || seenInBatch.has(urlKey);
+          seenInBatch.add(urlKey);
+        } else {
+          key = cols[0].trim().toUpperCase();
+        }
+        if (key) {
+          isDuplicate = existingKeys.has(key) || seenInBatch.has(key);
+          seenInBatch.add(key);
+        }
+      }
+
+      return { cols, valid, isDuplicate };
     });
-  }, [rawText, skipHeader, meta.minCols]);
+  }, [rawText, skipHeader, meta.minCols, targetTab, existingKeys]);
 
-  const validRows = useMemo(() => parsedRows.filter((r) => r.valid), [parsedRows]);
-
-  if (!isOpen) return null;
+  const importableRows = useMemo(
+    () => parsedRows.filter((r) => r.valid && (!skipDuplicates || !r.isDuplicate)),
+    [parsedRows, skipDuplicates]
+  );
+  const duplicateCount = useMemo(
+    () => parsedRows.filter((r) => r.valid && r.isDuplicate).length,
+    [parsedRows]
+  );
+  const invalidCount = useMemo(
+    () => parsedRows.filter((r) => !r.valid).length,
+    [parsedRows]
+  );
 
   const handleImport = async () => {
-    if (validRows.length === 0 || submitting) return;
+    if (importableRows.length === 0 || submitting) return;
     setSubmitting(true);
     try {
       let created = 0;
-      for (const row of validRows) {
+      for (const row of importableRows) {
         const c = row.cols;
-        if (activeTab === 'accounts') {
+        if (targetTab === 'accounts') {
           await dataService.createAccount({
             software: c[0],
             username: c[1],
@@ -113,7 +236,7 @@ export const QuickPasteModal: React.FC<QuickPasteModalProps> = ({
             note: c[4] || '',
           });
           created += 1;
-        } else if (activeTab === 'links') {
+        } else if (targetTab === 'links') {
           await dataService.createLink({
             hangMuc: c[0],
             link: sanitizeUrl(c[1]) || c[1],
@@ -132,7 +255,7 @@ export const QuickPasteModal: React.FC<QuickPasteModalProps> = ({
           created += 1;
         }
       }
-      toast.success(`Đã thêm nhanh ${created} dòng thành công!`);
+      toast.success(`Đã thêm nhanh ${created} dòng vào ${meta.shortLabel}!`);
       setRawText('');
       await onImported();
       onClose();
@@ -144,134 +267,187 @@ export const QuickPasteModal: React.FC<QuickPasteModalProps> = ({
     }
   };
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[10050] flex items-center justify-center p-3 sm:p-4 bg-black/45 dark:bg-black/70 backdrop-blur-md animate-fade-in"
-      onClick={() => !submitting && onClose()}
+  const tabOptions: { id: WorkspaceTabType; label: string; icon: React.ReactNode }[] = [
+    { id: 'accounts', label: 'Tài khoản', icon: <SFShieldFill size={12.5} /> },
+    { id: 'links', label: 'Links', icon: <SFLink size={12.5} /> },
+    { id: 'stores', label: 'Cửa hàng', icon: <SFStorefront size={12.5} /> },
+  ];
+
+  return (
+    <AppleLiquidDialog
+      isOpen={isOpen}
+      onClose={onClose}
+      zIndex={10050}
+      ariaLabel={meta.title}
+      closeOnEsc={!submitting}
+      closeOnBackdropClick={!submitting}
+      containerClassName="w-full max-w-2xl"
+      contentClassName="w-full max-h-[90dvh] flex flex-col bg-white/95 dark:bg-[#1c1c24]/96 backdrop-blur-2xl rounded-[24px] border border-white/60 dark:border-white/12 shadow-[0_28px_80px_rgba(0,0,0,0.28)] overflow-hidden"
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={meta.title}
-        onClick={(e) => e.stopPropagation()}
-        className="apple-modal-panel-enter w-full max-w-2xl max-h-[90dvh] flex flex-col bg-white/95 dark:bg-[#1c1c24]/96 backdrop-blur-2xl rounded-[24px] border border-white/60 dark:border-white/12 shadow-[0_28px_80px_rgba(0,0,0,0.28)] overflow-hidden"
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-black/[0.06] dark:border-white/10">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-2xl bg-[#0071e3]/12 dark:bg-[#2997ff]/18 text-[#0066cc] dark:text-[#2997ff] flex items-center justify-center shrink-0">
-              <SFDocumentOnClipboard size={17} />
-            </div>
-            <div className="min-w-0">
-              <h3 className="text-[15px] font-semibold text-[#1d1d1f] dark:text-white truncate">
-                {meta.title}
-              </h3>
-              <p className="text-[12px] text-[#6e6e73] dark:text-[#a1a1a6] truncate">
-                Copy trực tiếp các dòng từ Excel, Google Sheets hoặc Zalo rồi dán vào bên dưới
-              </p>
-            </div>
+      {/* Header */}
+      <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-black/[0.06] dark:border-white/10">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-9 h-9 rounded-2xl bg-[#0071e3]/12 dark:bg-[#2997ff]/18 text-[#0066cc] dark:text-[#2997ff] flex items-center justify-center shrink-0">
+            <SFDocumentOnClipboard size={17} />
           </div>
-          <CloseButton onClick={onClose} size="md" title="Đóng (Esc)" />
+          <div className="min-w-0">
+            <h3 className="text-[15px] font-semibold text-[#1d1d1f] dark:text-white truncate">
+              {meta.title}
+            </h3>
+            <p className="text-[12px] text-[#6e6e73] dark:text-[#a1a1a6] truncate">
+              Dán trực tiếp nhiều dòng từ Excel, Google Sheets hoặc Zalo
+            </p>
+          </div>
+        </div>
+        <CloseButton onClick={onClose} size="md" title="Đóng (Esc)" />
+      </div>
+
+      {/* Body */}
+      <div className="p-5 space-y-3.5 overflow-y-auto flex-1">
+        {/* Target Table Switcher + 1-Click Clipboard Paste */}
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="inline-flex items-center gap-1 p-1 rounded-full bg-black/[0.045] dark:bg-white/[0.07] border border-black/[0.05] dark:border-white/[0.08]">
+            {tabOptions.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setTargetTab(opt.id)}
+                className={cn(
+                  'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[12px] font-semibold transition-[transform,background-color,color,box-shadow] duration-180 ease-spring active:scale-95 cursor-pointer',
+                  targetTab === opt.id
+                    ? 'bg-white dark:bg-[#2c2c34] text-[#0066cc] dark:text-[#2997ff] shadow-xs'
+                    : 'text-[#6e6e73] dark:text-[#a1a1a6] hover:text-[#1d1d1f] dark:hover:text-white'
+                )}
+              >
+                {opt.icon}
+                <span>{opt.label}</span>
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={handlePasteFromClipboard}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] font-semibold bg-[#0071e3]/10 dark:bg-[#2997ff]/15 hover:bg-[#0071e3]/18 text-[#0066cc] dark:text-[#2997ff] active:scale-95 transition-[transform,background-color] duration-150 ease-spring cursor-pointer touch-manipulation"
+          >
+            <SFDocumentOnClipboard size={13} />
+            <span>Dán từ Clipboard</span>
+          </button>
         </div>
 
-        {/* Body */}
-        <div className="p-5 space-y-4 overflow-y-auto flex-1">
-          <div className="flex items-center justify-between flex-wrap gap-2">
-            <div className="flex items-center gap-1.5 flex-wrap text-[11.5px]">
-              <span className="text-[#6e6e73] dark:text-[#a1a1a6] font-medium">Thứ tự cột:</span>
-              {meta.columns.map((col, idx) => (
-                <span
-                  key={col}
-                  className="px-2 py-0.5 rounded-full bg-black/[0.04] dark:bg-white/[0.08] text-[#1d1d1f] dark:text-[#f5f5f7] font-medium"
-                >
-                  {idx + 1}. {col}
-                </span>
-              ))}
-            </div>
-            <label className="inline-flex items-center gap-1.5 text-[12px] text-[#6e6e73] dark:text-[#a1a1a6] cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={skipHeader}
-                onChange={(e) => setSkipHeader(e.target.checked)}
-                className="w-3.5 h-3.5 rounded text-[#0071e3] border-black/20 dark:border-white/20"
-              />
-              <span>Bỏ qua dòng tiêu đề đầu tiên</span>
-            </label>
-          </div>
+        {/* Column Order Chips */}
+        <div className="flex items-center gap-1.5 flex-wrap text-[11.5px]">
+          <span className="text-[#6e6e73] dark:text-[#a1a1a6] font-medium">Thứ tự cột:</span>
+          {meta.columns.map((col, idx) => (
+            <span
+              key={col}
+              className="px-2 py-0.5 rounded-full bg-black/[0.04] dark:bg-white/[0.08] text-[#1d1d1f] dark:text-[#f5f5f7] font-medium"
+            >
+              {idx + 1}. {col}
+            </span>
+          ))}
+        </div>
 
-          <textarea
-            value={rawText}
-            onChange={(e) => setRawText(e.target.value)}
-            rows={5}
-            placeholder={meta.placeholder}
-            aria-label="Nội dung dán nhanh nhiều dòng"
-            className="w-full rounded-2xl p-3.5 text-[12.5px] font-mono bg-black/[0.03] dark:bg-white/[0.05] border border-black/10 dark:border-white/12 text-[#1d1d1f] dark:text-white placeholder:text-[#86868b] focus:outline-none focus:ring-2 focus:ring-[#0071e3]/35 resize-y"
+        {/* Options Row using AppleCheckbox */}
+        <div className="flex items-center gap-4 flex-wrap">
+          <AppleCheckbox
+            size="sm"
+            checked={skipHeader}
+            onChange={setSkipHeader}
+            label={<span className="text-[12px] font-medium">Bỏ qua dòng tiêu đề đầu tiên</span>}
           />
+          <AppleCheckbox
+            size="sm"
+            checked={skipDuplicates}
+            onChange={setSkipDuplicates}
+            label={<span className="text-[12px] font-medium">Tự động bỏ qua dòng trùng lặp</span>}
+          />
+        </div>
 
-          {/* Live Preview */}
-          {parsedRows.length > 0 && (
-            <div className="space-y-2 animate-fade-in">
-              <div className="flex items-center justify-between text-[12px]">
-                <span className="font-semibold text-[#1d1d1f] dark:text-white">
-                  Xem trước ({validRows.length}/{parsedRows.length} dòng hợp lệ)
-                </span>
-                {parsedRows.length - validRows.length > 0 && (
-                  <span className="text-amber-600 dark:text-amber-400 font-medium">
-                    {parsedRows.length - validRows.length} dòng thiếu cột bắt buộc sẽ bị bỏ qua
+        <textarea
+          value={rawText}
+          onChange={(e) => handleTextChange(e.target.value)}
+          rows={5}
+          placeholder={meta.placeholder}
+          aria-label="Nội dung dán nhanh nhiều dòng"
+          className="w-full rounded-2xl p-3.5 text-[12.5px] font-mono bg-black/[0.03] dark:bg-white/[0.05] border border-black/10 dark:border-white/12 text-[#1d1d1f] dark:text-white placeholder:text-[#86868b] focus:outline-none focus:ring-2 focus:ring-[#0071e3]/35 resize-y"
+        />
+
+        {/* Live Preview */}
+        {parsedRows.length > 0 && (
+          <div className="space-y-2 animate-fade-in">
+            <div className="flex items-center justify-between gap-2 flex-wrap text-[12px]">
+              <span className="font-semibold text-[#1d1d1f] dark:text-white">
+                Sẽ thêm {importableRows.length}/{parsedRows.length} dòng
+              </span>
+              <div className="flex items-center gap-2 text-[11.5px]">
+                {duplicateCount > 0 && skipDuplicates && (
+                  <span className="px-2 py-0.5 rounded-full bg-amber-500/12 text-amber-700 dark:text-amber-300 font-medium">
+                    {duplicateCount} trùng lặp (bỏ qua)
+                  </span>
+                )}
+                {invalidCount > 0 && (
+                  <span className="px-2 py-0.5 rounded-full bg-rose-500/12 text-rose-600 dark:text-rose-400 font-medium">
+                    {invalidCount} thiếu cột bắt buộc
                   </span>
                 )}
               </div>
-              <div className="max-h-44 overflow-auto rounded-2xl border border-black/[0.07] dark:border-white/10 bg-black/[0.015] dark:bg-white/[0.02]">
-                <table className="w-full text-left text-[12px] border-collapse">
-                  <thead className="bg-black/[0.03] dark:bg-white/[0.05] text-[#6e6e73] dark:text-[#a1a1a6]">
-                    <tr>
-                      {meta.columns.slice(0, 4).map((col) => (
-                        <th key={col} className="px-3 py-2 font-semibold whitespace-nowrap">
-                          {col}
-                        </th>
+            </div>
+            <div className="max-h-44 overflow-auto rounded-2xl border border-black/[0.07] dark:border-white/10 bg-black/[0.015] dark:bg-white/[0.02]">
+              <table className="w-full text-left text-[12px] border-collapse">
+                <thead className="bg-black/[0.03] dark:bg-white/[0.05] text-[#6e6e73] dark:text-[#a1a1a6]">
+                  <tr>
+                    {meta.columns.slice(0, 4).map((col) => (
+                      <th key={col} className="px-3 py-2 font-semibold whitespace-nowrap">
+                        {col}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
+                  {parsedRows.slice(0, 12).map((row, idx) => (
+                    <tr
+                      key={idx}
+                      className={
+                        !row.valid
+                          ? 'opacity-45 bg-rose-500/[0.06]'
+                          : row.isDuplicate && skipDuplicates
+                          ? 'opacity-50 bg-amber-500/[0.06] line-through'
+                          : ''
+                      }
+                    >
+                      {meta.columns.slice(0, 4).map((_, cIdx) => (
+                        <td
+                          key={cIdx}
+                          className="px-3 py-1.5 max-w-[180px] truncate text-[#1d1d1f] dark:text-[#f5f5f7]"
+                        >
+                          {row.cols[cIdx] || '—'}
+                        </td>
                       ))}
                     </tr>
-                  </thead>
-                  <tbody className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
-                    {parsedRows.slice(0, 12).map((row, idx) => (
-                      <tr
-                        key={idx}
-                        className={row.valid ? '' : 'opacity-45 bg-rose-500/[0.06]'}
-                      >
-                        {meta.columns.slice(0, 4).map((_, cIdx) => (
-                          <td
-                            key={cIdx}
-                            className="px-3 py-1.5 max-w-[180px] truncate text-[#1d1d1f] dark:text-[#f5f5f7]"
-                          >
-                            {row.cols[cIdx] || '—'}
-                          </td>
-                        ))}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                  ))}
+                </tbody>
+              </table>
             </div>
-          )}
-        </div>
-
-        {/* Footer */}
-        <div className="flex items-center justify-end gap-2 px-5 py-3.5 border-t border-black/[0.06] dark:border-white/10 bg-black/[0.015] dark:bg-white/[0.02]">
-          <Button variant="liquiGlass" size="sm" onClick={onClose} disabled={submitting}>
-            Hủy
-          </Button>
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={handleImport}
-            disabled={validRows.length === 0 || submitting}
-            icon={<SFCheckmarkCircleFill size={14} />}
-          >
-            {submitting ? 'Đang lưu...' : `Thêm ${validRows.length} dòng`}
-          </Button>
-        </div>
+          </div>
+        )}
       </div>
-    </div>,
-    document.body
+
+      {/* Footer */}
+      <div className="flex items-center justify-end gap-2 px-5 py-3.5 border-t border-black/[0.06] dark:border-white/10 bg-black/[0.015] dark:bg-white/[0.02]">
+        <Button variant="liquiGlass" size="sm" onClick={onClose} disabled={submitting}>
+          Hủy
+        </Button>
+        <Button
+          variant="primary"
+          size="sm"
+          onClick={handleImport}
+          disabled={importableRows.length === 0 || submitting}
+          icon={<SFCheckmarkCircleFill size={14} />}
+        >
+          {submitting ? 'Đang lưu...' : `Thêm ${importableRows.length} dòng`}
+        </Button>
+      </div>
+    </AppleLiquidDialog>
   );
 };

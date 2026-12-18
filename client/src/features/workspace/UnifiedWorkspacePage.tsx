@@ -27,6 +27,7 @@ import { WorkspaceTables } from './components/WorkspaceTables';
 import { BatchActionBar } from './components/BatchActionBar';
 import { TodayFocusStrip } from './components/TodayFocusStrip';
 import { sortLinksWithFavorites } from './utils/linkSort';
+import { formatStoreSummary } from './utils/storeFormat';
 
 const QuickPasteModal = React.lazy(() =>
   import('@/components/excel/QuickPasteModal').then((m) => ({ default: m.QuickPasteModal }))
@@ -423,6 +424,33 @@ export const UnifiedWorkspacePage: React.FC = () => {
     }
   }, [activeTab, filteredLinks, filteredAccounts, filteredStores, selectedIds.size]);
 
+  const handleBatchCopy = useCallback(async () => {
+    if (selectedIds.size === 0) return;
+    let lines: string[] = [];
+    if (activeTab === 'stores') {
+      lines = filteredStores
+        .filter((s) => selectedIds.has(s.id))
+        .map((s) => formatStoreSummary(s));
+    } else if (activeTab === 'links') {
+      lines = filteredLinks
+        .filter((l) => selectedIds.has(l.id))
+        .map((l) => `• ${l.hangMuc}: ${l.link}${l.note ? ` (${l.note})` : ''}`);
+    } else {
+      lines = filteredAccounts
+        .filter((a) => selectedIds.has(a.id))
+        .map((a) => `• ${a.software} — TK: ${a.username}${a.link ? ` (${a.link})` : ''}`);
+    }
+    if (lines.length === 0) return;
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      toast.success(`Đã sao chép ${lines.length} mục đã chọn (sẵn sàng dán Zalo/Email)!`, {
+        id: 'batch-copy',
+      });
+    } catch {
+      toast.error('Trình duyệt từ chối quyền sao chép.');
+    }
+  }, [selectedIds, activeTab, filteredStores, filteredLinks, filteredAccounts]);
+
   const handleConfirmBatchDelete = useCallback(async () => {
     if (selectedIds.size === 0) return;
     try {
@@ -667,6 +695,7 @@ export const UnifiedWorkspacePage: React.FC = () => {
 
         <BatchActionBar
           selectedCount={selectedIds.size}
+          onBatchCopy={handleBatchCopy}
           onBatchDelete={() => setBatchDeleteOpen(true)}
           onClearSelection={() => setSelectedIds(new Set())}
         />
