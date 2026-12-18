@@ -2124,11 +2124,14 @@ export interface GeminiLiveTextBlock {
 const MASKED_DOTS_ONLY_REGEX = /^[•●*·.]{2,}$/;
 
 const normalizeLiveTextBlockEntry = (entry: any): GeminiLiveTextBlock | null => {
-  const text = typeof entry?.t === 'string'
+  const rawText = typeof entry?.t === 'string'
     ? entry.t.trim()
     : typeof entry?.text === 'string'
     ? entry.text.trim()
     : '';
+  const text = rawText
+    .replace(/([a-zA-Z0-9._%+-])\s*@\s*([a-zA-Z0-9.-]+)/g, '$1@$2')
+    .replace(/https?\s*:\s*\/\s*\//gi, (m: string) => m.replace(/\s+/g, ''));
   const rawBox = Array.isArray(entry?.b)
     ? entry.b
     : Array.isArray(entry?.box)
@@ -2238,13 +2241,13 @@ export const extractLiveTextBlocksWithGeminiFailover = async (
   const base64Data = dataUrlMatch[2];
 
   const bboxPrompt =
-    'You are a precision Vietnamese & English Live Text OCR engine. Detect EVERY SINGLE visible line of text in this image — including headings, paragraphs, table cells, timestamps, dates, email addresses, URLs, search bars, toolbar counters, colored buttons, status badges, and small UI labels. Never omit any small or low-contrast text.\n' +
-    'Return ONLY a JSON array of objects in reading order: [{"t": "exact verbatim text", "b": [ymin, xmin, ymax, xmax]}]\n' +
+    'Precision Vietnamese & English Live Text OCR. Extract EVERY visible text line, table cell, URL, email, phone number, SKU/store code, date, and UI label in reading order.\n' +
+    'Output ONLY JSON array: [{"t":"exact text","b":[ymin,xmin,ymax,xmax]}]\n' +
     'Rules:\n' +
-    '- "t": exact verbatim text with 100% accurate Vietnamese diacritics, numbers, punctuation, and symbols.\n' +
-    '- "b": tight bounding box [ymin, xmin, ymax, xmax] as integers from 0 to 1000 relative to the full image.\n' +
-    '- Split separate columns or separate UI buttons/chips into separate items so each bounding box tightly wraps only its own text.\n' +
-    '- If there is no text in the image, return [].';
+    '- "t": 100% accurate Vietnamese diacritics, numbers, and punctuation. Keep URLs, emails (no spaces around @ or dots), and phone numbers intact. Skip masked password dots (••••••).\n' +
+    '- "b": tight integer bbox [ymin,xmin,ymax,xmax] in 0..1000.\n' +
+    '- Split distinct table columns/buttons into separate items.\n' +
+    '- Return [] if no text.';
 
   for (const keyObj of visionKeys.slice(0, 2)) {
     if (signal?.aborted) return null;

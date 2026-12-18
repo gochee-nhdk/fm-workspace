@@ -29,7 +29,7 @@ export interface LiveTextLine {
 export type LiveTextEngine = 'gemini' | 'native' | 'tesseract';
 
 export interface SmartOcrChip {
-  type: 'url' | 'phone' | 'store';
+  type: 'url' | 'email' | 'phone' | 'store';
   label: string;
   value: string;
 }
@@ -1602,47 +1602,123 @@ export function extractTabularTextFromLines(lines: LiveTextLine[]): string {
 }
 
 /**
- * Extracts actionable Smart Chips (URLs, Vietnamese phone numbers, FM/FF store codes)
- * from recognized OCR text for 1-tap actions in the Lightbox.
+ * Extracts actionable Smart Entities (URLs, Emails, Vietnamese Phones/Hotlines, FM/FF store codes)
+ * from recognized OCR text, repairing common OCR spacing glitches around @ and dots.
  */
 export function extractSmartChipsFromText(fullText: string): SmartOcrChip[] {
   if (!fullText || !fullText.trim()) return [];
   const chips: SmartOcrChip[] = [];
   const seen = new Set<string>();
+  const perTypeCount: Record<SmartOcrChip['type'], number> = {
+    url: 0,
+    email: 0,
+    phone: 0,
+    store: 0,
+  };
 
   const pushUnique = (chip: SmartOcrChip) => {
     const key = `${chip.type}::${chip.value.toLowerCase()}`;
-    if (seen.has(key) || chips.length >= 6) return;
+    if (seen.has(key) || perTypeCount[chip.type] >= 12 || chips.length >= 24) return;
     seen.add(key);
+    perTypeCount[chip.type] += 1;
     chips.push(chip);
   };
 
-  // 1. URLs
-  const urlMatches = fullText.match(/https?:\/\/[^\s<>()\[\]"']+/gi) ?? [];
+  // Pre-normalize common OCR spaces around @ and ://
+  const normalized = fullText
+    .replace(/([a-zA-Z0-9._%+-])\s*@\s*([a-zA-Z0-9.-]+)/g, '$1@$2')
+    .replace(/https?\s*:\s*\/\s*\//gi, (m) => m.replace(/\s+/g, ''));
+
+  // 1. Emails (extract first so their domains are not duplicated as bare URLs)
+  const emailDomains = new Set<string>();
+  const emailMatches =
+    normalized.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+/g) ?? [];
+  for (const rawEmail of emailMatches) {
+    const cleaned = rawEmail.replace(/[.,;:!?]+$/, '').toLowerCase();
+    const parts = cleaned.split('@');
+    if (parts.length === 2 && parts[0].length >= 1 && parts[1].includes('.')) {
+      emailDomains.add(parts[1]);
+      pushUnique({ type: 'email', label: cleaned, value: cleaned });
+    }
+  }
+
+  // 2. Full URLs (http:// or https://)
+  const urlMatches = normalized.match(/https?:\/\/[^\s<>()\[\]"']+/gi) ?? [];
   for (const raw of urlMatches) {
-    const cleaned = raw.replace(/[.,;:!?]+$/, '');
+    const cleaned = raw.replace(/[.,;:!?)]+$/, '');
     try {
-      const host = new URL(cleaned).hostname.replace(/^www\./i, '');
-      pushUnique({ type: 'url', label: host, value: cleaned });
+      const parsed = new URL(cleaned);
+      const host = parsed.hostname.replace(/^www\./i, '');
+      const pathPart = parsed.pathname && parsed.pathname !== '/' ? parsed.pathname : '';
+      const label = `${host}${pathPart.length > 24 ? `${pathPart.slice(0, 24)}…` : pathPart}`;
+      pushUnique({ type: 'url', label, value: cleaned });
     } catch {
       // Ignore invalid URL
     }
   }
 
-  // 2. Store codes (FM01, FF02, etc.)
-  const storeMatches = fullText.match(/\b(?:FM|FF)\d{2,3}\b/gi) ?? [];
+  // 2b. Bare domains without protocol (e.g. fm-workspace.vercel.app, zalo.me/g/abc, docs.google.com/...)
+  const textWithoutEmails = normalized.replace(
+    /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+/g,
+    ' '
+  );
+  const bareDomainMatches =
+    textWithoutEmails.match(
+      /(?<![@/\w])(?:www\.)?[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*\.(?:com|vn|net|org|app|io|me|co|edu|gov|gg|ly|gle|dev|ai)(?:\.[a-zA-Z]{2,3})?(?:\/[^\s<>()\[\]"']*)?/gi
+    ) ?? [];
+  for (const rawBare of bareDomainMatches) {
+    const cleaned = rawBare.replace(/[.,;:!?)]+$/, '');
+    if (cleaned.length < 4 || emailDomains.has(cleaned.toLowerCase())) continue;
+    const withProto = /^https?:\/\//i.test(cleaned) ? cleaned : `https://${cleaned}`;
+    try {
+      const parsed = new URL(withProto);
+      const host = parsed.hostname.replace(/^www\./i, '');
+      const pathPart = parsed.pathname && parsed.pathname !== '/' ? parsed.pathname : '';
+      const label = `${host}${pathPart.length > 24 ? `${pathPart.slice(0, 24)}…` : pathPart}`;
+      pushUnique({ type: 'url', label, value: withProto });
+    } catch {
+      // Ignore invalid domain
+    }
+  }
+
+  // 3. Vietnamese phone numbers: mobile (03/05/07/08/09, +84), landlines (02x), hotlines (1800/1900)
+  const formatPhoneDisplay = (digits: string): string => {
+    const local = digits.startsWith('+84') ? `0${digits.slice(3)}` : digits;
+    if (/^(?:1800|1900)\d{4,6}$/.test(local)) {
+      return local.length === 8
+        ? `${local.slice(0, 4)} ${local.slice(4)}`
+        : `${local.slice(0, 4)} ${local.slice(4, 7)} ${local.slice(7)}`.trim();
+    }
+    if (local.length === 10) {
+      return `${local.slice(0, 4)} ${local.slice(4, 7)} ${local.slice(7)}`;
+    }
+    if (local.length === 11 && local.startsWith('02')) {
+      return `${local.slice(0, 3)} ${local.slice(3, 7)} ${local.slice(7)}`;
+    }
+    return local;
+  };
+
+  const phoneMatches =
+    normalized.match(
+      /(?:(?:\+84[\s.-]?|0)(?:3|5|7|8|9)(?:[\s.-]?\d){8}|(?:\+84[\s.-]?|0)2\d(?:[\s.-]?\d){8}|(?:1800|1900)(?:[\s.-]?\d){4,6})\b/g
+    ) ?? [];
+  for (const rawPhone of phoneMatches) {
+    const digits = rawPhone.replace(/[\s.-]/g, '');
+    const normalizedLocal = digits.startsWith('+84') ? `0${digits.slice(3)}` : digits;
+    if (normalizedLocal.length >= 8 && normalizedLocal.length <= 11) {
+      pushUnique({
+        type: 'phone',
+        label: formatPhoneDisplay(normalizedLocal),
+        value: normalizedLocal,
+      });
+    }
+  }
+
+  // 4. Store codes (FM01, FF02, etc.)
+  const storeMatches = normalized.match(/\b(?:FM|FF)\d{2,3}\b/gi) ?? [];
   for (const code of storeMatches) {
     const upper = code.toUpperCase();
     pushUnique({ type: 'store', label: upper, value: upper });
-  }
-
-  // 3. Vietnamese phone numbers (03/05/07/08/09 + 8 digits, allowing dots/spaces/dashes)
-  const phoneMatches = fullText.match(/(?:\+84|0)(?:3|5|7|8|9)(?:[\s.-]?\d){8}\b/g) ?? [];
-  for (const rawPhone of phoneMatches) {
-    const digits = rawPhone.replace(/[\s.-]/g, '');
-    if (digits.length >= 10 && digits.length <= 12) {
-      pushUnique({ type: 'phone', label: rawPhone.trim(), value: digits });
-    }
   }
 
   return chips;
