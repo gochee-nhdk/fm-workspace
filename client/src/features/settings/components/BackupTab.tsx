@@ -69,7 +69,7 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
       try {
         await dataService.resetInitialized();
         await onRefreshStats();
-        toast.success('IndexedDB đã được kiểm tra & kết nối lại thành công!');
+        toast.success('IndexedDB đã được kiểm tra & kết nối lại thành công!', { id: 'idb-repair' });
       } catch {
         toast.error('Không thể tự sửa IndexedDB. Thử F5 hoặc mở tab mới.');
       } finally {

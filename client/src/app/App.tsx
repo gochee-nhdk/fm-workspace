@@ -1,5 +1,5 @@
 import { BrowserRouter } from 'react-router-dom';
-import toast, { Toaster, resolveValue } from 'react-hot-toast';
+import toast, { Toaster, resolveValue, useToasterStore } from 'react-hot-toast';
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { SFCheckmarkCircleFill, SFExclamationmarkCircle, SFInfoCircle, SFArrowClockwise } from 'sf-symbols-lib';
 import { Analytics } from '@vercel/analytics/react';
@@ -192,8 +192,19 @@ function ServiceWorkerUpdater() {
   return null;
 }
 
+const MAX_VISIBLE_TOASTS = 3;
+
 function WorkspaceToaster() {
   const [bounds, setBounds] = useState<{ left: number; right: number }>({ left: 16, right: 16 });
+  const { toasts } = useToasterStore();
+
+  // Prevent toast flooding: keep at most MAX_VISIBLE_TOASTS visible at once
+  useEffect(() => {
+    toasts
+      .filter((t) => t.visible)
+      .filter((_, idx) => idx >= MAX_VISIBLE_TOASTS)
+      .forEach((t) => toast.dismiss(t.id));
+  }, [toasts]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;

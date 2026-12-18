@@ -2231,41 +2231,45 @@ tbody td {
    Apple Dynamic Island Toast Spring Keyframes — 120fps Liquid Physics
    ========================================================================== */
 
-/* Entry: drops down from top-center like Apple Dynamic Island — pure GPU composited 120fps */
+/* Entry: fluid Dynamic Island spring drop — pure GPU composited 120fps */
 @keyframes appleToastSpringEnter {
   0% {
     opacity: 0;
-    transform: translate3d(0, -18px, 0) scale(0.94);
+    transform: translate3d(0, -24px, 0) scale3d(0.88, 0.88, 1);
   }
-  60% {
+  55% {
     opacity: 1;
-    transform: translate3d(0, 2px, 0) scale(1.012);
+    transform: translate3d(0, 3px, 0) scale3d(1.018, 1.018, 1);
+  }
+  80% {
+    transform: translate3d(0, -1px, 0) scale3d(0.997, 0.997, 1);
   }
   100% {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
   }
 }
 
-/* Exit: glides smoothly back upward — pure GPU composited */
+/* Exit: silky upward dissolve & gentle shrink — pure GPU composited */
 @keyframes appleToastSpringExit {
   0% {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
   }
   100% {
     opacity: 0;
-    transform: translate3d(0, -14px, 0) scale(0.95);
+    transform: translate3d(0, -18px, 0) scale3d(0.92, 0.92, 1);
   }
 }
 
 .apple-toast-enter {
-  animation: appleToastSpringEnter var(--motion-duration-popover) var(--motion-ease-spring) both !important;
+  animation: appleToastSpringEnter 380ms cubic-bezier(0.22, 1, 0.36, 1) both !important;
   will-change: transform, opacity;
 }
 
 .apple-toast-exit {
-  animation: appleToastSpringExit var(--motion-duration-micro) var(--motion-ease-exit) forwards !important;
+  animation: appleToastSpringExit 220ms cubic-bezier(0.4, 0, 1, 1) forwards !important;
+  will-change: transform, opacity;
 }
 
 /* ==========================================================================
