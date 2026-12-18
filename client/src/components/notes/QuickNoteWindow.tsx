@@ -66,6 +66,7 @@ const ImageEditorModal = React.lazy(() =>
 );
 import {
   getCachedLiveTextSync,
+  hydrateLiveTextMemoryCache,
   prefetchImagesLiveText,
 } from '@/services/liveTextService';
 import { tryCalculateInlineMath } from '@/services/mathNotesService';
@@ -2380,10 +2381,13 @@ export const QuickNoteWindow: React.FC = () => {
       .filter((img) => Boolean(img.url));
   }, [activeNote?.content, activeNote?.images, localContent]);
 
-  // Proactively pre-OCR the active note's images in the background so Lightbox opens with 0ms instant Live Text
+  // Eagerly hydrate IndexedDB Live Text cache (<2ms) & pre-index uncached images in background (Zalo-style 0ms open)
   useEffect(() => {
     if (!isOpen || isMinimized || noteImages.length === 0) return;
-    prefetchImagesLiveText(noteImages.map((img) => ({ id: img.id, url: img.url })));
+    const imgList = noteImages.map((img) => ({ id: img.id, url: img.url }));
+    void hydrateLiveTextMemoryCache(imgList).then(() => {
+      prefetchImagesLiveText(imgList);
+    });
   }, [isOpen, isMinimized, activeNote?.id, noteImages]);
 
   const currentImageIndex = lightboxImage
@@ -6602,6 +6606,8 @@ export const QuickNoteWindow: React.FC = () => {
                         ? 'Đã chép'
                         : liveTextError
                         ? 'Thử lại'
+                        : liveTextHasText && liveTextStatus.lineCount > 0
+                        ? `Chép chữ (${liveTextStatus.lineCount})`
                         : 'Chép chữ'}
                     </span>
                   </button>
@@ -6791,11 +6797,11 @@ export const QuickNoteWindow: React.FC = () => {
                 )}
               </main>
 
-              {/* Bottom Floating Pill - Zoom Controls & Counter */}
+              {/* Bottom Floating Pill - Zoom Controls, Counter & Live Text Hint */}
               <footer
                 onClick={(e) => e.stopPropagation()}
                 className={cn(
-                  "flex items-center gap-3 px-4 py-1.5 rounded-full bg-white/12 dark:bg-white/[0.08] backdrop-blur-xl border border-white/20 shadow-[0_12px_36px_rgba(0,0,0,0.48),inset_0_1px_0.5px_rgba(255,255,255,0.28)] text-white text-[12px] shrink-0 z-20 transition-[transform,opacity] duration-200 ease-spring",
+                  "flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-[#14141a]/82 backdrop-blur-2xl border border-white/14 shadow-[0_14px_40px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.14)] text-white text-[12px] shrink-0 z-20 transition-[transform,opacity] duration-200 ease-spring",
                   lightboxPresence.isExiting
                     ? "translate-y-4 opacity-0 scale-95 pointer-events-none"
                     : "translate-y-0 opacity-100 scale-100"
@@ -6822,11 +6828,22 @@ export const QuickNoteWindow: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleZoomInLightbox}
+                  aria-label="Phóng to"
                   className="w-7 h-7 rounded-full hover:bg-white/18 active:scale-90 text-white/85 hover:text-white flex items-center justify-center transition-[transform,background-color,color] duration-180 ease-spring touch-manipulation cursor-pointer text-sm font-bold"
                   title="Phóng to (+)"
                 >
                   +
                 </button>
+
+                {liveTextInteractive && liveTextHasText && (
+                  <>
+                    <span className="hidden md:inline-block w-[1px] h-3.5 bg-white/16" />
+                    <span className="hidden md:inline-flex items-center gap-1.5 text-[11px] text-white/70 pr-1 select-none">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#30D158]" />
+                      Kéo chọn chữ · Nhấp đúp để chép dòng
+                    </span>
+                  </>
+                )}
 
                 {noteImages.length > 1 && (
                   <>

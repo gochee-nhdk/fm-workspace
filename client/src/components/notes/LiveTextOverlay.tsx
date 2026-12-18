@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import toast from 'react-hot-toast';
 import { SFSquareOnSquare } from '@/components/ui/AppleIcon';
@@ -135,8 +135,6 @@ interface SelectionPillState {
   placement: 'above' | 'below';
 }
 
-const CUTOUT_PAD_PX = 2.5;
-
 function statusFromLiveTextResult(res: LiveTextResult): LiveTextStatus {
   if (res.lines.length === 0) {
     return { state: 'empty', fullText: '', lineCount: 0 };
@@ -167,19 +165,35 @@ const LIVE_TEXT_SCOPED_STYLES = `
 
 .fm-live-text-line {
   box-sizing: border-box;
-  border-radius: 4px;
+  border-radius: 5px;
   border: 1px solid transparent;
-  transition: background-color 120ms ease, border-color 120ms ease;
+  transition: background-color 140ms cubic-bezier(0.22, 1, 0.36, 1), border-color 140ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 140ms ease;
 }
 
 .fm-live-text-layer[data-interactive="true"] .fm-live-text-line:hover {
-  background-color: rgba(10, 132, 255, 0.16);
-  border-color: rgba(10, 132, 255, 0.65);
+  background-color: rgba(10, 132, 255, 0.14);
+  border-color: rgba(10, 132, 255, 0.48);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14) inset;
 }
 
 .fm-live-text-layer[data-interactive="true"] .fm-live-text-line[data-copied="true"] {
   background-color: rgba(48, 209, 88, 0.24);
-  border-color: rgba(48, 209, 88, 0.8);
+  border-color: rgba(48, 209, 88, 0.78);
+}
+
+@keyframes fmLiveTextScanSweep {
+  0% { transform: translate3d(-100%, 0, 0); }
+  100% { transform: translate3d(200%, 0, 0); }
+}
+
+.fm-live-text-scan-bar {
+  animation: fmLiveTextScanSweep 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fm-live-text-scan-bar {
+    animation: none;
+  }
 }
 `;
 
@@ -196,12 +210,6 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
   onStatusChangeRef.current = onStatusChange;
   const lastDblClickAtRef = useRef(0);
   const copiedFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const rawMaskId = useId();
-  const spotlightMaskId = useMemo(
-    () => `fm-live-text-spotlight-${rawMaskId.replace(/[^a-zA-Z0-9_-]/g, '')}`,
-    [rawMaskId]
-  );
 
   // 0ms Instant Hydration from synchronous memory cache (zero "Đang đọc..." flash)
   const [result, setResult] = useState<LiveTextResult | null>(() =>
@@ -393,10 +401,6 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
       const lineTargetPx = lineWidthNorm * widthPx;
       const lineHeightPx = lineHeightNorm * heightPx;
 
-      const cutoutX = Math.max(0, lineLeftPx - CUTOUT_PAD_PX);
-      const cutoutY = Math.max(0, lineTopPx - CUTOUT_PAD_PX);
-      const cutoutW = Math.min(widthPx - cutoutX, lineTargetPx + CUTOUT_PAD_PX * 2);
-      const cutoutH = Math.min(heightPx - cutoutY, lineHeightPx + CUTOUT_PAD_PX * 2);
 
       const fontSizePx = Math.max(6, lineHeightNorm * heightPx * 0.9);
 
@@ -443,10 +447,6 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
         topPct: lineTopPct,
         widthPct: lineWidthPct,
         heightPct: lineHeightPct,
-        cutoutX,
-        cutoutY,
-        cutoutW,
-        cutoutH,
         fontSizePx,
         lineScaleX,
         words,
@@ -634,43 +634,14 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
       >
         <style>{LIVE_TEXT_SCOPED_STYLES}</style>
 
-        {/* Zalo-style GPU-composited SVG Spotlight Cutout Overlay */}
-        {isInteractive && imageRect.width > 0 && imageRect.height > 0 && (
-          <svg
+        {/* Subtle Apple Intelligence top shimmer ONLY while an uncached image is actively scanning */}
+        {enabled && status.state === 'scanning' && imageRect.width > 0 && imageRect.height > 0 && (
+          <div
             aria-hidden="true"
-            width={imageRect.width}
-            height={imageRect.height}
-            viewBox={`0 0 ${imageRect.width} ${imageRect.height}`}
-            preserveAspectRatio="none"
-            className="absolute inset-0 w-full h-full pointer-events-none select-none will-change-transform"
-            style={{ transform: 'translateZ(0)' }}
+            className="absolute inset-x-0 top-0 h-[2.5px] overflow-hidden pointer-events-none select-none z-20"
           >
-            <defs>
-              <mask id={spotlightMaskId}>
-                <rect x="0" y="0" width={imageRect.width} height={imageRect.height} fill="white" />
-                {renderedLines.map((line) => (
-                  <rect
-                    key={line.key}
-                    x={line.cutoutX}
-                    y={line.cutoutY}
-                    width={line.cutoutW}
-                    height={line.cutoutH}
-                    rx="4"
-                    ry="4"
-                    fill="black"
-                  />
-                ))}
-              </mask>
-            </defs>
-            <rect
-              x="0"
-              y="0"
-              width={imageRect.width}
-              height={imageRect.height}
-              fill="rgba(0, 0, 0, 0.36)"
-              mask={`url(#${spotlightMaskId})`}
-            />
-          </svg>
+            <div className="fm-live-text-scan-bar h-full w-1/2 bg-gradient-to-r from-transparent via-[#0A84FF] to-transparent opacity-90" />
+          </div>
         )}
 
         {/* Transparent selectable text layer locked 1:1 to painted image pixels */}
@@ -790,6 +761,9 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
             >
               <SFSquareOnSquare size={12.5} className="text-[#60A5FA] shrink-0" />
               <span>Sao chép</span>
+              <span className="text-[10.5px] font-mono text-white/55 pl-0.5">
+                {selectionPill.text.length}
+              </span>
             </button>
           </div>,
           document.body

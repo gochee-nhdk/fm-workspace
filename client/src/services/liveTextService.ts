@@ -52,14 +52,16 @@ const MAX_IMAGE_EDGE = 1600;
 const MIN_UPSCALE_TRIGGER_EDGE = 480;
 const MAX_UPSCALE_EDGE = 960;
 const MAX_REFINE_LINES = 200;
-const MAX_PREFETCH_IMAGES = 4;
+const MAX_PREFETCH_IMAGES = 8;
+const OCR_EDGE_PAD = 16;
 const WORKER_INIT_TIMEOUT_MS = 20000;
 const RECOGNIZE_TIMEOUT_MS = 25000;
 const WORKER_IDLE_TIMEOUT_MS = 180_000;
 
 const MIN_WORD_CONFIDENCE = 45;
-const MIN_LINE_CONFIDENCE = 45;
-const MIN_SINGLE_CHAR_CONFIDENCE = 68;
+const MIN_MULTI_CHAR_WORD_CONFIDENCE = 24;
+const MIN_LINE_CONFIDENCE = 30;
+const MIN_SINGLE_CHAR_CONFIDENCE = 65;
 const ALNUM_REGEX = /[\p{L}\p{N}]/u;
 const ALNUM_GLOBAL_REGEX = /[\p{L}\p{N}]/gu;
 
@@ -385,8 +387,8 @@ async function configureWorkerForFastDocuments(worker: TesseractWorker): Promise
   try {
     await worker.setParameters({
       tessedit_pageseg_mode: PSM.AUTO,
-      user_defined_dpi: '150',
-      preserve_interword_spaces: '0',
+      user_defined_dpi: '300',
+      preserve_interword_spaces: '1',
     });
   } catch {
     // Non-fatal: continue with default parameters if runtime rejects any option
@@ -542,10 +544,33 @@ function loadImageElement(imageUrl: string, signal?: AbortSignal): Promise<HTMLI
   });
 }
 
+function detectDarkBackground(img: HTMLImageElement): boolean {
+  try {
+    const sampleSize = 32;
+    const sc = document.createElement('canvas');
+    sc.width = sampleSize;
+    sc.height = sampleSize;
+    const sctx = sc.getContext('2d', { willReadFrequently: true });
+    if (!sctx) return false;
+    sctx.fillStyle = '#ffffff';
+    sctx.fillRect(0, 0, sampleSize, sampleSize);
+    sctx.drawImage(img, 0, 0, sampleSize, sampleSize);
+    const data = sctx.getImageData(0, 0, sampleSize, sampleSize).data;
+    let sumLum = 0;
+    const pixels = sampleSize * sampleSize;
+    for (let i = 0; i < data.length; i += 4) {
+      sumLum += 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+    }
+    return sumLum / pixels < 115;
+  } catch {
+    return false;
+  }
+}
+
 async function preprocessImageToCanvas(
   imageUrl: string,
   signal?: AbortSignal
-): Promise<{ canvas: HTMLCanvasElement; width: number; height: number }> {
+): Promise<{ canvas: HTMLCanvasElement; width: number; height: number; pad: number }> {
   let img: HTMLImageElement;
   let tempObjectUrl: string | null = null;
 
@@ -584,31 +609,34 @@ async function preprocessImageToCanvas(
     }
     const width = Math.max(1, Math.round(naturalWidth * scale));
     const height = Math.max(1, Math.round(naturalHeight * scale));
+    const pad = OCR_EDGE_PAD;
+    const isDarkBg = detectDarkBackground(img);
 
     const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
+    canvas.width = width + pad * 2;
+    canvas.height = height + pad * 2;
 
     const ctx = canvas.getContext('2d', { willReadFrequently: false });
     if (!ctx) {
       throw new Error('Không thể khởi tạo canvas xử lý ảnh.');
     }
 
-    // White matte ensures transparent PNGs with dark text remain high-contrast for OCR
+    // Solid white matte + 16px quiet border prevents Tesseract from clipping edge-aligned text
     ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, width, height);
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    // Lightweight native GPU/C++ grayscale + contrast boost (no per-pixel JS loop)
+
+    // Preserve colored syntax/links on light UI; auto-invert dark-mode screenshots so LSTM sees dark-on-light
     if ('filter' in ctx) {
-      ctx.filter = 'grayscale(100%) contrast(115%)';
+      ctx.filter = isDarkBg ? 'invert(100%) contrast(118%)' : 'contrast(112%)';
     }
-    ctx.drawImage(img, 0, 0, width, height);
+    ctx.drawImage(img, pad, pad, width, height);
     if ('filter' in ctx) {
       ctx.filter = 'none';
     }
 
-    return { canvas, width, height };
+    return { canvas, width, height, pad };
   } finally {
     if (tempObjectUrl) {
       URL.revokeObjectURL(tempObjectUrl);
@@ -627,8 +655,7 @@ function canvasToFastBlob(canvas: HTMLCanvasElement): Promise<Blob | HTMLCanvasE
         (blob) => {
           resolve(blob || canvas);
         },
-        'image/jpeg',
-        0.92
+        'image/png'
       );
     } catch {
       resolve(canvas);
@@ -838,7 +865,9 @@ function isValidOcrWord(
   if (!wb || wb.x1 <= wb.x0 || wb.y1 <= wb.y0) return false;
 
   const conf = typeof confidence === 'number' && Number.isFinite(confidence) ? confidence : 100;
-  if (conf < MIN_WORD_CONFIDENCE) return false;
+  const alnumCount = (wordText.match(ALNUM_GLOBAL_REGEX) || []).length;
+  const effectiveMinConf = alnumCount >= 3 ? MIN_MULTI_CHAR_WORD_CONFIDENCE : MIN_WORD_CONFIDENCE;
+  if (conf < effectiveMinConf) return false;
 
   const boxW = wb.x1 - wb.x0;
   const boxH = wb.y1 - wb.y0;
@@ -1003,9 +1032,9 @@ function scheduleIdleTask(callback: () => void): void {
     requestIdleCallback?: (cb: () => void, opts?: { timeout?: number }) => number;
   };
   if (typeof win.requestIdleCallback === 'function') {
-    win.requestIdleCallback(() => callback(), { timeout: 1500 });
+    win.requestIdleCallback(() => callback(), { timeout: 300 });
   } else {
-    window.setTimeout(callback, 350);
+    window.setTimeout(callback, 120);
   }
 }
 
@@ -1020,8 +1049,8 @@ async function executeOcrPipeline(
   const signal = options?.signal;
   if (signal?.aborted) throw createAbortError();
 
-  // 1. Preprocess image on detached canvas (downscaled <= 1600px, GPU grayscale + contrast)
-  const { canvas, width, height } = await preprocessImageToCanvas(imageUrl, signal);
+  // 1. Preprocess image on detached canvas (downscaled <= 1600px, 16px quiet border, adaptive contrast)
+  const { canvas, width, height, pad } = await preprocessImageToCanvas(imageUrl, signal);
   if (signal?.aborted) throw createAbortError();
 
   // Encode compact JPEG blob off main thread for fast worker transfer & Leptonica decode
@@ -1044,9 +1073,9 @@ async function executeOcrPipeline(
         signal
       );
 
-      // Normalize strictly against exact canvas dimensions fed into worker.recognize()
-      const normWidth = canvas.width || width;
-      const normHeight = canvas.height || height;
+      // Normalize strictly against unpadded image dimensions (subtracting OCR_EDGE_PAD border)
+      const normWidth = width || Math.max(1, canvas.width - pad * 2);
+      const normHeight = height || Math.max(1, canvas.height - pad * 2);
 
       const lines: LiveTextLine[] = [];
       const blocks = data.blocks ?? [];
@@ -1057,7 +1086,14 @@ async function executeOcrPipeline(
             const validWords: LiveTextWord[] = [];
             for (const word of line.words ?? []) {
               const wordText = (word.text || '').trim();
-              const wb = word.bbox;
+              const rawWb = word.bbox;
+              if (!rawWb) continue;
+              const wb = {
+                x0: Math.max(0, rawWb.x0 - pad),
+                y0: Math.max(0, rawWb.y0 - pad),
+                x1: Math.min(normWidth, rawWb.x1 - pad),
+                y1: Math.min(normHeight, rawWb.y1 - pad),
+              };
               if (!isValidOcrWord(wordText, wb, word.confidence, normWidth, normHeight)) {
                 continue;
               }
@@ -1161,7 +1197,25 @@ function startInFlightScan(
 }
 
 /**
- * Proactively pre-scans up to 4 uncached images in the background at idle priority
+ * Eagerly hydrates synchronous memoryCache from IndexedDB (<2ms) so previously scanned
+ * images open in 0ms with zero loading flash even after a full browser reload.
+ */
+export async function hydrateLiveTextMemoryCache(
+  images: Array<{ id: string; url: string }>
+): Promise<void> {
+  if (!Array.isArray(images) || images.length === 0) return;
+  await Promise.all(
+    images.slice(0, 12).map(async (img) => {
+      if (!img?.id || !img?.url) return;
+      const key = buildLiveTextCacheKey(img.id, img.url);
+      if (memoryCache.has(key)) return;
+      await readCache(key);
+    })
+  );
+}
+
+/**
+ * Proactively pre-scans up to 8 uncached images in the background at idle priority
  * so opening Live Text feels instant (0ms cache hit).
  * Skips automatically in Low-Power Mode to protect weak PCs.
  */
