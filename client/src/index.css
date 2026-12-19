@@ -149,16 +149,16 @@
 @layer base {
   :root {
     /* Always-on liquid motion contract, independent of Windows animation preferences. */
-    --motion-duration-press: 120ms;
-    --motion-duration-micro: 140ms;
-    --motion-duration-hover: 180ms;
-    --motion-duration-tab: 140ms;
-    --motion-duration-popover: 220ms;
-    --motion-duration-exit: 200ms;
-    --motion-duration-sidebar: 260ms;
-    --motion-duration-modal: 280ms;
-    --motion-duration-spatial: 300ms;
-    --motion-duration-iris: 380ms;
+    --motion-duration-press: 90ms;
+    --motion-duration-micro: 110ms;
+    --motion-duration-hover: 140ms;
+    --motion-duration-tab: 110ms;
+    --motion-duration-popover: 160ms;
+    --motion-duration-exit: 140ms;
+    --motion-duration-sidebar: 200ms;
+    --motion-duration-modal: 190ms;
+    --motion-duration-spatial: 210ms;
+    --motion-duration-iris: 280ms;
     --motion-ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
     --motion-ease-fluid: cubic-bezier(0.32, 0.72, 0, 1);
     --motion-ease-snappy: cubic-bezier(0.18, 0.9, 0.22, 1);

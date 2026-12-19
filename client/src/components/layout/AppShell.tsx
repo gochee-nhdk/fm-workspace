@@ -16,15 +16,17 @@ import {
 import { SFLock } from 'sf-symbols-lib';
 import { QuickNoteFloatingButton } from '@/components/notes/QuickNoteFloatingButton';
 
-const CommandPalette = React.lazy(() =>
-  import('@/components/ui/command-palette').then((m) => ({ default: m.CommandPalette }))
-);
-const ExcelImportModal = React.lazy(() =>
-  import('@/components/excel/ExcelImportModal').then((m) => ({ default: m.ExcelImportModal }))
-);
-const QuickNoteWindow = React.lazy(() =>
-  import('@/components/notes/QuickNoteWindow').then((m) => ({ default: m.QuickNoteWindow }))
-);
+const loadCommandPalette = () =>
+  import('@/components/ui/command-palette').then((m) => ({ default: m.CommandPalette }));
+const loadExcelImportModal = () =>
+  import('@/components/excel/ExcelImportModal').then((m) => ({ default: m.ExcelImportModal }));
+const loadQuickNoteWindow = () =>
+  import('@/components/notes/QuickNoteWindow').then((m) => ({ default: m.QuickNoteWindow }));
+const prefetchSettingsPage = () => import('@/features/settings/SettingsPage');
+
+const CommandPalette = React.lazy(loadCommandPalette);
+const ExcelImportModal = React.lazy(loadExcelImportModal);
+const QuickNoteWindow = React.lazy(loadQuickNoteWindow);
 import { useUiStore, resolveTheme } from '@/stores/ui-store';
 import { toggleThemeWithIris } from '@/lib/themeTransition';
 import { useNoteStore } from '@/stores/note-store';
@@ -84,6 +86,27 @@ export const AppShell: React.FC = () => {
       setHasOpenedQuickNote(true);
     }
   }, [isNoteOpen, hasOpenedQuickNote]);
+
+  // Prefetch frequently clicked lazy chunks during browser idle time so first click has 0ms network wait
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const conn = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+    if (conn?.saveData || conn?.effectiveType === '2g' || conn?.effectiveType === 'slow-2g') return;
+
+    const warmChunks = () => {
+      void loadQuickNoteWindow().catch(() => {});
+      void loadCommandPalette().catch(() => {});
+      void prefetchSettingsPage().catch(() => {});
+      void loadExcelImportModal().catch(() => {});
+    };
+
+    if ('requestIdleCallback' in window) {
+      const idleId = window.requestIdleCallback(warmChunks, { timeout: 2500 });
+      return () => window.cancelIdleCallback(idleId);
+    }
+    const timerId = setTimeout(warmChunks, 1200);
+    return () => clearTimeout(timerId);
+  }, []);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem('fm_sidebar_collapsed');
@@ -337,6 +360,7 @@ export const AppShell: React.FC = () => {
                 to={item.to}
                 end={item.to === '/'}
                 data-tab-id={item.to}
+                onPointerEnter={item.to === '/settings' ? () => void prefetchSettingsPage().catch(() => {}) : undefined}
                 title={isSidebarCollapsed ? item.label : undefined}
                 className={({ isActive }) =>
                   `relative z-10 flex items-center ${
@@ -625,8 +649,8 @@ export const AppShell: React.FC = () => {
           document.body
         )}
 
-      {/* Global Command Palette (Lazy-loaded on first open, kept mounted so close animation completes) */}
-      {hasOpenedCommandPalette && (
+      {/* Global Command Palette (Mounted immediately on first open, kept mounted so close animation completes) */}
+      {(commandPaletteOpen || hasOpenedCommandPalette) && (
         <React.Suspense fallback={null}>
           <CommandPalette
             isOpen={commandPaletteOpen}
@@ -636,8 +660,8 @@ export const AppShell: React.FC = () => {
         </React.Suspense>
       )}
 
-      {/* Excel Import Modal (Lazy-loaded on first open, kept mounted so close animation completes) */}
-      {hasOpenedImportModal && (
+      {/* Excel Import Modal (Mounted immediately on first open, kept mounted so close animation completes) */}
+      {(importModalOpen || hasOpenedImportModal) && (
         <React.Suspense fallback={null}>
           <ExcelImportModal
             isOpen={importModalOpen}
@@ -650,8 +674,8 @@ export const AppShell: React.FC = () => {
         </React.Suspense>
       )}
 
-      {/* Quick Note Floating Capsule & Interactive Window (True on-demand lazy mount) */}
-      {hasOpenedQuickNote && (
+      {/* Quick Note Floating Capsule & Interactive Window (Immediate mount on open, prefetched on idle) */}
+      {(isNoteOpen || hasOpenedQuickNote) && (
         <ErrorBoundary compact fallbackTitle="Cửa sổ Ghi chú nhanh gặp sự cố">
           <React.Suspense fallback={null}>
             <QuickNoteWindow />

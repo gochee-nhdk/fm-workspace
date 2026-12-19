@@ -145,7 +145,7 @@ class DataService {
       updatedAt: now,
     };
     await idbPut(STORES.LINKS, newLink);
-    await this.logActivity('create', 'LINK', newLink.id, `Đã thêm liên kết: ${newLink.hangMuc}`);
+    void this.logActivity('create', 'LINK', newLink.id, `Đã thêm liên kết: ${newLink.hangMuc}`);
     return newLink;
   }
 
@@ -160,7 +160,7 @@ class DataService {
       updatedAt: new Date().toISOString(),
     };
     await idbPut(STORES.LINKS, updated);
-    await this.logActivity('update', 'LINK', updated.id, `Đã cập nhật liên kết: ${updated.hangMuc}`);
+    void this.logActivity('update', 'LINK', updated.id, `Đã cập nhật liên kết: ${updated.hangMuc}`);
     return updated;
   }
 
@@ -175,7 +175,7 @@ class DataService {
     const existing = await idbGetById<LinkItem>(STORES.LINKS, id);
     await idbDelete(STORES.LINKS, id);
     if (existing) {
-      await this.logActivity('delete', 'LINK', id, `Đã xóa liên kết: ${existing.hangMuc}`);
+      void this.logActivity('delete', 'LINK', id, `Đã xóa liên kết: ${existing.hangMuc}`);
     }
   }
 
@@ -251,7 +251,7 @@ class DataService {
     };
     await idbPut(STORES.ACCOUNTS, storedAccount);
     // Security: DO NOT log password in activity details!
-    await this.logActivity('create', 'ACCOUNT', storedAccount.id, `Đã thêm tài khoản: ${storedAccount.software} (${storedAccount.username})`);
+    void this.logActivity('create', 'ACCOUNT', storedAccount.id, `Đã thêm tài khoản: ${storedAccount.software} (${storedAccount.username})`);
     return { ...storedAccount, password: plainPassword };
   }
 
@@ -275,7 +275,7 @@ class DataService {
     };
     await idbPut(STORES.ACCOUNTS, updated);
     // Security: DO NOT log password in activity details!
-    await this.logActivity('update', 'ACCOUNT', updated.id, `Đã cập nhật tài khoản: ${updated.software} (${updated.username})`);
+    void this.logActivity('update', 'ACCOUNT', updated.id, `Đã cập nhật tài khoản: ${updated.software} (${updated.username})`);
     return { ...updated, password: nextPlainPassword };
   }
 
@@ -291,7 +291,7 @@ class DataService {
     const existing = await idbGetById<AccountItem>(STORES.ACCOUNTS, id);
     await idbDelete(STORES.ACCOUNTS, id);
     if (existing) {
-      await this.logActivity('delete', 'ACCOUNT', id, `Đã xóa tài khoản: ${existing.software} (${existing.username})`);
+      void this.logActivity('delete', 'ACCOUNT', id, `Đã xóa tài khoản: ${existing.software} (${existing.username})`);
     }
   }
 
@@ -328,7 +328,7 @@ class DataService {
       updatedAt: now,
     };
     await idbPut(STORES.STORES, newStore);
-    await this.logActivity('create', 'STORE', newStore.id, `Đã thêm cửa hàng: ${newStore.storeCode}`);
+    void this.logActivity('create', 'STORE', newStore.id, `Đã thêm cửa hàng: ${newStore.storeCode}`);
     return newStore;
   }
 
@@ -343,7 +343,7 @@ class DataService {
       updatedAt: new Date().toISOString(),
     };
     await idbPut(STORES.STORES, updated);
-    await this.logActivity('update', 'STORE', updated.id, `Đã cập nhật cửa hàng: ${updated.storeCode}`);
+    void this.logActivity('update', 'STORE', updated.id, `Đã cập nhật cửa hàng: ${updated.storeCode}`);
     return updated;
   }
 
@@ -359,7 +359,7 @@ class DataService {
     const existing = await idbGetById<StoreItem>(STORES.STORES, id);
     await idbDelete(STORES.STORES, id);
     if (existing) {
-      await this.logActivity('delete', 'STORE', id, `Đã xóa cửa hàng: ${existing.storeCode}`);
+      void this.logActivity('delete', 'STORE', id, `Đã xóa cửa hàng: ${existing.storeCode}`);
     }
   }
 
@@ -392,7 +392,7 @@ class DataService {
   // ==================== SYSTEM ACTIONS ====================
   async clearAllData(): Promise<void> {
     // IMPORTANT: Log BEFORE clearing — after clear, the activity store is also wiped!
-    await this.logActivity('delete', 'ALL', 'all', 'Đã xóa toàn bộ dữ liệu workspace');
+    void this.logActivity('delete', 'ALL', 'all', 'Đã xóa toàn bộ dữ liệu workspace');
     await idbClearAll();
     // Clear note cache as well to prevent resurrection
     noteService.clearCache();
@@ -420,7 +420,7 @@ class DataService {
     try {
       await useNoteStore.getState().loadNotes();
     } catch (_) {}
-    await this.logActivity('create', 'ALL', 'seed-restore', 'Đã khôi phục dữ liệu mẫu ban đầu');
+    void this.logActivity('create', 'ALL', 'seed-restore', 'Đã khôi phục dữ liệu mẫu ban đầu');
   }
 
   /** Synchronously invalidate initialized state without triggering seeding yet */

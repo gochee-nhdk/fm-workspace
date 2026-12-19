@@ -18,16 +18,16 @@ import { useUiStore } from '../stores/ui-store';
  */
 export const motionTokens = {
   duration: {
-    press:      120,  // 120ms — tactile press instant feedback
-    micro:      140,  // 140ms — micro-interaction (icon swap, badge)
-    hover:      180,  // 180ms — hover state morphing
-    tabContent: 140,  // crisp directional content glide
-    popover:    220,  // popover expand from trigger origin
-    exit:       200,  // keep dialog unmount timing aligned with the exit keyframe
-    sidebar:    260,  // sidebar width morph
-    modal:      280,  // modal sheet entrance
-    spatial:    300,  // large spatial transitions (window open)
-    themeIris:  380,  // circular iris theme transition
+    press:      90,   // 90ms — tactile press instant feedback
+    micro:      110,  // 110ms — micro-interaction (icon swap, badge)
+    hover:      140,  // 140ms — hover state morphing
+    tabContent: 110,  // crisp directional content glide
+    popover:    160,  // popover expand from trigger origin
+    exit:       140,  // keep dialog unmount timing aligned with the exit keyframe
+    sidebar:    200,  // sidebar width morph
+    modal:      190,  // snappy modal sheet entrance
+    spatial:    210,  // large spatial transitions (window open)
+    themeIris:  280,  // circular iris theme transition
   },
   easing: {
     // Apple's signature: immediate acceleration, ultra-smooth overshooting deceleration

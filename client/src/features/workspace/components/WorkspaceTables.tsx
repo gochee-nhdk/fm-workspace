@@ -242,10 +242,11 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
 
         <div className="relative">
           {/* 1. SHEET: QUICK LINKS */}
+          {activeTab === 'links' && (
           <div
             role="tabpanel"
             aria-label="Danh sách Quick Links"
-            className={activeTab === 'links' ? `${animationClass} block` : 'hidden'}
+            className={`${animationClass} block`}
           >
             {!loading && filteredLinks.length === 0 ? (
               <div className="py-10 px-4">
@@ -408,8 +409,8 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
                           item={item}
                           isDragged={draggedId === item.id}
                           isDragOver={dragOverId === item.id}
-                          dropPosition={dropPosition}
-                          copiedKey={copiedKey}
+                          dropPosition={dragOverId === item.id ? dropPosition : null}
+                          copiedKey={copiedKey && copiedKey.endsWith(item.id) ? copiedKey : null}
                           isSelected={selectedIds.has(item.id)}
                           onToggleSelect={onToggleSelect}
                           onDragStart={onDragStart}
@@ -429,12 +430,14 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
               </>
             )}
           </div>
+          )}
 
           {/* 2. SHEET: ACCOUNT VAULT */}
+          {activeTab === 'accounts' && (
           <div
             role="tabpanel"
             aria-label="Danh sách Tài khoản & Phần mềm"
-            className={activeTab === 'accounts' ? `${animationClass} block` : 'hidden'}
+            className={`${animationClass} block`}
           >
             {!loading && filteredAccounts.length === 0 ? (
               <div className="py-10 px-4">
@@ -613,8 +616,8 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
                           item={item}
                           isDragged={draggedId === item.id}
                           isDragOver={dragOverId === item.id}
-                          dropPosition={dropPosition}
-                          copiedKey={copiedKey}
+                          dropPosition={dragOverId === item.id ? dropPosition : null}
+                          copiedKey={copiedKey && copiedKey.endsWith(item.id) ? copiedKey : null}
                           showPassword={!!showPasswordMap[item.id]}
                           isSelected={selectedIds.has(item.id)}
                           onToggleSelect={onToggleSelect}
@@ -636,12 +639,14 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
               </>
             )}
           </div>
+          )}
 
           {/* 3. SHEET: STORE DIRECTORY */}
+          {activeTab === 'stores' && (
           <div
             role="tabpanel"
             aria-label="Danh sách Cửa hàng"
-            className={activeTab === 'stores' ? `${animationClass} block` : 'hidden'}
+            className={`${animationClass} block`}
           >
             {!loading && filteredStores.length === 0 ? (
               <div className="py-10 px-4">
@@ -812,8 +817,8 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
                           item={item}
                           isDragged={draggedId === item.id}
                           isDragOver={dragOverId === item.id}
-                          dropPosition={dropPosition}
-                          copiedKey={copiedKey}
+                          dropPosition={dragOverId === item.id ? dropPosition : null}
+                          copiedKey={copiedKey && copiedKey.endsWith(item.id) ? copiedKey : null}
                           isSelected={selectedIds.has(item.id)}
                           onToggleSelect={onToggleSelect}
                           onDragStart={onDragStart}
@@ -834,6 +839,7 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
               </>
             )}
           </div>
+          )}
         </div>
       </div>
     );

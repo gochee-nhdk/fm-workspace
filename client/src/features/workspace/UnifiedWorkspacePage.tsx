@@ -30,9 +30,9 @@ import { TodayFocusStrip } from './components/TodayFocusStrip';
 import { sortLinksWithFavorites } from './utils/linkSort';
 import { formatStoreSummary } from './utils/storeFormat';
 
-const QuickPasteModal = React.lazy(() =>
-  import('@/components/excel/QuickPasteModal').then((m) => ({ default: m.QuickPasteModal }))
-);
+const loadQuickPasteModal = () =>
+  import('@/components/excel/QuickPasteModal').then((m) => ({ default: m.QuickPasteModal }));
+const QuickPasteModal = React.lazy(loadQuickPasteModal);
 
 const TAB_ORDER = ['accounts', 'links', 'stores'] as const;
 
@@ -60,6 +60,9 @@ export const UnifiedWorkspacePage: React.FC = () => {
     loading,
     loadError,
     loadData,
+    upsertLink,
+    upsertAccount,
+    upsertStore,
     handleReorder,
     handleToggleFavorite,
     handleToggleFavoriteAccount,
@@ -535,6 +538,7 @@ export const UnifiedWorkspacePage: React.FC = () => {
               variant="liquiGlass"
               size="sm"
               className="h-[38px] px-3.5 sm:px-4 rounded-full text-[13px] leading-none font-medium whitespace-nowrap shrink-0"
+              onPointerEnter={() => void loadQuickPasteModal().catch(() => {})}
               onClick={() => setQuickPasteOpen(true)}
               icon={<SFDocumentOnClipboard size={14} className="text-amber-600 dark:text-amber-400" />}
               title="Dán nhanh nhiều dòng từ Excel, Google Sheets hoặc Zalo"
@@ -632,13 +636,14 @@ export const UnifiedWorkspacePage: React.FC = () => {
           onClose={() => setLinkDrawerOpen(false)}
           onSave={async (data) => {
             if (editingLink) {
-              await dataService.updateLink(editingLink.id, data);
+              const saved = await dataService.updateLink(editingLink.id, data);
+              upsertLink(saved);
               toast.success('Đã cập nhật link', { id: 'save-drawer-status' });
             } else {
-              await dataService.createLink(data);
+              const saved = await dataService.createLink(data);
+              upsertLink(saved);
               toast.success('Đã tạo link mới', { id: 'save-drawer-status' });
             }
-            await loadData();
           }}
           initialData={editingLink}
         />
@@ -648,13 +653,14 @@ export const UnifiedWorkspacePage: React.FC = () => {
           onClose={() => setAccountDrawerOpen(false)}
           onSave={async (data) => {
             if (editingAccount) {
-              await dataService.updateAccount(editingAccount.id, data);
+              const saved = await dataService.updateAccount(editingAccount.id, data);
+              upsertAccount(saved);
               toast.success('Đã cập nhật tài khoản', { id: 'save-drawer-status' });
             } else {
-              await dataService.createAccount(data);
+              const saved = await dataService.createAccount(data);
+              upsertAccount(saved);
               toast.success('Đã tạo tài khoản mới', { id: 'save-drawer-status' });
             }
-            await loadData();
           }}
           initialData={editingAccount}
         />
@@ -664,13 +670,14 @@ export const UnifiedWorkspacePage: React.FC = () => {
           onClose={() => setStoreDrawerOpen(false)}
           onSave={async (data) => {
             if (editingStore) {
-              await dataService.updateStore(editingStore.id, data);
+              const saved = await dataService.updateStore(editingStore.id, data);
+              upsertStore(saved);
               toast.success('Đã cập nhật cửa hàng', { id: 'save-drawer-status' });
             } else {
-              await dataService.createStore(data);
+              const saved = await dataService.createStore(data);
+              upsertStore(saved);
               toast.success('Đã thêm cửa hàng mới', { id: 'save-drawer-status' });
             }
-            await loadData();
           }}
           initialData={editingStore}
         />
@@ -703,14 +710,14 @@ export const UnifiedWorkspacePage: React.FC = () => {
           store={previewMapStore}
         />
 
-        {hasOpenedQuickPaste && (
+        {(quickPasteOpen || hasOpenedQuickPaste) && (
           <React.Suspense fallback={null}>
             <QuickPasteModal
               isOpen={quickPasteOpen}
               activeTab={activeTab}
               onClose={() => setQuickPasteOpen(false)}
               onImported={async () => {
-                await loadData();
+                await loadData({ silent: true });
                 window.dispatchEvent(new CustomEvent('fm:workspace-refresh'));
               }}
             />

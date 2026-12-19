@@ -136,8 +136,22 @@ const appShellTsx = fs.readFileSync(
   'utf8'
 );
 assert.ok(
-  /hasOpenedQuickNote\s*&&[\s\S]*?<QuickNoteWindow\s*\/>/.test(appShellTsx),
-  'AppShell.tsx must lazy-mount QuickNoteWindow behind hasOpenedQuickNote'
+  /\(isNoteOpen\s*\|\|\s*hasOpenedQuickNote\)\s*&&[\s\S]*?<QuickNoteWindow\s*\/>/.test(appShellTsx),
+  'AppShell.tsx must lazy-mount QuickNoteWindow immediately on first open without a useEffect delay frame'
+);
+assert.ok(
+  /requestIdleCallback/.test(appShellTsx),
+  'AppShell.tsx must prefetch frequently opened lazy chunks during browser idle time'
+);
+
+const useAnimatedPresenceTs = fs.readFileSync(
+  path.resolve(__dirname, '../hooks/useAnimatedPresence.ts'),
+  'utf8'
+);
+assert.ok(
+  /shouldRender:\s*isOpen\s*\|\|\s*mounted/.test(useAnimatedPresenceTs) &&
+    /shouldReduceMotion\(\)/.test(useAnimatedPresenceTs),
+  'useAnimatedPresence must render on frame 0 (isOpen || mounted) and collapse exit delay under reduced motion'
 );
 
 const stickyHeaderMatch = indexCss.match(/\.sticky-liquid-header\s*\{[^}]*\}/);
@@ -153,6 +167,22 @@ const workspaceTablesTsx = fs.readFileSync(
 assert.ok(
   !/backdrop-blur-/.test(workspaceTablesTsx),
   'WorkspaceTables.tsx must not apply backdrop-blur on the full-viewport data table container'
+);
+assert.ok(
+  /\{activeTab === 'links' &&/.test(workspaceTablesTsx) &&
+    /\{activeTab === 'accounts' &&/.test(workspaceTablesTsx) &&
+    /\{activeTab === 'stores' &&/.test(workspaceTablesTsx),
+  'WorkspaceTables.tsx must render only the active tab panel instead of reconciling all 3 tabs on every click'
+);
+assert.ok(
+  /copiedKey\s*&&\s*copiedKey\.endsWith\(item\.id\)/.test(workspaceTablesTsx),
+  'WorkspaceTables.tsx must scope copiedKey per row to avoid full-table re-render cascades on copy'
+);
+
+const dataServiceTs = fs.readFileSync(path.resolve(__dirname, './dataService.ts'), 'utf8');
+assert.ok(
+  !/await\s+this\.logActivity\s*\(/.test(dataServiceTs),
+  'dataService.ts must not block CRUD mutations on await this.logActivity()'
 );
 
 // Scan all .tsx files under client/src to prevent reintroducing backdrop-blur-3xl / backdrop-blur-[36px]
@@ -174,6 +204,6 @@ assert.strictEqual(
   0,
   `Disallowed heavy backdrop-blur-3xl/[36px] found in: ${heavyBlurFiles.join(', ')}`
 );
-console.log('[PASS] 7. 120fps Compositor & Anti-Lag Regression Guards passed');
+console.log('[PASS] 7. 120fps Compositor, Zero-Delay Click & Anti-Lag Regression Guards passed');
 
 console.log('=== ALL WCAG REDUCED-MOTION, LOW-POWER & ANTI-LAG PERFORMANCE TESTS PASSED ===');

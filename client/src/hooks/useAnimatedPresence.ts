@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { motionTokens } from '@/lib/motion';
+import { shouldReduceMotion } from '@/services/motionGuardian';
 
 export interface AnimatedPresenceState {
   shouldRender: boolean;
@@ -8,35 +9,42 @@ export interface AnimatedPresenceState {
 
 /**
  * useAnimatedPresence - Apple Fluid Motion Lifecycle Hook
- * Keeps components rendered in the DOM for a specified duration while `isExiting === true`
- * so closing/exit animations always complete smoothly before unmounting.
+ * Renders on the very first frame `isOpen` turns true (zero extra useEffect paint delay),
+ * and keeps components mounted only for `durationMs` while closing (0ms in reduced-motion / low-power mode).
  */
 export function useAnimatedPresence(
   isOpen: boolean,
   durationMs: number = motionTokens.duration.exit
 ): AnimatedPresenceState {
-  const [shouldRender, setShouldRender] = useState(isOpen);
+  const [mounted, setMounted] = useState(isOpen);
   const [isExiting, setIsExiting] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
-      setShouldRender(true);
+      setMounted(true);
       setIsExiting(false);
-    } else if (shouldRender) {
-      const effectiveDuration = Math.max(0, durationMs);
-      if (effectiveDuration === 0) {
-        setShouldRender(false);
-        setIsExiting(false);
-        return;
-      }
-      setIsExiting(true);
-      const timer = setTimeout(() => {
-        setShouldRender(false);
-        setIsExiting(false);
-      }, effectiveDuration);
-      return () => clearTimeout(timer);
+      return;
     }
-  }, [isOpen, durationMs, shouldRender]);
 
-  return { shouldRender, isExiting };
+    if (!mounted) return;
+
+    const effectiveDuration = shouldReduceMotion() ? 0 : Math.max(0, durationMs);
+    if (effectiveDuration === 0) {
+      setMounted(false);
+      setIsExiting(false);
+      return;
+    }
+
+    setIsExiting(true);
+    const timer = setTimeout(() => {
+      setMounted(false);
+      setIsExiting(false);
+    }, effectiveDuration);
+    return () => clearTimeout(timer);
+  }, [isOpen, durationMs, mounted]);
+
+  return {
+    shouldRender: isOpen || mounted,
+    isExiting: !isOpen && (isExiting || (mounted && !shouldReduceMotion() && durationMs > 0)),
+  };
 }

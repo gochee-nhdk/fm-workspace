@@ -46,10 +46,12 @@ export function useWorkspaceData() {
     };
   }, []);
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (options?: { silent?: boolean }) => {
     const reqId = ++requestIdRef.current;
     try {
-      setLoading(true);
+      if (!options?.silent) {
+        setLoading(true);
+      }
       setLoadError(null);
       const [l, a, s] = await Promise.all([
         dataService.getLinks(),
@@ -77,6 +79,27 @@ export function useWorkspaceData() {
     loadData();
   }, [loadData]);
 
+  const upsertLink = useCallback((saved: LinkItem) => {
+    setLinks((prev) => {
+      const exists = prev.some((item) => item.id === saved.id);
+      return exists ? prev.map((item) => (item.id === saved.id ? saved : item)) : [...prev, saved];
+    });
+  }, []);
+
+  const upsertAccount = useCallback((saved: AccountItem) => {
+    setAccounts((prev) => {
+      const exists = prev.some((item) => item.id === saved.id);
+      return exists ? prev.map((item) => (item.id === saved.id ? saved : item)) : [...prev, saved];
+    });
+  }, []);
+
+  const upsertStore = useCallback((saved: StoreItem) => {
+    setStores((prev) => {
+      const exists = prev.some((item) => item.id === saved.id);
+      return exists ? prev.map((item) => (item.id === saved.id ? saved : item)) : [...prev, saved];
+    });
+  }, []);
+
   const handleReorder = useCallback(
     async (
       type: WorkspaceTabType,
@@ -96,7 +119,7 @@ export function useWorkspaceData() {
           toast.success('Đã lưu thứ tự mới!', { id: 'reorder-toast', duration: 1200 });
         } catch {
           toast.error('Không thể lưu thứ tự');
-          loadData();
+          loadData({ silent: true });
         }
       } else if (type === 'links') {
         const updated = reorderList(links, sourceId, targetId, position);
@@ -108,7 +131,7 @@ export function useWorkspaceData() {
           toast.success('Đã lưu thứ tự mới!', { id: 'reorder-toast', duration: 1200 });
         } catch {
           toast.error('Không thể lưu thứ tự');
-          loadData();
+          loadData({ silent: true });
         }
       } else if (type === 'stores') {
         const updated = reorderList(stores, sourceId, targetId, position);
@@ -120,7 +143,7 @@ export function useWorkspaceData() {
           toast.success('Đã lưu thứ tự mới!', { id: 'reorder-toast', duration: 1200 });
         } catch {
           toast.error('Không thể lưu thứ tự');
-          loadData();
+          loadData({ silent: true });
         }
       }
     },
@@ -129,45 +152,78 @@ export function useWorkspaceData() {
 
   const handleToggleFavorite = useCallback(async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
+    let nextFavorite = true;
+    setLinks((prev) =>
+      prev.map((l) => {
+        if (l.id !== id) return l;
+        nextFavorite = !l.favorite;
+        return { ...l, favorite: nextFavorite };
+      })
+    );
+    toast.success(nextFavorite ? 'Đã thêm vào yêu thích' : 'Đã bỏ yêu thích', {
+      id: 'favorite-status',
+    });
     try {
       const updated = await dataService.toggleFavoriteLink(id);
-      if (updated) {
+      if (updated && isMountedRef.current) {
         setLinks((prev) => prev.map((l) => (l.id === id ? updated : l)));
-        toast.success(updated.favorite ? 'Đã thêm vào yêu thích' : 'Đã bỏ yêu thích', {
-          id: 'favorite-status',
-        });
       }
     } catch {
+      if (isMountedRef.current) {
+        setLinks((prev) => prev.map((l) => (l.id === id ? { ...l, favorite: !nextFavorite } : l)));
+      }
       toast.error('Lỗi khi cập nhật trạng thái', { id: 'favorite-status' });
     }
   }, []);
 
   const handleToggleFavoriteAccount = useCallback(async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
+    let nextFavorite = true;
+    setAccounts((prev) =>
+      prev.map((a) => {
+        if (a.id !== id) return a;
+        nextFavorite = !a.favorite;
+        return { ...a, favorite: nextFavorite };
+      })
+    );
+    toast.success(nextFavorite ? 'Đã ghim tài khoản lên đầu' : 'Đã bỏ ghim tài khoản', {
+      id: 'favorite-status',
+    });
     try {
       const updated = await dataService.toggleFavoriteAccount(id);
-      if (updated) {
+      if (updated && isMountedRef.current) {
         setAccounts((prev) => prev.map((a) => (a.id === id ? updated : a)));
-        toast.success(updated.favorite ? 'Đã ghim tài khoản lên đầu' : 'Đã bỏ ghim tài khoản', {
-          id: 'favorite-status',
-        });
       }
     } catch {
+      if (isMountedRef.current) {
+        setAccounts((prev) => prev.map((a) => (a.id === id ? { ...a, favorite: !nextFavorite } : a)));
+      }
       toast.error('Lỗi khi cập nhật trạng thái ghim', { id: 'favorite-status' });
     }
   }, []);
 
   const handleToggleFavoriteStore = useCallback(async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
+    let nextFavorite = true;
+    setStores((prev) =>
+      prev.map((s) => {
+        if (s.id !== id) return s;
+        nextFavorite = !s.favorite;
+        return { ...s, favorite: nextFavorite };
+      })
+    );
+    toast.success(nextFavorite ? 'Đã ghim cửa hàng lên đầu' : 'Đã bỏ ghim cửa hàng', {
+      id: 'favorite-status',
+    });
     try {
       const updated = await dataService.toggleFavoriteStore(id);
-      if (updated) {
+      if (updated && isMountedRef.current) {
         setStores((prev) => prev.map((s) => (s.id === id ? updated : s)));
-        toast.success(updated.favorite ? 'Đã ghim cửa hàng lên đầu' : 'Đã bỏ ghim cửa hàng', {
-          id: 'favorite-status',
-        });
       }
     } catch {
+      if (isMountedRef.current) {
+        setStores((prev) => prev.map((s) => (s.id === id ? { ...s, favorite: !nextFavorite } : s)));
+      }
       toast.error('Lỗi khi cập nhật trạng thái ghim', { id: 'favorite-status' });
     }
   }, []);
@@ -175,39 +231,58 @@ export function useWorkspaceData() {
   const deleteSingleItem = useCallback(
     async (target: DeleteTarget) => {
       if (target.type === 'links') {
-        await dataService.deleteLink(target.id);
+        setLinks((prev) => prev.filter((item) => item.id !== target.id));
       } else if (target.type === 'accounts') {
-        await dataService.deleteAccount(target.id);
+        setAccounts((prev) => prev.filter((item) => item.id !== target.id));
       } else {
-        await dataService.deleteStore(target.id);
+        setStores((prev) => prev.filter((item) => item.id !== target.id));
       }
-      toast.success(`Đã xóa "${target.label}"`, { id: 'delete-status' });
-      await loadData();
+
+      try {
+        if (target.type === 'links') {
+          await dataService.deleteLink(target.id);
+        } else if (target.type === 'accounts') {
+          await dataService.deleteAccount(target.id);
+        } else {
+          await dataService.deleteStore(target.id);
+        }
+        toast.success(`Đã xóa "${target.label}"`, { id: 'delete-status' });
+      } catch (err) {
+        await loadData({ silent: true });
+        throw err;
+      }
     },
     [loadData]
   );
 
   const deleteBatchItems = useCallback(
     async (type: WorkspaceTabType, ids: string[]) => {
-      try {
-        const tasks =
-          type === 'links'
-            ? ids.map((id) => dataService.deleteLink(id))
-            : type === 'accounts'
-              ? ids.map((id) => dataService.deleteAccount(id))
-              : ids.map((id) => dataService.deleteStore(id));
-        const results = await Promise.allSettled(tasks);
-        const failed = results.filter((r) => r.status === 'rejected').length;
-        const succeeded = ids.length - failed;
-        if (failed === 0) {
-          toast.success(`Đã xóa ${succeeded} mục đã chọn!`);
-        } else if (succeeded > 0) {
-          toast.error(`Đã xóa ${succeeded}/${ids.length} mục; ${failed} mục gặp lỗi.`);
-        } else {
-          toast.error('Không thể xóa các mục đã chọn. Vui lòng thử lại.');
-        }
-      } finally {
-        await loadData();
+      const idSet = new Set(ids);
+      if (type === 'links') {
+        setLinks((prev) => prev.filter((item) => !idSet.has(item.id)));
+      } else if (type === 'accounts') {
+        setAccounts((prev) => prev.filter((item) => !idSet.has(item.id)));
+      } else {
+        setStores((prev) => prev.filter((item) => !idSet.has(item.id)));
+      }
+
+      const tasks =
+        type === 'links'
+          ? ids.map((id) => dataService.deleteLink(id))
+          : type === 'accounts'
+            ? ids.map((id) => dataService.deleteAccount(id))
+            : ids.map((id) => dataService.deleteStore(id));
+      const results = await Promise.allSettled(tasks);
+      const failed = results.filter((r) => r.status === 'rejected').length;
+      const succeeded = ids.length - failed;
+      if (failed === 0) {
+        toast.success(`Đã xóa ${succeeded} mục đã chọn!`);
+      } else if (succeeded > 0) {
+        toast.error(`Đã xóa ${succeeded}/${ids.length} mục; ${failed} mục gặp lỗi.`);
+        await loadData({ silent: true });
+      } else {
+        toast.error('Không thể xóa các mục đã chọn. Vui lòng thử lại.');
+        await loadData({ silent: true });
       }
     },
     [loadData]
@@ -220,6 +295,9 @@ export function useWorkspaceData() {
     loading,
     loadError,
     loadData,
+    upsertLink,
+    upsertAccount,
+    upsertStore,
     handleReorder,
     handleToggleFavorite,
     handleToggleFavoriteAccount,
