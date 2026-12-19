@@ -18,7 +18,9 @@
     "build:all": "npm --prefix server run build && npm --prefix client run build",
     "start": "npm --prefix server start",
     "lint": "npm --prefix server run lint && npm --prefix client run lint",
-    "test": "npm --prefix server test && npm --prefix client test"
+    "test": "npm --prefix server test && npm --prefix client test",
+    "doctor": "node scripts/doctor.mjs",
+    "doctor:check": "node scripts/doctor.mjs --check-only"
   },
   "devDependencies": {
     "concurrently": "^9.1.0"
