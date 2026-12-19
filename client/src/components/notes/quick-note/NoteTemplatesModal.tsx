@@ -52,7 +52,7 @@ export const NoteTemplatesModal: React.FC<NoteTemplatesModalProps> = React.memo(
         <div className="px-5 py-4 space-y-4">
           {/* Apple Sliding Pill Segmented Control */}
           <div className="space-y-1.5">
-            <label className="block text-[12px] font-medium tracking-[-0.01em] text-[#515154] dark:text-[#a1a1a6] px-0.5">
+            <label className="block text-[12px] font-semibold tracking-[-0.01em] text-[#1d1d1f] dark:text-[#f5f5f7] px-0.5">
               Loại mẫu
             </label>
             <div
@@ -95,7 +95,7 @@ export const NoteTemplatesModal: React.FC<NoteTemplatesModalProps> = React.memo(
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <label className="block text-[12px] font-medium tracking-[-0.01em] text-[#515154] dark:text-[#a1a1a6] px-0.5">
+              <label className="block text-[12px] font-semibold tracking-[-0.01em] text-[#1d1d1f] dark:text-[#f5f5f7] px-0.5">
                 Tên mẫu
               </label>
               <input
@@ -107,7 +107,7 @@ export const NoteTemplatesModal: React.FC<NoteTemplatesModalProps> = React.memo(
               />
             </div>
             <div className="space-y-1.5">
-              <label className="block text-[12px] font-medium tracking-[-0.01em] text-[#515154] dark:text-[#a1a1a6] px-0.5">
+              <label className="block text-[12px] font-semibold tracking-[-0.01em] text-[#1d1d1f] dark:text-[#f5f5f7] px-0.5">
                 Mô tả ngắn
               </label>
               <input
@@ -121,7 +121,7 @@ export const NoteTemplatesModal: React.FC<NoteTemplatesModalProps> = React.memo(
           </div>
 
           <div key={draft.noteType} className="space-y-1.5 animate-in fade-in duration-200">
-            <label className="block text-[12px] font-medium tracking-[-0.01em] text-[#515154] dark:text-[#a1a1a6] px-0.5">
+            <label className="block text-[12px] font-semibold tracking-[-0.01em] text-[#1d1d1f] dark:text-[#f5f5f7] px-0.5">
               {draft.noteType === 'checklist'
                 ? 'Danh sách đầu việc (mỗi dòng 1 việc)'
                 : 'Nội dung mẫu'}

@@ -153,8 +153,8 @@
     --motion-duration-micro: 110ms;
     --motion-duration-hover: 140ms;
     --motion-duration-tab: 110ms;
-    --motion-duration-popover: 160ms;
-    --motion-duration-exit: 140ms;
+    --motion-duration-popover: 220ms;
+    --motion-duration-exit: 165ms;
     --motion-duration-sidebar: 200ms;
     --motion-duration-modal: 190ms;
     --motion-duration-spatial: 210ms;
@@ -984,85 +984,93 @@ header .liquid-lens-circle,
   backface-visibility: hidden;
 }
 
-/* Apple Popover Trigger-Origin Expansions — spring overshoot from corner (120fps) */
+/* Apple Popover Trigger-Origin Expansions — fluid macOS/iOS Liquid Glass spring (120fps GPU-only) */
 @keyframes applePopoverOpenTR {
   0% {
     opacity: 0;
-    transform: scale(0.95) translate3d(3px, -3px, 0);
+    transform: scale3d(0.91, 0.91, 1) translate3d(4px, -6px, 0);
   }
-  60% {
+  65% {
     opacity: 1;
-    transform: scale(1.003) translate3d(-0.3px, 0.3px, 0);
+    transform: scale3d(1.008, 1.008, 1) translate3d(-0.4px, 0.5px, 0);
   }
   100% {
     opacity: 1;
-    transform: scale(1) translate3d(0, 0, 0);
+    transform: scale3d(1, 1, 1) translate3d(0, 0, 0);
   }
 }
 
 @keyframes applePopoverOpenTL {
   0% {
     opacity: 0;
-    transform: scale(0.95) translate3d(-3px, -3px, 0);
+    transform: scale3d(0.91, 0.91, 1) translate3d(-4px, -6px, 0);
   }
-  60% {
+  65% {
     opacity: 1;
-    transform: scale(1.003) translate3d(0.3px, 0.3px, 0);
+    transform: scale3d(1.008, 1.008, 1) translate3d(0.4px, 0.5px, 0);
   }
   100% {
     opacity: 1;
-    transform: scale(1) translate3d(0, 0, 0);
+    transform: scale3d(1, 1, 1) translate3d(0, 0, 0);
   }
 }
 
 @keyframes applePopoverOpenBR {
   0% {
     opacity: 0;
-    transform: scale(0.95) translate3d(3px, 3px, 0);
+    transform: scale3d(0.91, 0.91, 1) translate3d(4px, 6px, 0);
   }
-  60% {
+  65% {
     opacity: 1;
-    transform: scale(1.003) translate3d(-0.3px, -0.3px, 0);
+    transform: scale3d(1.008, 1.008, 1) translate3d(-0.4px, -0.5px, 0);
   }
   100% {
     opacity: 1;
-    transform: scale(1) translate3d(0, 0, 0);
+    transform: scale3d(1, 1, 1) translate3d(0, 0, 0);
   }
 }
 
 @keyframes applePopoverOpenBL {
   0% {
     opacity: 0;
-    transform: scale(0.95) translate3d(-3px, 3px, 0);
+    transform: scale3d(0.91, 0.91, 1) translate3d(-4px, 6px, 0);
   }
-  60% {
+  65% {
     opacity: 1;
-    transform: scale(1.003) translate3d(0.3px, -0.3px, 0);
+    transform: scale3d(1.008, 1.008, 1) translate3d(0.4px, -0.5px, 0);
   }
   100% {
     opacity: 1;
-    transform: scale(1) translate3d(0, 0, 0);
+    transform: scale3d(1, 1, 1) translate3d(0, 0, 0);
   }
 }
 
 .apple-popover-tr {
   transform-origin: top right;
-  animation: applePopoverOpenTR var(--motion-duration-hover) var(--motion-ease-spring) both;
+  animation: applePopoverOpenTR var(--motion-duration-popover) var(--motion-ease-smooth) both;
+  will-change: transform, opacity;
+  backface-visibility: hidden;
 }
 
 .apple-popover-tl {
   transform-origin: top left;
-  animation: applePopoverOpenTL var(--motion-duration-hover) var(--motion-ease-spring) both;
+  animation: applePopoverOpenTL var(--motion-duration-popover) var(--motion-ease-smooth) both;
+  will-change: transform, opacity;
+  backface-visibility: hidden;
 }
 
 .apple-popover-br {
   transform-origin: bottom right;
-  animation: applePopoverOpenBR var(--motion-duration-hover) var(--motion-ease-spring) both;
+  animation: applePopoverOpenBR var(--motion-duration-popover) var(--motion-ease-smooth) both;
+  will-change: transform, opacity;
+  backface-visibility: hidden;
 }
 
 .apple-popover-bl {
   transform-origin: bottom left;
-  animation: applePopoverOpenBL var(--motion-duration-hover) var(--motion-ease-spring) both;
+  animation: applePopoverOpenBL var(--motion-duration-popover) var(--motion-ease-smooth) both;
+  will-change: transform, opacity;
+  backface-visibility: hidden;
 }
 
 /* Apple Popover Liquid Glass Physics Exits (Closing Animations — 120 FPS GPU-only) */
@@ -1073,7 +1081,7 @@ header .liquid-lens-circle,
   }
   100% {
     opacity: 0;
-    transform: scale3d(0.96, 0.96, 1) translate3d(3px, -3px, 0);
+    transform: scale3d(0.92, 0.92, 1) translate3d(4px, -5px, 0);
   }
 }
 
@@ -1084,7 +1092,7 @@ header .liquid-lens-circle,
   }
   100% {
     opacity: 0;
-    transform: scale3d(0.96, 0.96, 1) translate3d(-3px, -3px, 0);
+    transform: scale3d(0.92, 0.92, 1) translate3d(-4px, -5px, 0);
   }
 }
 
@@ -1095,7 +1103,7 @@ header .liquid-lens-circle,
   }
   100% {
     opacity: 0;
-    transform: scale3d(0.96, 0.96, 1) translate3d(3px, 3px, 0);
+    transform: scale3d(0.92, 0.92, 1) translate3d(4px, 5px, 0);
   }
 }
 
@@ -1106,31 +1114,39 @@ header .liquid-lens-circle,
   }
   100% {
     opacity: 0;
-    transform: scale3d(0.96, 0.96, 1) translate3d(-3px, 3px, 0);
+    transform: scale3d(0.92, 0.92, 1) translate3d(-4px, 5px, 0);
   }
 }
 
 .apple-popover-close-tr {
   transform-origin: top right;
-  animation: applePopoverCloseTR var(--motion-duration-hover) var(--motion-ease-exit) both;
+  animation: applePopoverCloseTR var(--motion-duration-exit) cubic-bezier(0.32, 0, 0.67, 0) both;
+  will-change: transform, opacity;
+  backface-visibility: hidden;
   pointer-events: none;
 }
 
 .apple-popover-close-tl {
   transform-origin: top left;
-  animation: applePopoverCloseTL var(--motion-duration-hover) var(--motion-ease-exit) both;
+  animation: applePopoverCloseTL var(--motion-duration-exit) cubic-bezier(0.32, 0, 0.67, 0) both;
+  will-change: transform, opacity;
+  backface-visibility: hidden;
   pointer-events: none;
 }
 
 .apple-popover-close-br {
   transform-origin: bottom right;
-  animation: applePopoverCloseBR var(--motion-duration-hover) var(--motion-ease-exit) both;
+  animation: applePopoverCloseBR var(--motion-duration-exit) cubic-bezier(0.32, 0, 0.67, 0) both;
+  will-change: transform, opacity;
+  backface-visibility: hidden;
   pointer-events: none;
 }
 
 .apple-popover-close-bl {
   transform-origin: bottom left;
-  animation: applePopoverCloseBL var(--motion-duration-hover) var(--motion-ease-exit) both;
+  animation: applePopoverCloseBL var(--motion-duration-exit) cubic-bezier(0.32, 0, 0.67, 0) both;
+  will-change: transform, opacity;
+  backface-visibility: hidden;
   pointer-events: none;
 }
 
@@ -1972,23 +1988,23 @@ tbody td {
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
 }
 
-/* Apple Liquid Glass Quick Delete Button on Image */
+/* Apple Liquid Glass Quick Delete Button on Image — Hover-only, frosted orb */
 .apple-img-wrapper .apple-img-delete-btn,
 .apple-img-delete-btn {
   position: absolute;
   top: 8px;
   right: 8px;
-  width: 28px;
-  height: 28px;
-  min-width: 28px;
-  min-height: 28px;
-  border-radius: 50%;
-  background: rgba(24, 24, 27, 0.88);
-  backdrop-filter: blur(12px) saturate(160%);
-  -webkit-backdrop-filter: blur(12px) saturate(160%);
-  color: #ffffff;
-  border: 1.5px solid rgba(255, 255, 255, 0.75);
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  border-radius: 9999px;
+  background: rgba(28, 28, 32, 0.52);
+  backdrop-filter: blur(14px) saturate(180%);
+  -webkit-backdrop-filter: blur(14px) saturate(180%);
+  color: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22), inset 0 0.5px 0 rgba(255, 255, 255, 0.34);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1996,26 +2012,28 @@ tbody td {
   padding: 0;
   margin: 0;
   outline: none;
-  opacity: 0.95;
-  transform: scale(0.96);
-  transition: opacity 0.18s cubic-bezier(0.16, 1, 0.3, 1),
-              transform 0.18s cubic-bezier(0.16, 1, 0.3, 1),
-              background 0.18s ease,
-              border-color 0.18s ease,
-              color 0.18s ease,
-              box-shadow 0.18s ease;
+  opacity: 0;
+  pointer-events: none;
+  transform: scale3d(0.84, 0.84, 1) translate3d(0, -2px, 0);
+  will-change: transform, opacity;
+  transition: opacity 200ms cubic-bezier(0.22, 1, 0.36, 1),
+              transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+              background-color 160ms ease,
+              border-color 160ms ease,
+              color 160ms ease,
+              box-shadow 160ms ease;
   z-index: 25;
   user-select: none;
   line-height: 1;
-  font-size: 13px;
+  font-size: 12px;
   box-sizing: border-box;
 }
 
 .apple-img-wrapper .apple-img-delete-btn svg,
 .apple-img-delete-btn svg {
   display: block;
-  width: 12px;
-  height: 12px;
+  width: 11.5px;
+  height: 11.5px;
   stroke: currentColor;
   stroke-width: 1.75;
   fill: none;
@@ -2036,17 +2054,18 @@ tbody td {
 
 .apple-img-wrapper:hover .apple-img-delete-btn,
 .apple-img-wrapper:focus-within .apple-img-delete-btn {
-  opacity: 1 !important;
-  transform: scale(1) !important;
+  opacity: 1;
+  pointer-events: auto;
+  transform: scale3d(1, 1, 1) translate3d(0, 0, 0);
 }
 
 .apple-img-wrapper .apple-img-delete-btn:hover,
 .apple-img-delete-btn:hover {
-  background: rgba(255, 59, 48, 0.92) !important;
-  color: #ffffff !important;
-  border-color: rgba(255, 255, 255, 0.30) !important;
-  transform: scale(1.06) !important;
-  box-shadow: 0 4px 14px rgba(255, 59, 48, 0.42) !important;
+  background: rgba(255, 59, 48, 0.92);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.32);
+  transform: scale3d(1.08, 1.08, 1) translate3d(0, 0, 0);
+  box-shadow: 0 4px 12px rgba(255, 59, 48, 0.38), inset 0 0.5px 0 rgba(255, 255, 255, 0.28);
 }
 
 .apple-img-wrapper .apple-img-delete-btn:hover svg,
@@ -2058,14 +2077,55 @@ tbody td {
 
 .apple-img-wrapper .apple-img-delete-btn:active,
 .apple-img-delete-btn:active {
-  transform: scale(0.92);
+  transform: scale3d(0.92, 0.92, 1) translate3d(0, 0, 0);
 }
 
 @media (hover: none) {
   .apple-img-wrapper .apple-img-delete-btn,
   .apple-img-delete-btn {
+    opacity: 0.92;
+    pointer-events: auto;
+    transform: scale3d(1, 1, 1) translate3d(0, 0, 0);
+  }
+}
+
+/* GPU-composited Apple Image Vanish / Dissolve Animation */
+@keyframes appleImageVanish {
+  0% {
     opacity: 1;
-    transform: scale(1);
+    transform: scale3d(1, 1, 1) translate3d(0, 0, 0);
+    filter: blur(0px);
+  }
+  28% {
+    opacity: 0.88;
+    transform: scale3d(1.025, 1.025, 1) translate3d(0, -1px, 0);
+    filter: blur(0.6px);
+  }
+  100% {
+    opacity: 0;
+    transform: scale3d(0.76, 0.76, 1) translate3d(0, -8px, 0);
+    filter: blur(8px);
+  }
+}
+
+.apple-img-wrapper.apple-img-vanishing {
+  pointer-events: none !important;
+  transform-origin: center center;
+  will-change: transform, opacity, filter;
+  animation: appleImageVanish 260ms cubic-bezier(0.32, 0.72, 0, 1) forwards;
+}
+
+.apple-img-wrapper.apple-img-vanishing .apple-img-delete-btn {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transition-duration: 90ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .apple-img-wrapper.apple-img-vanishing {
+    animation: none;
+    opacity: 0;
+    transition: opacity 120ms ease;
   }
 }
 

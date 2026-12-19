@@ -253,7 +253,7 @@ export const FilePreviewLightbox: React.FC<FilePreviewLightboxProps> = React.mem
                           <table className="w-full border-collapse text-[12px] text-[#1d1d1f] dark:text-[#f5f5f7]">
                             <thead>
                               <tr className="bg-black/[0.03] dark:bg-white/[0.05] sticky top-0 z-10 border-b border-black/[0.08] dark:border-white/10">
-                                <th className="w-10 px-2 py-1.5 text-center font-mono text-[10.5px] font-semibold text-[#3a3a3c] dark:text-[#e5e5ea] border-r border-black/[0.06] dark:border-white/10 bg-black/[0.04] dark:bg-white/[0.06]">
+                                <th className="w-10 px-2 py-1.5 text-center font-mono text-[10.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] border-r border-black/[0.06] dark:border-white/10 bg-black/[0.04] dark:bg-white/[0.06]">
                                   #
                                 </th>
                                 {Array.from({
@@ -263,7 +263,7 @@ export const FilePreviewLightbox: React.FC<FilePreviewLightboxProps> = React.mem
                                   return (
                                     <th
                                       key={cIdx}
-                                      className="px-3 py-1.5 text-left font-mono text-[11px] font-semibold text-[#3a3a3c] dark:text-[#e5e5ea] border-r border-black/[0.06] dark:border-white/10 whitespace-nowrap"
+                                      className="px-3 py-1.5 text-left font-mono text-[11px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] border-r border-black/[0.06] dark:border-white/10 whitespace-nowrap"
                                     >
                                       {colLetter}
                                     </th>
