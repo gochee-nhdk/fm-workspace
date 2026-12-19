@@ -1035,7 +1035,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 </div>
               ) : (
                 <div>
-                  <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[#86868b] dark:text-[#98989f] mb-2">
+                  <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[#3a3a3c] dark:text-[#e5e5ea] mb-2">
                     Tìm kiếm phổ biến
                   </div>
                   <div className="flex flex-wrap gap-1.5">
@@ -1053,7 +1053,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 </div>
               )}
 
-              <div className="border-t border-black/[0.06] dark:border-white/10 pt-2.5 text-[11.5px] font-semibold text-[#86868b] dark:text-[#98989f]">
+              <div className="border-t border-black/[0.06] dark:border-white/10 pt-2.5 text-[12px] font-semibold text-[#3a3a3c] dark:text-[#e5e5ea]">
                 {activeCategory === 'all' ? 'Đề xuất hàng đầu' : filterTabs.find((t) => t.id === activeCategory)?.label}
               </div>
             </div>
@@ -1061,7 +1061,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
           {/* Clean Sentence-case Results Header when searching */}
           {query && (
-            <div className="px-1.5 pt-0.5 pb-1 text-[12px] font-semibold text-[#6e6e73] dark:text-[#98989f] flex items-center justify-between">
+            <div className="px-1.5 pt-0.5 pb-1 text-[12px] font-semibold text-[#3a3a3c] dark:text-[#e5e5ea] flex items-center justify-between">
               <span>
                 Kết quả cho &ldquo;{query}&rdquo; ({results.length})
               </span>

@@ -37,7 +37,9 @@ export const fileToDataUrl = (file: File | Blob): Promise<string> => {
   });
 };
 
-const HD_ORIGINAL_PASSTHROUGH_BYTES = 5 * 1024 * 1024; // 5 MB lossless fast-path for FullHD/2K PNG/WebP
+const FOUR_K_EDGE_THRESHOLD = 3840; // Preserve original quality for all images below 4K (< 3840px)
+const FULL_HD_PLUS_TARGET_EDGE = 2560; // Compress 4K+ images cleanly to FullHD+ (2560px)
+const ORIGINAL_PASSTHROUGH_MAX_BYTES = 15 * 1024 * 1024; // 15 MB safe cap for IndexedDB storage
 
 /**
  * Estimate decoded byte size from a base64 data URL accurately regardless of MIME header length.
@@ -56,7 +58,7 @@ const estimateDataUrlBytes = (dataUrl: string, fallbackBytes: number): number =>
  */
 const encodeCanvasHD = (
   canvas: HTMLCanvasElement,
-  quality = 0.95
+  quality = 0.96
 ): { dataUrl: string; ext: 'webp' | 'jpg' } => {
   try {
     const webp = canvas.toDataURL('image/webp', quality);
@@ -67,38 +69,39 @@ const encodeCanvasHD = (
     // Fall through to JPEG
   }
   return {
-    dataUrl: canvas.toDataURL('image/jpeg', Math.min(0.96, quality + 0.01)),
+    dataUrl: canvas.toDataURL('image/jpeg', Math.min(0.97, quality + 0.01)),
     ext: 'jpg',
   };
 };
 
 /**
- * Process an image file or blob for Note attachment while preserving FullHD+ sharpness.
- * - Keeps original PNG/WebP 100% lossless when <= maxWidth x maxHeight and <= 5 MB.
- * - Uses off-thread createImageBitmap + WebP 0.95 encoding for oversized/heavy images.
+ * Process an image file or blob for Note attachment while preserving original quality:
+ * - Images below 4K (< 3840px on both edges) and <= 15 MB keep their EXACT original bytes untouched (zero re-compression blur).
+ * - Only 4K+ images (>= 3840px) or files exceeding 15 MB are downscaled cleanly to FullHD+ (2560px) at high quality.
  * - Always resolves to a permanent data:image/...;base64 string (strictly NO blob: URLs).
  */
 export const compressImageFile = async (
   file: File | Blob,
-  maxWidth = 2560,
-  maxHeight = 2560,
-  quality = 0.95
+  maxWidth = FULL_HD_PLUS_TARGET_EDGE,
+  maxHeight = FULL_HD_PLUS_TARGET_EDGE,
+  quality = 0.96
 ): Promise<{ dataUrl: string; size: number }> => {
-  const isLosslessOrSharpType = file.type === 'image/png' || file.type === 'image/webp';
+  const isCustomSmallTarget =
+    maxWidth < FULL_HD_PLUS_TARGET_EDGE || maxHeight < FULL_HD_PLUS_TARGET_EDGE;
 
   // 1. Off-thread decoding via native createImageBitmap (background thread, zero UI lag)
   if (typeof window !== 'undefined' && 'createImageBitmap' in window) {
     try {
       const bitmap = await createImageBitmap(file);
       let { width, height } = bitmap;
+      const isBelow4K = width < FOUR_K_EDGE_THRESHOLD && height < FOUR_K_EDGE_THRESHOLD;
 
-      // Fast-path: preserve original lossless PNG/WebP when within HD bounds & size budget
+      // Fast-path: preserve original file bytes 100% untouched for all images below 4K (PNG, JPEG, WebP, etc.)
       if (
-        isLosslessOrSharpType &&
-        width <= maxWidth &&
-        height <= maxHeight &&
+        !isCustomSmallTarget &&
+        isBelow4K &&
         file.size > 0 &&
-        file.size <= HD_ORIGINAL_PASSTHROUGH_BYTES
+        file.size <= ORIGINAL_PASSTHROUGH_MAX_BYTES
       ) {
         bitmap.close();
         const originalDataUrl = await fileToDataUrl(file);
@@ -108,15 +111,11 @@ export const compressImageFile = async (
         };
       }
 
-      // Downscale maintaining aspect ratio only when exceeding HD bounds
+      // Downscale 4K+ (or oversized) images cleanly to FullHD+ maintaining exact aspect ratio
       if (width > maxWidth || height > maxHeight) {
-        if (width > height) {
-          height = Math.round((height * maxWidth) / width);
-          width = maxWidth;
-        } else {
-          width = Math.round((width * maxHeight) / height);
-          height = maxHeight;
-        }
+        const scale = Math.min(maxWidth / width, maxHeight / height);
+        width = Math.max(1, Math.round(width * scale));
+        height = Math.max(1, Math.round(height * scale));
       }
 
       const canvas = document.createElement('canvas');
@@ -153,28 +152,24 @@ export const compressImageFile = async (
     img.onload = () => {
       URL.revokeObjectURL(objectUrl);
       let { width, height } = img;
+      const isBelow4K = width < FOUR_K_EDGE_THRESHOLD && height < FOUR_K_EDGE_THRESHOLD;
 
-      // Fast-path: preserve original lossless PNG/WebP when within HD bounds & size budget
+      // Fast-path: preserve original file bytes 100% untouched for all images below 4K
       if (
-        isLosslessOrSharpType &&
+        !isCustomSmallTarget &&
+        isBelow4K &&
         base64Fallback &&
-        width <= maxWidth &&
-        height <= maxHeight &&
         file.size > 0 &&
-        file.size <= HD_ORIGINAL_PASSTHROUGH_BYTES
+        file.size <= ORIGINAL_PASSTHROUGH_MAX_BYTES
       ) {
         resolve({ dataUrl: base64Fallback, size: file.size });
         return;
       }
 
       if (width > maxWidth || height > maxHeight) {
-        if (width > height) {
-          height = Math.round((height * maxWidth) / width);
-          width = maxWidth;
-        } else {
-          width = Math.round((width * maxHeight) / height);
-          height = maxHeight;
-        }
+        const scale = Math.min(maxWidth / width, maxHeight / height);
+        width = Math.max(1, Math.round(width * scale));
+        height = Math.max(1, Math.round(height * scale));
       }
 
       const canvas = document.createElement('canvas');

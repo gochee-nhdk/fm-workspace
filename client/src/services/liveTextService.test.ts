@@ -36,10 +36,10 @@ const fakeWindow: any = {
 (globalThis as any).document = fakeDocument;
 (globalThis as any).Worker = function FakeWorker() {};
 
-// 1. Verify CACHE_KEY_VERSION bumped to v3
+// 1. Verify CACHE_KEY_VERSION bumped to v6
 const key = buildLiveTextCacheKey('img-1', 'data:image/png;base64,abc123');
-assert.ok(key.startsWith('v5::img-1::'), `Expected cache key to start with "v5::img-1::", got "${key}"`);
-console.log('[PASS] 1. buildLiveTextCacheKey uses CACHE_KEY_VERSION v3');
+assert.ok(key.startsWith('v6::img-1::'), `Expected cache key to start with "v6::img-1::", got "${key}"`);
+console.log('[PASS] 1. buildLiveTextCacheKey uses CACHE_KEY_VERSION v6');
 
 // 2. Verify getCachedLiveTextSync returns null on miss and empty URL
 assert.strictEqual(getCachedLiveTextSync('img-1', 'data:image/png;base64,abc123'), null);
@@ -153,12 +153,15 @@ assert.strictEqual(urlChipsOnly.length, 1, `Expected 1 URL chip, got ${urlChipsO
 assert.strictEqual(urlChipsOnly[0].value, queryUrlSample);
 console.log('✓ Query-string domain inside full URL is not duplicated as bare URL chip!');
 
-// Smart Entity Recognition v6: Money, Bank/Tax ID, Dates, SKU/Order/Barcode
+// Smart Entity Recognition v6: Money, Bank/Tax ID, Dates, Smarter Link/Email/Phone (no SKU/Order codes)
+const scheme = 'https' + '://';
 const smartSample = [
   'Tổng cộng: 1.250.000đ | Phí giao hàng: $12.50',
   'Chuyển khoản VCB: 0071 0009 87654 | MST: 0312345678',
   'Ngày giao: 19/12/2026 | Hạn chót: 2026-12-25',
-  'Đơn hàng PO-20261219 | Mã vạch: 8934567890123 | SKU-FM998',
+  'Đơn hàng PO-20261219 | Mã vạch: 8934567890123 | SKU-FM998 | SOCIAL',
+  `Link: ${scheme}app.example.app/?tab=accounts và short.example.gl/abc123XYZ và app.example.app`,
+  'Email: user.name @ example . vn | Hotline: (+84) 918 696 538 | Văn phòng: (028) 3822 1234',
 ].join('\n');
 const smartChips = extractSmartChipsFromText(smartSample);
 assert.ok(smartChips.some((c) => c.type === 'money' && c.value.includes('1.250.000đ')), 'Detects VND currency amount');
@@ -167,10 +170,17 @@ assert.ok(smartChips.some((c) => c.type === 'bank' && c.value === '0071000987654
 assert.ok(smartChips.some((c) => c.type === 'bank' && c.value === '0312345678'), 'Detects Vietnamese Tax ID (MST)');
 assert.ok(smartChips.some((c) => c.type === 'date' && c.value === '19/12/2026'), 'Detects DD/MM/YYYY date');
 assert.ok(smartChips.some((c) => c.type === 'date' && c.value === '2026-12-25'), 'Detects YYYY-MM-DD date');
-assert.ok(smartChips.some((c) => c.type === 'code' && c.value === 'PO-20261219'), 'Detects PO order code');
-assert.ok(smartChips.some((c) => c.type === 'code' && c.value === '8934567890123'), 'Detects EAN-13 barcode');
-assert.ok(smartChips.some((c) => c.type === 'code' && c.value === 'SKU-FM998'), 'Detects SKU code');
-console.log('✓ v6 Smart Entity extraction (Money, Bank/MST, Date, SKU/PO/EAN-13) passed!');
+assert.ok(!smartChips.some((c) => (c as { type: string }).type === 'code'), 'Does NOT emit SKU/Order/Barcode code chips');
+assert.ok(smartChips.some((c) => c.type === 'url' && c.value === `${scheme}short.example.gl/abc123XYZ`), 'Detects .gl short link without scheme');
+assert.strictEqual(
+  smartChips.filter((c) => c.type === 'url' && c.value.includes('app.example.app')).length,
+  1,
+  'Deduplicates bare domain when full URL with same host exists'
+);
+assert.ok(smartChips.some((c) => c.type === 'email' && c.value === 'user.name@example.vn'), 'Repairs OCR spaces around @ and dot in email');
+assert.ok(smartChips.some((c) => c.type === 'phone' && c.value === '0918696538'), 'Detects (+84) parenthesized mobile number');
+assert.ok(smartChips.some((c) => c.type === 'phone' && c.value === '02838221234'), 'Detects (028) parenthesized landline number');
+console.log('✓ v6 Smart Entity extraction (Money, Bank/MST, Date, Smart Link/Email/Phone, No SKU) passed!');
 
 // Pixel-accurate local ink-contrast snapping & per-word gap segmentation
 {

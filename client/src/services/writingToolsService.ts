@@ -2229,10 +2229,10 @@ export const extractLiveTextBlocksWithGeminiFailover = async (
 
   const isAlreadyCompact =
     (imageDataUrl.startsWith('data:image/jpeg') || imageDataUrl.startsWith('data:image/webp')) &&
-    imageDataUrl.length <= 600_000;
+    imageDataUrl.length <= 1_200_000;
   const preparedImageDataUrl = isAlreadyCompact
     ? imageDataUrl
-    : await prepareOcrImageDataUrl(imageDataUrl, 1920, 1.8 * 1024 * 1024);
+    : await prepareOcrImageDataUrl(imageDataUrl, 2560, 2.6 * 1024 * 1024);
   if (signal?.aborted) return null;
 
   const dataUrlMatch = preparedImageDataUrl.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/s);
@@ -2241,11 +2241,11 @@ export const extractLiveTextBlocksWithGeminiFailover = async (
   const base64Data = dataUrlMatch[2];
 
   const bboxPrompt =
-    'Precision Multilingual Live Text OCR (auto-detect Vietnamese, English, Chinese, Japanese, Korean, French, German, Thai, and mixed scripts). Detect EVERY visible text line, table cell, URL, email, phone, bank account, tax ID, currency amount, SKU/barcode, store code, date, and UI label in natural reading order.\n' +
+    'Ultra-Precision Exhaustive Multilingual Live Text OCR (auto-detect Vietnamese, English, Chinese, Japanese, Korean, French, German, Thai, and mixed scripts). Detect EVERY SINGLE visible text line, table cell, header, sidebar/toolbar label, browser URL bar, bookmark, email address, phone number, bank account, tax ID, currency amount, store code, date, badge, button, and caption in natural top-to-bottom, left-to-right reading order — leave ZERO readable text out.\n' +
     'Return ONLY a JSON array of objects: [{"text":"exact text","box_2d":[ymin,xmin,ymax,xmax]}]\n' +
     'Rules:\n' +
-    '- "text": 100% verbatim characters in original language/script (exact Vietnamese diacritics, CJK/Kana/Hangul glyphs, numbers, symbols, punctuation). Keep URLs, emails (zero spaces around @ or dots), phone numbers, and codes intact. Never translate. Skip masked password dots (••••••).\n' +
-    '- "box_2d": pixel-accurate integer bounding box [ymin, xmin, ymax, xmax] normalized 0..1000 relative to the full image. Must enclose the ENTIRE span from the very first character to the very last character (including trailing digits, punctuation, and closing parentheses) without shifting left or clipping the right edge.\n' +
+    '- "text": 100% verbatim characters in original language/script (exact Vietnamese diacritics, CJK/Kana/Hangul glyphs, numbers, symbols, punctuation). Keep URLs, domain names, emails (zero spaces around @ or dots), and phone numbers completely intact. Never translate, summarize, or omit small/low-contrast labels. Skip masked password dots (••••••).\n' +
+    '- "box_2d": pixel-accurate integer bounding box [ymin, xmin, ymax, xmax] normalized 0..1000 relative to the full image. Must enclose 100% of the visible text span from the very first glyph to the very last glyph (including Vietnamese ascenders/under-dots, trailing digits, domain extensions, punctuation, and closing parentheses) with zero left shift or right-edge clipping.\n' +
     '- Split distinct table columns, badges, or buttons into separate items.\n' +
     '- Return [] if no text.';
 
@@ -2274,7 +2274,7 @@ export const extractLiveTextBlocksWithGeminiFailover = async (
             const reqController = new AbortController();
             const onOuterAbort = () => reqController.abort();
             signal?.addEventListener('abort', onOuterAbort, { once: true });
-            const reqTimer = setTimeout(() => reqController.abort(), 12000);
+            const reqTimer = setTimeout(() => reqController.abort(), 18000);
             let res: Response;
             try {
               res = await fetch(url, {
@@ -2299,7 +2299,7 @@ export const extractLiveTextBlocksWithGeminiFailover = async (
                   ],
                   generationConfig: buildGeminiGenerationConfig(model, {
                     temperature: 0.0,
-                    maxOutputTokens: 8192,
+                    maxOutputTokens: 12288,
                     responseMimeType: 'application/json',
                     responseSchema: liveTextResponseSchema,
                   }),

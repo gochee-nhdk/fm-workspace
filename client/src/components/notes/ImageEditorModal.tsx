@@ -243,9 +243,27 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const inlineTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [stageSize, setStageSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
+  const [editorZoom, setEditorZoom] = useState<number>(1);
+  const [editorPan, setEditorPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [isSpacePanning, setIsSpacePanning] = useState(false);
+  const [isDraggingPan, setIsDraggingPan] = useState(false);
+  const panDragRef = useRef<{ startX: number; startY: number; originX: number; originY: number } | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
+
+  const resetEditorViewport = useCallback(() => {
+    setEditorZoom(1);
+    setEditorPan({ x: 0, y: 0 });
+  }, []);
+
+  const adjustEditorZoom = useCallback((delta: number) => {
+    setEditorZoom((prev) => {
+      const next = Math.max(0.5, Math.min(4, Math.round((prev + delta) * 100) / 100));
+      if (next <= 1) setEditorPan({ x: 0, y: 0 });
+      return next;
+    });
+  }, []);
 
   // Measure canvas workspace stage interior dimensions (excluding padding)
   useEffect(() => {
@@ -293,8 +311,62 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
   useEffect(() => {
     if (!isOpen) {
       setConfirmDiscardOpen(false);
+      setEditorZoom(1);
+      setEditorPan({ x: 0, y: 0 });
+      setIsSpacePanning(false);
+      setIsDraggingPan(false);
+      panDragRef.current = null;
     }
   }, [isOpen]);
+
+  // Reset zoom/pan when entering crop mode so crop handles stay aligned with stage
+  useEffect(() => {
+    if (activeTool === 'crop') {
+      resetEditorViewport();
+    }
+  }, [activeTool, resetEditorViewport]);
+
+  // Spacebar hold to pan & Ctrl/Cmd + (=/-/0) zoom shortcuts
+  useEffect(() => {
+    if (!isOpen) return;
+    const isTypingTarget = (target: EventTarget | null) => {
+      const el = target as HTMLElement | null;
+      return Boolean(el && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' || el.isContentEditable));
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isTypingTarget(e.target)) return;
+      if (e.code === 'Space' && !e.repeat) {
+        e.preventDefault();
+        setIsSpacePanning(true);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && activeTool !== 'crop') {
+        if (e.key === '=' || e.key === '+') {
+          e.preventDefault();
+          adjustEditorZoom(0.25);
+        } else if (e.key === '-') {
+          e.preventDefault();
+          adjustEditorZoom(-0.25);
+        } else if (e.key === '0') {
+          e.preventDefault();
+          resetEditorViewport();
+        }
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') {
+        setIsSpacePanning(false);
+        setIsDraggingPan(false);
+        panDragRef.current = null;
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [isOpen, activeTool, adjustEditorZoom, resetEditorViewport]);
 
   // Close dropdowns & popovers when clicking outside
   useEffect(() => {
@@ -963,8 +1035,9 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
 
     const scaleX = logicalW / rect.width;
     const scaleY = logicalH / rect.height;
-    const invScaleX = rect.width / logicalW;
-    const invScaleY = rect.height / logicalH;
+    // Inline box lives inside the zoomed stage wrapper, so CSS px use unzoomed displayScale
+    const invScaleX = displayScaleRef.current || rect.width / logicalW;
+    const invScaleY = displayScaleRef.current || rect.height / logicalH;
 
     const startClientX = e.clientX;
     const startClientY = e.clientY;
@@ -2091,7 +2164,27 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
       {/* ────────────────── CANVAS WORKSPACE STAGE ────────────────── */}
       <main
         ref={containerRef}
+        onWheel={(e) => {
+          if (activeTool === 'crop') return;
+          if (e.ctrlKey || e.metaKey || editorZoom !== 1) {
+            e.preventDefault();
+            const step = e.deltaY < 0 ? 0.18 : -0.18;
+            adjustEditorZoom(step);
+          }
+        }}
         onMouseDown={(e) => {
+          // Middle mouse or Space+Drag pans when zoomed
+          if (e.button === 1 || (isSpacePanning && e.button === 0)) {
+            e.preventDefault();
+            setIsDraggingPan(true);
+            panDragRef.current = {
+              startX: e.clientX,
+              startY: e.clientY,
+              originX: editorPan.x,
+              originY: editorPan.y,
+            };
+            return;
+          }
           if (e.target !== e.currentTarget) return;
           if (activeInlineText) {
             commitActiveInlineText();
@@ -2099,18 +2192,49 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
             setSelectedAnnotationId(null);
           }
         }}
+        onMouseMove={(e) => {
+          if (!panDragRef.current) return;
+          const dx = e.clientX - panDragRef.current.startX;
+          const dy = e.clientY - panDragRef.current.startY;
+          setEditorPan({
+            x: panDragRef.current.originX + dx,
+            y: panDragRef.current.originY + dy,
+          });
+        }}
+        onMouseUp={() => {
+          if (panDragRef.current) {
+            panDragRef.current = null;
+            setIsDraggingPan(false);
+          }
+        }}
+        onMouseLeave={() => {
+          if (panDragRef.current) {
+            panDragRef.current = null;
+            setIsDraggingPan(false);
+          }
+        }}
         className="flex-1 w-full relative z-20 isolate flex items-center justify-center overflow-hidden p-4 sm:p-7 touch-none"
         style={{
-          cursor:
-            activeTool === 'select' || activeTool === 'crop' || activeTool === 'text'
-              ? 'default'
-              : activeTool === 'pen' || activeTool === 'highlighter'
-              ? 'crosshair'
-              : activeTool === 'eraser'
-              ? 'cell'
-              : 'crosshair',
+          cursor: isDraggingPan
+            ? 'grabbing'
+            : isSpacePanning
+            ? 'grab'
+            : activeTool === 'select' || activeTool === 'crop' || activeTool === 'text'
+            ? 'default'
+            : activeTool === 'pen' || activeTool === 'highlighter'
+            ? 'crosshair'
+            : activeTool === 'eraser'
+            ? 'cell'
+            : 'crosshair',
         }}
       >
+        <div
+          style={{
+            transform: `translate3d(${editorPan.x}px, ${editorPan.y}px, 0) scale(${editorZoom})`,
+            transition: isDraggingPan ? 'none' : 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)',
+          }}
+          className="will-change-transform flex items-center justify-center"
+        >
         <div
           style={
             displaySize
@@ -2119,6 +2243,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
           }
           className={cn(
             "relative shrink-0 rounded-[11px] shadow-[0_20px_70px_rgba(0,0,0,0.85)] ring-1 ring-white/15 will-change-[transform,opacity]",
+            isSpacePanning && "pointer-events-none",
             !imgLoaded || !displaySize
               ? "opacity-0"
               : isExiting
@@ -2226,22 +2351,22 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
               e.preventDefault();
             };
 
+            // Minimal Apple Floating Action Pill — typography controls live exclusively in the unified bottom dock
             const toolbarEl = (
               <div
                 ref={inlineToolbarRef}
                 className={cn(
-                  'absolute z-30 flex items-center gap-1 h-9 px-1.5 rounded-full bg-[#18181e]/94 backdrop-blur-xl border border-white/15 shadow-[0_10px_28px_rgba(0,0,0,0.42),inset_0_1px_0_rgba(255,255,255,0.16)] text-white w-max antialiased transition-[opacity,transform] duration-150 ease-out origin-bottom',
+                  'absolute z-30 flex items-center gap-1 h-8 px-1.5 rounded-full bg-[#18181e]/94 backdrop-blur-xl border border-white/16 shadow-[0_10px_28px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.18)] text-white w-max antialiased transition-[opacity,transform] duration-150 ease-out origin-bottom',
                   alignToolbarRight ? 'right-0' : 'left-0',
                   flipToolbarBelow
-                    ? 'top-full mt-3 origin-top apple-popover-tl'
-                    : 'bottom-full mb-3 origin-bottom apple-popover-bl'
+                    ? 'top-full mt-2.5 origin-top apple-popover-tl'
+                    : 'bottom-full mb-2.5 origin-bottom apple-popover-bl'
                 )}
               >
-                {/* Integrated Toolbar Drag Grip — drag toolbar directly to move text box */}
                 <div
                   onPointerDown={(e) => startInlineDrag(e, 'move')}
                   title="Kéo để di chuyển hộp văn bản"
-                  className="h-7 px-1.5 rounded-full flex items-center justify-center cursor-grab active:cursor-grabbing text-white/45 hover:text-white/90 hover:bg-white/10 transition-colors touch-none"
+                  className="h-6 px-1.5 rounded-full flex items-center justify-center cursor-grab active:cursor-grabbing text-white/60 hover:text-white hover:bg-white/12 transition-colors touch-none"
                 >
                   <div className="grid grid-cols-2 gap-[2.5px]">
                     <span className="w-[2.2px] h-[2.2px] rounded-full bg-current" />
@@ -2253,195 +2378,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                   </div>
                 </div>
 
-                <span className="w-px h-4 bg-white/14 shrink-0" />
+                <span className="w-px h-3.5 bg-white/15 shrink-0" />
 
-                {/* Color Swatch Trigger — popover always opens in clear space away from text */}
-                <div ref={inlineColorRef} className="relative z-40 flex items-center">
-                  <button
-                    type="button"
-                    onMouseDown={keepTextareaFocus}
-                    onClick={() => setIsInlineColorOpen((prev) => !prev)}
-                    aria-label="Chọn màu chữ"
-                    aria-expanded={isInlineColorOpen}
-                    title="Chọn màu chữ"
-                    className={cn(
-                      'w-7 h-7 rounded-full flex items-center justify-center hover:bg-white/12',
-                      SPRING_ICON_BTN,
-                      isInlineColorOpen && 'bg-white/15 ring-1 ring-[#0A84FF]/70'
-                    )}
-                  >
-                    <span
-                      className="w-4 h-4 rounded-full border border-white/40 shadow-[0_1px_4px_rgba(0,0,0,0.4)] transition-transform duration-200 ease-spring"
-                      style={{ backgroundColor: selectedColor }}
-                    />
-                  </button>
-
-                  {inlineColorPresence.shouldRender && (
-                    <div
-                      className={cn(
-                        'absolute z-50 p-2 rounded-2xl bg-[#18181e]/96 backdrop-blur-2xl border border-white/15 shadow-[0_18px_46px_rgba(0,0,0,0.68),inset_0_1px_0_rgba(255,255,255,0.16)] flex items-center gap-1.5 w-max',
-                        openColorPopoverBelow ? 'top-full mt-2.5' : 'bottom-full mb-2.5',
-                        alignInlineColorRight ? 'right-0' : 'left-0',
-                        inlinePopoverAnimClass
-                      )}
-                    >
-                      {PRESET_COLORS.map((col) => {
-                        const isActive = selectedColor.toLowerCase() === col.hex.toLowerCase();
-                        return (
-                          <button
-                            key={col.hex}
-                            type="button"
-                            onMouseDown={keepTextareaFocus}
-                            onClick={() => {
-                              handleColorChange(col.hex);
-                              setIsInlineColorOpen(false);
-                            }}
-                            aria-label={`Màu ${col.name}`}
-                            aria-pressed={isActive}
-                            title={col.name}
-                            className={cn(
-                              'w-5 h-5 rounded-full border',
-                              SPRING_SWATCH_BTN,
-                              isActive
-                                ? 'scale-110 ring-2 ring-[#0A84FF] ring-offset-1 ring-offset-[#18181e] border-white/90 shadow-[0_0_10px_rgba(10,132,255,0.5)]'
-                                : 'border-white/25 hover:scale-110 hover:border-white/65'
-                            )}
-                            style={{ backgroundColor: col.hex }}
-                          />
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-
-                {/* Compact Font Size Stepper Pill: [ − 24px + ] (supports mouse wheel!) */}
-                <div
-                  onWheel={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    handleFontSizeChange(selectedFontSize + (e.deltaY < 0 ? 2 : -2));
-                  }}
-                  title="Cỡ chữ (nhấn −/+ hoặc cuộn chuột)"
-                  className="flex items-center h-7 px-0.5 rounded-full bg-white/[0.07] border border-white/[0.06]"
-                >
-                  <button
-                    type="button"
-                    onMouseDown={keepTextareaFocus}
-                    onClick={() => handleFontSizeChange(selectedFontSize - 2)}
-                    disabled={selectedFontSize <= 10}
-                    aria-label="Giảm cỡ chữ"
-                    title="Giảm cỡ chữ"
-                    className={cn(
-                      'w-6 h-6 rounded-full flex items-center justify-center text-[13.5px] font-medium text-white/80 hover:text-white hover:bg-white/12 disabled:opacity-30 disabled:pointer-events-none',
-                      SPRING_ICON_BTN
-                    )}
-                  >
-                    −
-                  </button>
-                  <span
-                    ref={inlineFontSizeBadgeRef}
-                    className="min-w-[34px] text-center text-[11px] font-semibold tracking-[-0.01em] text-white/95 tabular-nums select-none"
-                  >
-                    {selectedFontSize}px
-                  </span>
-                  <button
-                    type="button"
-                    onMouseDown={keepTextareaFocus}
-                    onClick={() => handleFontSizeChange(selectedFontSize + 2)}
-                    disabled={selectedFontSize >= 80}
-                    aria-label="Tăng cỡ chữ"
-                    title="Tăng cỡ chữ"
-                    className={cn(
-                      'w-6 h-6 rounded-full flex items-center justify-center text-[13.5px] font-medium text-white/80 hover:text-white hover:bg-white/12 disabled:opacity-30 disabled:pointer-events-none',
-                      SPRING_ICON_BTN
-                    )}
-                  >
-                    +
-                  </button>
-                </div>
-
-                {/* Bold & Italic Segmented Pill */}
-                <div className="flex items-center h-7 p-0.5 rounded-full bg-white/[0.07] border border-white/[0.06] gap-0.5">
-                  <button
-                    type="button"
-                    onMouseDown={keepTextareaFocus}
-                    onClick={handleToggleBold}
-                    aria-label="In đậm"
-                    aria-pressed={isBold}
-                    title="In đậm (Bold)"
-                    className={cn(
-                      'w-6 h-6 rounded-full flex items-center justify-center',
-                      SPRING_ICON_BTN,
-                      isBold
-                        ? 'bg-[#0A84FF] text-white shadow-[0_1px_6px_rgba(10,132,255,0.45)]'
-                        : 'text-white/65 hover:text-white hover:bg-white/10'
-                    )}
-                  >
-                    <SFBold size={11.5} />
-                  </button>
-                  <button
-                    type="button"
-                    onMouseDown={keepTextareaFocus}
-                    onClick={handleToggleItalic}
-                    aria-label="In nghiêng"
-                    aria-pressed={isItalic}
-                    title="In nghiêng (Italic)"
-                    className={cn(
-                      'w-6 h-6 rounded-full flex items-center justify-center',
-                      SPRING_ICON_BTN,
-                      isItalic
-                        ? 'bg-[#0A84FF] text-white shadow-[0_1px_6px_rgba(10,132,255,0.45)]'
-                        : 'text-white/65 hover:text-white hover:bg-white/10'
-                    )}
-                  >
-                    <SFItalic size={11.5} />
-                  </button>
-                </div>
-
-                {/* Alignment Toggle */}
-                <button
-                  type="button"
-                  onMouseDown={keepTextareaFocus}
-                  onClick={() =>
-                    handleTextAlignChange(
-                      selectedTextAlign === 'left'
-                        ? 'center'
-                        : selectedTextAlign === 'center'
-                        ? 'right'
-                        : 'left'
-                    )
-                  }
-                  aria-label={
-                    selectedTextAlign === 'left'
-                      ? 'Căn lề trái'
-                      : selectedTextAlign === 'center'
-                      ? 'Căn giữa'
-                      : 'Căn lề phải'
-                  }
-                  title={
-                    selectedTextAlign === 'left'
-                      ? 'Căn lề trái (nhấn để chuyển)'
-                      : selectedTextAlign === 'center'
-                      ? 'Căn giữa (nhấn để chuyển)'
-                      : 'Căn lề phải (nhấn để chuyển)'
-                  }
-                  className={cn(
-                    'w-7 h-7 rounded-full flex items-center justify-center text-white/80 hover:text-white hover:bg-white/12',
-                    SPRING_ICON_BTN
-                  )}
-                >
-                  {selectedTextAlign === 'center' ? (
-                    <SFTextAligncenter size={12.5} />
-                  ) : selectedTextAlign === 'right' ? (
-                    <SFTextAlignright size={12.5} />
-                  ) : (
-                    <SFTextAlignleft size={12.5} />
-                  )}
-                </button>
-
-                <span className="w-px h-4 bg-white/14 shrink-0" />
-
-                {/* Single Clean Delete Button (no redundant colliding × corner button) */}
                 <button
                   type="button"
                   onMouseDown={keepTextareaFocus}
@@ -2460,26 +2398,25 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                   aria-label="Xóa hộp văn bản"
                   title="Xóa hộp văn bản"
                   className={cn(
-                    'w-7 h-7 rounded-full flex items-center justify-center text-white/60 hover:text-[#FF453A] hover:bg-[#FF453A]/15',
+                    'w-6 h-6 rounded-full flex items-center justify-center text-white/75 hover:text-[#FF453A] hover:bg-[#FF453A]/15',
                     SPRING_ICON_BTN
                   )}
                 >
-                  <SFTrash size={12.5} />
+                  <SFTrash size={12} />
                 </button>
 
-                {/* Crisp Apple Liquid Glass Circular Checkmark Confirm Button */}
                 <button
                   type="button"
                   onMouseDown={keepTextareaFocus}
                   onClick={commitActiveInlineText}
-                  aria-label="Xong (Enter)"
+                  aria-label="Hoàn tất (Enter)"
                   title="Hoàn tất (Enter)"
                   className={cn(
-                    'w-7 h-7 rounded-full flex items-center justify-center bg-[#0A84FF] hover:bg-[#0071E3] text-white shadow-[0_2px_10px_rgba(10,132,255,0.48),inset_0_1px_0.5px_rgba(255,255,255,0.35)]',
+                    'w-6 h-6 rounded-full flex items-center justify-center bg-[#0A84FF] hover:bg-[#0071E3] text-white shadow-[0_2px_10px_rgba(10,132,255,0.48),inset_0_1px_0.5px_rgba(255,255,255,0.35)]',
                     SPRING_ICON_BTN
                   )}
                 >
-                  <SFCheckmark size={12.5} />
+                  <SFCheckmark size={12} />
                 </button>
               </div>
             );
@@ -2649,10 +2586,70 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
             );
           })()}
         </div>
+        </div>
+
+        {/* Floating Apple Liquid Glass Zoom Capsule (Bottom-Right of Stage) */}
+        {activeTool !== 'crop' && imgLoaded && (
+          <div
+            onMouseDown={(e) => e.stopPropagation()}
+            className="absolute right-4 bottom-3 z-30 flex items-center gap-1 h-8 px-1.5 rounded-full bg-[#18181e]/82 backdrop-blur-2xl border border-white/16 shadow-[0_10px_30px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(255,255,255,0.16)] text-white select-none"
+          >
+            <button
+              type="button"
+              onClick={() => adjustEditorZoom(-0.25)}
+              disabled={editorZoom <= 0.5}
+              aria-label="Thu nhỏ ảnh"
+              title="Thu nhỏ (Ctrl + cuộn xuống)"
+              className={cn(
+                'w-6 h-6 rounded-full flex items-center justify-center text-[14px] font-medium text-white/85 hover:text-white hover:bg-white/12 disabled:opacity-30 disabled:pointer-events-none',
+                SPRING_ICON_BTN
+              )}
+            >
+              −
+            </button>
+            <button
+              type="button"
+              onClick={resetEditorViewport}
+              title={editorZoom !== 1 || editorPan.x !== 0 || editorPan.y !== 0 ? 'Đặt lại 100% vừa khung' : 'Mức thu phóng hiện tại'}
+              className="min-w-[44px] h-6 px-1.5 rounded-full text-[11.5px] font-semibold text-white/95 hover:bg-white/10 tabular-nums transition-colors cursor-pointer"
+            >
+              {Math.round(editorZoom * 100)}%
+            </button>
+            <button
+              type="button"
+              onClick={() => adjustEditorZoom(0.25)}
+              disabled={editorZoom >= 4}
+              aria-label="Phóng to ảnh"
+              title="Phóng to (Ctrl + cuộn lên)"
+              className={cn(
+                'w-6 h-6 rounded-full flex items-center justify-center text-[14px] font-medium text-white/85 hover:text-white hover:bg-white/12 disabled:opacity-30 disabled:pointer-events-none',
+                SPRING_ICON_BTN
+              )}
+            >
+              +
+            </button>
+            {editorZoom > 1 && (
+              <>
+                <span className="w-px h-3.5 bg-white/15 mx-0.5" />
+                <span className="hidden sm:inline text-[10.5px] font-medium text-white/75 pr-1.5">
+                  Giữ Space để kéo
+                </span>
+              </>
+            )}
+          </div>
+        )}
       </main>
 
       {/* ────────────────── BOTTOM FLOATING MARKUP TOOLBAR (Apple Liquid Glass Capsule) ────────────────── */}
-      <footer className="min-h-[72px] sm:min-h-[84px] flex flex-col items-center justify-center px-3 sm:px-4 pb-[calc(env(safe-area-inset-bottom,0px)+0.75rem)] pt-1 shrink-0 relative z-40">
+      <footer
+        onMouseDown={(e) => {
+          // Preserve active inline textarea focus when adjusting typography controls in the unified bottom dock
+          if (activeInlineText && (e.target as HTMLElement).tagName !== 'INPUT') {
+            e.preventDefault();
+          }
+        }}
+        className="min-h-[72px] sm:min-h-[84px] flex flex-col items-center justify-center px-3 sm:px-4 pb-[calc(env(safe-area-inset-bottom,0px)+0.75rem)] pt-1 shrink-0 relative z-40"
+      >
         <div className="flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-full bg-[#16161a]/75 dark:bg-white/[0.08] backdrop-blur-3xl border border-white/15 shadow-[0_20px_60px_rgba(0,0,0,0.65),inset_0_1px_0.5px_rgba(255,255,255,0.28)] text-white flex-nowrap overflow-x-auto scrollbar-none max-w-[calc(100vw-24px)] justify-start sm:flex-wrap sm:overflow-visible sm:justify-center touch-pan-x">
           {/* Primary Markup Tools — Uniform h-8 w-8 Circular Controls */}
           <div className="flex items-center gap-0.5">
@@ -3103,7 +3100,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                           />
                         </label>
                         <div className="flex-1 flex items-center gap-1 h-8 px-2.5 rounded-[10px] bg-white/[0.07] border border-white/12 focus-within:border-[#0A84FF] focus-within:bg-white/[0.1] focus-within:ring-2 focus-within:ring-[#0A84FF]/30 transition-[background-color,border-color,box-shadow] duration-180 ease-spring">
-                          <span className="text-[11.5px] font-mono font-semibold text-white/40 select-none">
+                          <span className="text-[11.5px] font-mono font-semibold text-white/75 select-none">
                             #
                           </span>
                           <input
@@ -3504,8 +3501,8 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                                   <span className="text-[11px] font-mono text-white/85 text-right tabular-nums">{textEffects.strokeWidth ?? 2}px</span>
                                 </div>
                                 <div className="grid grid-cols-[80px_1fr_36px] items-center gap-2.5">
-                                  <span className="text-[11.5px] text-white/65 truncate">Màu viền</span>
-                                  <span className="text-[11px] font-mono text-white/50 uppercase">
+                                  <span className="text-[11.5px] text-white/85 truncate">Màu viền</span>
+                                  <span className="text-[11px] font-mono text-white/80 uppercase">
                                     {textEffects.strokeColor || '#000000'}
                                   </span>
                                   <div className="flex justify-end">

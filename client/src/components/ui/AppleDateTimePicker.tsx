@@ -471,7 +471,7 @@ export const AppleDateTimePicker: React.FC<AppleDateTimePickerProps> = ({
         {/* Weekday Row */}
         <div className="grid grid-cols-7 gap-1 text-center py-0.5">
           {WEEKDAYS.map((wd) => (
-            <span key={wd} className="text-[10px] font-semibold text-[#86868b] dark:text-[#a1a1a6]">
+            <span key={wd} className="text-[10.5px] font-semibold text-[#3a3a3c] dark:text-[#d1d1d6]">
               {wd}
             </span>
           ))}

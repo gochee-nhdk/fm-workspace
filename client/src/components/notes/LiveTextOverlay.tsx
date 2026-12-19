@@ -199,7 +199,10 @@ const LIVE_TEXT_SCOPED_STYLES = `
 }
 `;
 
-const SPOTLIGHT_PAD_PX = 2;
+const SPOTLIGHT_MIN_PAD_X = 5;
+const SPOTLIGHT_MAX_PAD_X = 11;
+const SPOTLIGHT_MIN_PAD_Y = 3;
+const SPOTLIGHT_MAX_PAD_Y = 6.5;
 
 export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
   imageId,
@@ -450,10 +453,13 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
           ? clampScaleX(lineTargetPx / lineMeasuredPx)
           : 1;
 
-      const cutoutX = Math.max(0, lineLeftPx - SPOTLIGHT_PAD_PX);
-      const cutoutY = Math.max(0, lineTopPx - SPOTLIGHT_PAD_PX);
-      const cutoutW = Math.min(widthPx - cutoutX, lineTargetPx + SPOTLIGHT_PAD_PX * 2);
-      const cutoutH = Math.min(heightPx - cutoutY, lineHeightPx + SPOTLIGHT_PAD_PX * 2);
+      const padX = Math.max(SPOTLIGHT_MIN_PAD_X, Math.min(SPOTLIGHT_MAX_PAD_X, lineHeightPx * 0.34));
+      const padY = Math.max(SPOTLIGHT_MIN_PAD_Y, Math.min(SPOTLIGHT_MAX_PAD_Y, lineHeightPx * 0.24));
+      const cutoutX = Math.max(0, lineLeftPx - padX);
+      const cutoutY = Math.max(0, lineTopPx - padY);
+      const cutoutW = Math.min(widthPx - cutoutX, lineTargetPx + padX * 2);
+      const cutoutH = Math.min(heightPx - cutoutY, lineHeightPx + padY * 2);
+      const cutoutRadius = Math.max(4, Math.min(8, cutoutH * 0.32));
 
       return {
         key: `line-${lineIdx}`,
@@ -466,6 +472,7 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
         cutoutY,
         cutoutW,
         cutoutH,
+        cutoutRadius,
         fontSizePx,
         lineScaleX,
         words,
@@ -671,7 +678,7 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
             height={imageRect.height}
             viewBox={`0 0 ${imageRect.width} ${imageRect.height}`}
             preserveAspectRatio="none"
-            className={`absolute inset-0 w-full h-full pointer-events-none select-none transition-opacity duration-200 ease-out will-change-[opacity] ${
+            className={`absolute inset-0 w-full h-full pointer-events-none select-none transition-opacity duration-200 ease-spring will-change-[opacity] ${
               highlightAll ? 'opacity-100' : 'opacity-0'
             }`}
             style={{ transform: 'translateZ(0)' }}
@@ -686,8 +693,8 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
                     y={line.cutoutY}
                     width={line.cutoutW}
                     height={line.cutoutH}
-                    rx="5"
-                    ry="5"
+                    rx={line.cutoutRadius}
+                    ry={line.cutoutRadius}
                     fill="black"
                   />
                 ))}
@@ -698,9 +705,23 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
               y="0"
               width={imageRect.width}
               height={imageRect.height}
-              fill="rgba(0, 0, 0, 0.34)"
+              fill="rgba(0, 0, 0, 0.42)"
               mask={`url(#${spotlightMaskId})`}
             />
+            {renderedLines.map((line) => (
+              <rect
+                key={`ring-${line.key}`}
+                x={line.cutoutX}
+                y={line.cutoutY}
+                width={line.cutoutW}
+                height={line.cutoutH}
+                rx={line.cutoutRadius}
+                ry={line.cutoutRadius}
+                fill="none"
+                stroke="rgba(255, 255, 255, 0.22)"
+                strokeWidth="0.85"
+              />
+            ))}
           </svg>
         )}
 

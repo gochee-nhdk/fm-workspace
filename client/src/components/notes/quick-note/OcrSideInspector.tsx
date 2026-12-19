@@ -72,7 +72,6 @@ export const OcrSideInspector: React.FC<OcrSideInspectorProps> = React.memo(
     const moneyChips = allChips.filter((c) => c.type === 'money');
     const bankChips = allChips.filter((c) => c.type === 'bank');
     const dateChips = allChips.filter((c) => c.type === 'date');
-    const codeChips = allChips.filter((c) => c.type === 'code');
     const totalEntities = allChips.length;
     const rawLines = (ocrDraftText || liveTextStatus.fullText || '')
       .split('\n')
@@ -86,10 +85,8 @@ export const OcrSideInspector: React.FC<OcrSideInspectorProps> = React.memo(
         data-testid="ocr-extractor-panel"
         onClick={(e) => e.stopPropagation()}
         className={cn(
-          'absolute inset-x-2 bottom-2 lg:inset-x-auto lg:bottom-auto lg:top-2 lg:right-4 w-auto lg:w-[328px] max-h-[54vh] lg:max-h-[min(74vh,560px)] rounded-[20px] bg-[#18181e]/84 backdrop-blur-2xl border border-white/[0.14] shadow-[0_24px_64px_rgba(0,0,0,0.62),inset_0_1px_0_rgba(255,255,255,0.16)] text-white flex flex-col overflow-hidden z-30 pointer-events-auto antialiased transition-[transform,opacity] duration-200 ease-spring',
-          isExiting
-            ? 'translate-y-3 lg:translate-y-0 lg:translate-x-4 opacity-0 pointer-events-none'
-            : 'translate-y-0 lg:translate-x-0 opacity-100'
+          'absolute inset-x-2 bottom-2 lg:inset-x-auto lg:bottom-auto lg:top-2 lg:right-4 w-auto lg:w-[328px] max-h-[54vh] lg:max-h-[min(74vh,560px)] rounded-[20px] bg-[#18181e]/86 backdrop-blur-2xl border border-white/[0.15] shadow-[0_24px_64px_rgba(0,0,0,0.62),inset_0_1px_0_rgba(255,255,255,0.18)] text-white flex flex-col overflow-hidden z-30 pointer-events-auto antialiased will-change-[transform,opacity]',
+          isExiting ? 'apple-inspector-exit pointer-events-none' : 'apple-inspector-enter'
         )}
       >
         {/* Inspector Header */}
@@ -231,8 +228,11 @@ export const OcrSideInspector: React.FC<OcrSideInspectorProps> = React.memo(
                 {urlChips.length > 0 && (
                   <section className="space-y-1.5">
                     <div className="flex items-center justify-between px-1">
-                      <span className="text-[12px] font-semibold tracking-[-0.01em] text-white/70">
-                        Liên kết <span className="font-medium text-white/45 tabular-nums">({urlChips.length})</span>
+                      <span className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold tracking-[-0.01em] text-white/95">
+                        Liên kết
+                        <span className="px-1.5 py-0.5 rounded-full bg-white/[0.11] text-[10.5px] font-semibold text-white/85 tabular-nums leading-none">
+                          {urlChips.length}
+                        </span>
                       </span>
                       {urlChips.length > 1 && (
                         <button
@@ -312,8 +312,11 @@ export const OcrSideInspector: React.FC<OcrSideInspectorProps> = React.memo(
                 {emailChips.length > 0 && (
                   <section className="space-y-1.5">
                     <div className="flex items-center justify-between px-1">
-                      <span className="text-[12px] font-semibold tracking-[-0.01em] text-white/70">
-                        Email <span className="font-medium text-white/45 tabular-nums">({emailChips.length})</span>
+                      <span className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold tracking-[-0.01em] text-white/95">
+                        Email
+                        <span className="px-1.5 py-0.5 rounded-full bg-white/[0.11] text-[10.5px] font-semibold text-white/85 tabular-nums leading-none">
+                          {emailChips.length}
+                        </span>
                       </span>
                       {emailChips.length > 1 && (
                         <button
@@ -381,8 +384,11 @@ export const OcrSideInspector: React.FC<OcrSideInspectorProps> = React.memo(
                 {phoneChips.length > 0 && (
                   <section className="space-y-1.5">
                     <div className="flex items-center justify-between px-1">
-                      <span className="text-[12px] font-semibold tracking-[-0.01em] text-white/70">
-                        Số điện thoại <span className="font-medium text-white/45 tabular-nums">({phoneChips.length})</span>
+                      <span className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold tracking-[-0.01em] text-white/95">
+                        Số điện thoại
+                        <span className="px-1.5 py-0.5 rounded-full bg-white/[0.11] text-[10.5px] font-semibold text-white/85 tabular-nums leading-none">
+                          {phoneChips.length}
+                        </span>
                       </span>
                       {phoneChips.length > 1 && (
                         <button
@@ -470,8 +476,11 @@ export const OcrSideInspector: React.FC<OcrSideInspectorProps> = React.memo(
                 {storeChips.length > 0 && (
                   <section className="space-y-1.5">
                     <div className="flex items-center justify-between px-1">
-                      <span className="text-[12px] font-semibold tracking-[-0.01em] text-white/70">
-                        Mã cửa hàng <span className="font-medium text-white/45 tabular-nums">({storeChips.length})</span>
+                      <span className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold tracking-[-0.01em] text-white/95">
+                        Mã cửa hàng
+                        <span className="px-1.5 py-0.5 rounded-full bg-white/[0.11] text-[10.5px] font-semibold text-white/85 tabular-nums leading-none">
+                          {storeChips.length}
+                        </span>
                       </span>
                       {storeChips.length > 1 && (
                         <button
@@ -517,18 +526,20 @@ export const OcrSideInspector: React.FC<OcrSideInspectorProps> = React.memo(
                   </section>
                 )}
 
-                {/* Smart Pill Groups: Money, Bank/Tax, Date, SKU/Order Codes */}
+                {/* Smart Pill Groups: Money, Bank/Tax, Date */}
                 {([
                   { key: 'money', title: 'Số tiền', chips: moneyChips, accent: 'text-amber-300' },
                   { key: 'bank', title: 'Ngân hàng / MST', chips: bankChips, accent: 'text-emerald-300' },
                   { key: 'date', title: 'Ngày / Thời hạn', chips: dateChips, accent: 'text-sky-300' },
-                  { key: 'code', title: 'Mã SKU / Đơn hàng', chips: codeChips, accent: 'text-violet-300' },
                 ] as const).map(({ key, title, chips, accent }) =>
                   chips.length > 0 ? (
                     <section key={key} className="space-y-1.5">
                       <div className="flex items-center justify-between px-1">
-                        <span className="text-[12px] font-semibold tracking-[-0.01em] text-white/70">
-                          {title} <span className="font-medium text-white/45 tabular-nums">({chips.length})</span>
+                        <span className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold tracking-[-0.01em] text-white/95">
+                          {title}
+                          <span className="px-1.5 py-0.5 rounded-full bg-white/[0.11] text-[10.5px] font-semibold text-white/85 tabular-nums leading-none">
+                            {chips.length}
+                          </span>
                         </span>
                         {chips.length > 1 && (
                           <button
@@ -632,9 +643,9 @@ export const OcrSideInspector: React.FC<OcrSideInspectorProps> = React.memo(
               </div>
 
               {ocrTextViewMode === 'lines' ? (
-                <div className="rounded-[16px] bg-white/[0.05] border border-white/10 divide-y divide-white/[0.06] overflow-hidden">
+                <div className="rounded-[16px] bg-white/[0.045] border border-white/[0.11] p-1.5 space-y-1">
                   {filteredLines.length === 0 ? (
-                    <div className="py-8 text-center text-[12px] text-white/50">
+                    <div className="py-8 text-center text-[12px] text-white/70">
                       Không có dòng nào khớp "{ocrSearchQuery}"
                     </div>
                   ) : (
@@ -647,22 +658,22 @@ export const OcrSideInspector: React.FC<OcrSideInspectorProps> = React.memo(
                           type="button"
                           onClick={() => void onCopySnippet(line, lineKey, 'Đã chép dòng chữ!')}
                           className={cn(
-                            'w-full flex items-center justify-between gap-2.5 px-3 py-2 text-left active:scale-[0.99] transition-[transform,background-color,color] duration-150 ease-spring cursor-pointer group/ocrline',
+                            'w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-[11px] text-left border active:scale-[0.985] transition-[transform,background-color,border-color,color] duration-160 ease-spring cursor-pointer group/ocrline',
                             isCopied
-                              ? 'bg-emerald-500/12'
-                              : 'hover:bg-white/[0.08] active:bg-[#0A84FF]/18'
+                              ? 'bg-emerald-500/16 border-emerald-400/30'
+                              : 'bg-transparent border-transparent hover:bg-white/[0.08] hover:border-white/[0.10] active:bg-[#0A84FF]/18 active:border-[#0A84FF]/30'
                           )}
                           title="Bấm để sao chép riêng dòng này"
                         >
-                          <span className="text-[12.5px] leading-snug text-white/92 break-words flex-1">
+                          <span className="text-[12.5px] leading-snug text-white/95 break-words flex-1">
                             {line}
                           </span>
                           <span
                             className={cn(
-                              'w-6.5 h-6.5 rounded-full flex items-center justify-center shrink-0 transition-[background-color,color] duration-150',
+                              'w-7 h-7 rounded-full flex items-center justify-center shrink-0 transition-[transform,background-color,color] duration-150',
                               isCopied
-                                ? 'bg-emerald-500/20 text-emerald-400'
-                                : 'text-white/40 group-hover/ocrline:text-white group-hover/ocrline:bg-white/12'
+                                ? 'bg-emerald-500/24 text-emerald-300 scale-105'
+                                : 'bg-white/[0.05] text-white/60 group-hover/ocrline:text-white group-hover/ocrline:bg-white/15'
                             )}
                           >
                             {isCopied ? (

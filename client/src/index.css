@@ -1398,6 +1398,73 @@
   pointer-events: none;
 }
 
+/* Apple Floating Side Inspector Spring Motion (Desktop: slide from right, Mobile: slide from bottom) */
+@keyframes appleInspectorEnterDesktop {
+  0% {
+    opacity: 0;
+    transform: translate3d(20px, 0, 0) scale3d(0.97, 0.97, 1);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+  }
+}
+
+@keyframes appleInspectorExitDesktop {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(18px, 0, 0) scale3d(0.975, 0.975, 1);
+  }
+}
+
+@keyframes appleInspectorEnterMobile {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 22px, 0) scale3d(0.98, 0.98, 1);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+  }
+}
+
+@keyframes appleInspectorExitMobile {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0) scale3d(0.98, 0.98, 1);
+  }
+}
+
+.apple-inspector-enter {
+  animation: appleInspectorEnterMobile var(--motion-duration-modal) var(--motion-ease-spring) both;
+  will-change: transform, opacity;
+  backface-visibility: hidden;
+}
+
+.apple-inspector-exit {
+  animation: appleInspectorExitMobile var(--motion-duration-exit) var(--motion-ease-exit) forwards;
+  will-change: transform, opacity;
+  backface-visibility: hidden;
+  pointer-events: none;
+}
+
+@media (min-width: 1024px) {
+  .apple-inspector-enter {
+    animation: appleInspectorEnterDesktop var(--motion-duration-modal) var(--motion-ease-spring) both;
+  }
+  .apple-inspector-exit {
+    animation: appleInspectorExitDesktop var(--motion-duration-exit) var(--motion-ease-exit) forwards;
+  }
+}
+
 /* Apple Note Attachment & Inline Image Micro-interactions */
 .apple-file-preview-btn,
 .apple-file-download-btn,

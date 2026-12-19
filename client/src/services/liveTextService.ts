@@ -29,7 +29,7 @@ export interface LiveTextLine {
 export type LiveTextEngine = 'gemini' | 'native' | 'tesseract';
 
 export interface SmartOcrChip {
-  type: 'url' | 'email' | 'phone' | 'store' | 'money' | 'date' | 'bank' | 'code';
+  type: 'url' | 'email' | 'phone' | 'store' | 'money' | 'date' | 'bank';
   label: string;
   value: string;
 }
@@ -62,7 +62,7 @@ const IDB_NAME = 'fm_live_text_cache';
 const IDB_VERSION = 1;
 const IDB_STORE = 'entries';
 const IDB_LRU_LIMIT = 200;
-const CACHE_KEY_VERSION = 'v5';
+const CACHE_KEY_VERSION = 'v6';
 const MAX_IMAGE_EDGE = 1800;
 const FAST_SCAN_EDGE = 1800;
 const MIN_UPSCALE_TRIGGER_EDGE = 720;
@@ -1146,7 +1146,7 @@ async function tryNativeTextDetector(
 }
 
 
-const GEMINI_FAST_VISION_EDGE = 1920;
+const GEMINI_FAST_VISION_EDGE = 2560;
 
 interface ImagePixelBuffer {
   data: Uint8ClampedArray;
@@ -1467,7 +1467,7 @@ async function loadImageForVisionAndPixels(
   if (signal?.aborted) return { dataUrl: null, pixels: null };
   const canFastPassDataUrl =
     (imageUrl.startsWith('data:image/webp') || imageUrl.startsWith('data:image/jpeg')) &&
-    imageUrl.length <= 600_000;
+    imageUrl.length <= 1_200_000;
 
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
@@ -1507,8 +1507,8 @@ async function loadImageForVisionAndPixels(
     const dataUrl = canFastPassDataUrl
       ? imageUrl
       : (() => {
-          const webp = c.toDataURL('image/webp', 0.88);
-          return webp.startsWith('data:image/webp') ? webp : c.toDataURL('image/jpeg', 0.9);
+          const webp = c.toDataURL('image/webp', 0.94);
+          return webp.startsWith('data:image/webp') ? webp : c.toDataURL('image/jpeg', 0.95);
         })();
     return { dataUrl, pixels };
   } catch {
@@ -1997,7 +1997,6 @@ export function extractSmartChipsFromText(fullText: string): SmartOcrChip[] {
     money: 0,
     date: 0,
     bank: 0,
-    code: 0,
   };
 
   const pushUnique = (chip: SmartOcrChip) => {
@@ -2008,64 +2007,71 @@ export function extractSmartChipsFromText(fullText: string): SmartOcrChip[] {
     chips.push(chip);
   };
 
-  // Pre-normalize common OCR spaces around @ and ://
+  // Pre-normalize common OCR spaces around @, protocol ://, and domain dots in emails/www
   const normalized = fullText
-    .replace(/([a-zA-Z0-9._%+-])\s*@\s*([a-zA-Z0-9.-]+)/g, '$1@$2')
-    .replace(/https?\s*:\s*\/\s*\//gi, (m) => m.replace(/\s+/g, ''));
+    .replace(/([a-zA-Z0-9._%+-])\s*@\s*([a-zA-Z0-9-]+(?:\s*\.\s*[a-zA-Z0-9-]+)+)/g, (_m, u, d) => `${u}@${d.replace(/\s+/g, '')}`)
+    .replace(/https?\s*:\s*\/\s*\//gi, (m) => m.replace(/\s+/g, ''))
+    .replace(/\bwww\s*\.\s*([a-zA-Z0-9-]+)/gi, 'www.$1');
 
   // 1. Emails (extract first so their domains are not duplicated as bare URLs)
   const emailDomains = new Set<string>();
   const emailMatches =
     normalized.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+/g) ?? [];
   for (const rawEmail of emailMatches) {
-    const cleaned = rawEmail.replace(/[.,;:!?]+$/, '').toLowerCase();
+    if (rawEmail.includes('..') || rawEmail.endsWith('…')) continue;
+    const cleaned = rawEmail.replace(/[.,;:!?)"']+$/, '').toLowerCase();
     const parts = cleaned.split('@');
-    if (parts.length === 2 && parts[0].length >= 1 && parts[1].includes('.')) {
+    const tld = parts[1]?.split('.').pop() ?? '';
+    if (parts.length === 2 && parts[0].length >= 1 && parts[1].includes('.') && /^[a-z]{2,12}$/.test(tld)) {
       emailDomains.add(parts[1]);
       pushUnique({ type: 'email', label: cleaned, value: cleaned });
     }
   }
 
   // 2. Full URLs (http:// or https://)
+  const fullUrlHosts = new Set<string>();
   const urlMatches = normalized.match(/https?:\/\/[^\s<>()\[\]"']+/gi) ?? [];
   for (const raw of urlMatches) {
-    const cleaned = raw.replace(/[.,;:!?)]+$/, '');
+    const cleaned = raw.replace(/[.,;:!?)"'…]+$/, '');
     try {
       const parsed = new URL(cleaned);
-      const host = parsed.hostname.replace(/^www\./i, '');
+      const host = parsed.hostname.replace(/^www\./i, '').toLowerCase();
+      if (!host.includes('.')) continue;
+      fullUrlHosts.add(host);
       const pathPart = parsed.pathname && parsed.pathname !== '/' ? parsed.pathname : '';
-      const label = `${host}${pathPart.length > 24 ? `${pathPart.slice(0, 24)}…` : pathPart}`;
+      const label = `${host}${pathPart.length > 26 ? `${pathPart.slice(0, 26)}…` : pathPart}`;
       pushUnique({ type: 'url', label, value: cleaned });
     } catch {
       // Ignore invalid URL
     }
   }
 
-  // 2b. Bare domains without protocol (e.g. fm-workspace.vercel.app, zalo.me/g/abc, docs.google.com/...)
-  // Strip emails and already-matched full URLs so query-string domains (e.g. ?next=foo.com) are not duplicated
+  // 2b. Bare domains without protocol (e.g. fm-workspace.vercel.app, zalo.me/g/abc, goo.gl/..., youtu.be/...)
   const textWithoutEmailsAndUrls = normalized
     .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+/g, ' ')
     .replace(/https?:\/\/[^\s<>()\[\]"']+/gi, ' ');
   const bareDomainMatches =
     textWithoutEmailsAndUrls.match(
-      /(?<![@/\w])(?:www\.)?[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*\.(?:com|vn|net|org|app|io|me|co|edu|gov|gg|ly|gle|dev|ai)(?:\.[a-zA-Z]{2,3})?(?:\/[^\s<>()\[\]"']*)?/gi
+      /(?<![@/\w])(?:www\.)?[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*\.(?:com|vn|net|org|app|io|me|co|edu|gov|gg|ly|gle|dev|ai|gl|be|to|sh|tv|cc|info|biz|site|store|shop|cloud|tech|page|link|xyz|us|uk|jp|kr|sg|au|ca|de|fr)(?:\.[a-zA-Z]{2,3})?(?:\/[^\s<>()\[\]"']*)?/gi
     ) ?? [];
   for (const rawBare of bareDomainMatches) {
-    const cleaned = rawBare.replace(/[.,;:!?)]+$/, '');
-    if (cleaned.length < 4 || emailDomains.has(cleaned.toLowerCase())) continue;
+    const cleaned = rawBare.replace(/[.,;:!?)"'…]+$/, '');
+    if (cleaned.length < 4 || cleaned.includes('..') || emailDomains.has(cleaned.toLowerCase())) continue;
     const withProto = /^https?:\/\//i.test(cleaned) ? cleaned : `https://${cleaned}`;
     try {
       const parsed = new URL(withProto);
-      const host = parsed.hostname.replace(/^www\./i, '');
+      const host = parsed.hostname.replace(/^www\./i, '').toLowerCase();
       const pathPart = parsed.pathname && parsed.pathname !== '/' ? parsed.pathname : '';
-      const label = `${host}${pathPart.length > 24 ? `${pathPart.slice(0, 24)}…` : pathPart}`;
+      // Skip bare homepage duplicate if a richer full URL on the same host was already captured
+      if (!pathPart && fullUrlHosts.has(host)) continue;
+      const label = `${host}${pathPart.length > 26 ? `${pathPart.slice(0, 26)}…` : pathPart}`;
       pushUnique({ type: 'url', label, value: withProto });
     } catch {
       // Ignore invalid domain
     }
   }
 
-  // 3. Vietnamese phone numbers: mobile (03/05/07/08/09, +84), landlines (02x), hotlines (1800/1900)
+  // 3. Vietnamese phone numbers: mobile (03/05/07/08/09, +84, (+84)), landlines ((02x)), hotlines (1800/1900)
   const formatPhoneDisplay = (digits: string): string => {
     const local = digits.startsWith('+84') ? `0${digits.slice(3)}` : digits;
     if (/^(?:1800|1900)\d{4,6}$/.test(local)) {
@@ -2084,10 +2090,10 @@ export function extractSmartChipsFromText(fullText: string): SmartOcrChip[] {
 
   const phoneMatches =
     normalized.match(
-      /(?:(?:\+84[\s.-]?|0)(?:3|5|7|8|9)(?:[\s.-]?\d){8}|(?:\+84[\s.-]?|0)2\d(?:[\s.-]?\d){8}|(?:1800|1900)(?:[\s.-]?\d){4,6})\b/g
+      /(?<![\d.])(?:(?:\(?\+84\)?[\s.-]?|\(?0)(?:3|5|7|8|9)\)?(?:[\s.-]?\d){8}|(?:\(?\+84\)?[\s.-]?|\(?0)2\d\)?(?:[\s.-]?\d){8}|(?:1800|1900)(?:[\s.-]?\d){4,6})(?!\d)/g
     ) ?? [];
   for (const rawPhone of phoneMatches) {
-    const digits = rawPhone.replace(/[\s.-]/g, '');
+    const digits = rawPhone.replace(/[\s.()-]/g, '');
     const normalizedLocal = digits.startsWith('+84') ? `0${digits.slice(3)}` : digits;
     if (normalizedLocal.length >= 8 && normalizedLocal.length <= 11) {
       pushUnique({
@@ -2137,18 +2143,6 @@ export function extractSmartChipsFromText(fullText: string): SmartOcrChip[] {
     ) ?? [];
   for (const rawDate of dateMatches) {
     pushUnique({ type: 'date', label: rawDate, value: rawDate });
-  }
-
-  // 8. SKU / Order / Invoice codes & EAN-13 Barcodes
-  const codeMatches =
-    normalized.match(
-      /\b(?:SKU|PO|INV|HD|DH|SO|ORDER)[-_#: ]?[A-Z0-9]{3,16}\b|\b893\d{10}\b/gi
-    ) ?? [];
-  for (const rawCode of codeMatches) {
-    const cleaned = rawCode.trim().replace(/\s+/g, '');
-    if (cleaned.length >= 5) {
-      pushUnique({ type: 'code', label: cleaned.toUpperCase(), value: cleaned.toUpperCase() });
-    }
   }
 
   return chips;
