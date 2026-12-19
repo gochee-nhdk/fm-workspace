@@ -19,7 +19,7 @@ export const EXCLUDED_GEMINI_MODEL_TOKENS = [
 export const FALLBACK_STABLE_FLASH_MODELS = [
   'gemini-4-hydrogen',
   'gemini-3.5-flash-lite',
-  'gemini-2.5-flash',
+  'gemini-3.1-flash-lite',
 ];
 
 export const isStableFlashGeminiModel = (name: string): boolean => {
@@ -101,6 +101,7 @@ export const buildGeminiGenerationConfig = (
         ? maxOutputTokens
         : Math.max(maxOutputTokens || 2048, 4096);
     return {
+      ...(typeof options.temperature === 'number' ? { temperature: options.temperature } : {}),
       maxOutputTokens: effectiveTokens,
       ...(responseMimeType ? { responseMimeType } : {}),
       ...(responseSchema ? { responseSchema } : {}),

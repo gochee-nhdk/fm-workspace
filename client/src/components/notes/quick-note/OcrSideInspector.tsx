@@ -19,6 +19,7 @@ import {
   SFTextAlignleft,
 } from 'sf-symbols-lib';
 import type { LiveTextStatus } from '@/components/notes/LiveTextOverlay';
+import { extractSmartChipsFromText } from '@/services/liveTextService';
 
 interface OcrSideInspectorProps {
   isExiting: boolean;
@@ -64,7 +65,14 @@ export const OcrSideInspector: React.FC<OcrSideInspectorProps> = React.memo(
     onRetryScan,
     onClose,
   }) => {
-    const allChips = liveTextStatus.smartChips || [];
+    const allChips = React.useMemo(() => {
+      const trimmedDraft = ocrDraftText.trim();
+      const trimmedFull = (liveTextStatus.fullText || '').trim();
+      if (trimmedDraft && trimmedDraft !== trimmedFull) {
+        return extractSmartChipsFromText(trimmedDraft);
+      }
+      return liveTextStatus.smartChips || [];
+    }, [ocrDraftText, liveTextStatus.fullText, liveTextStatus.smartChips]);
     const urlChips = allChips.filter((c) => c.type === 'url');
     const emailChips = allChips.filter((c) => c.type === 'email');
     const phoneChips = allChips.filter((c) => c.type === 'phone');
@@ -409,7 +417,7 @@ export const OcrSideInspector: React.FC<OcrSideInspectorProps> = React.memo(
                     <div className="rounded-[16px] bg-white/[0.06] border border-white/10 divide-y divide-white/[0.07] overflow-hidden">
                       {phoneChips.map((chip) => {
                         const copyKey = `phone-${chip.value}`;
-                        const isHotline = /^(?:1800|1900)/.test(chip.value);
+                        const isVnMobile = /^0(?:3|5|7|8|9)\d{8}$/.test(chip.value);
                         return (
                           <div key={copyKey} className="flex items-center gap-2.5 px-3 py-2.5">
                             <span className="w-7 h-7 rounded-[9px] bg-emerald-500/22 text-emerald-300 flex items-center justify-center shrink-0">
@@ -419,7 +427,7 @@ export const OcrSideInspector: React.FC<OcrSideInspectorProps> = React.memo(
                               {chip.label}
                             </div>
                             <div className="flex items-center gap-1 shrink-0">
-                              {!isHotline && (
+                              {isVnMobile && (
                                 <button
                                   type="button"
                                   onClick={() => {

@@ -315,7 +315,7 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
       // 0ms instant hydration — zero "Đang đọc..." flash
       setResult(syncCached);
       emitStatus(statusFromLiveTextResult(syncCached));
-      if (syncCached.refined && (syncCached.engine !== 'gemini' || (syncCached.bboxCalibrated && syncCached.wordPixelSnapped))) {
+      if (syncCached.refined && (syncCached.engine !== 'gemini' || syncCached.bboxCalibrated)) {
         return () => {
           controller.abort();
         };

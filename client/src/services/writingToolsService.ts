@@ -644,33 +644,6 @@ export const discoverBestFlashModels = async (apiKey: string): Promise<string[]>
     return cached.models;
   }
 
-  try {
-    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
-      headers: { 'x-goog-api-key': cleanKey },
-    });
-    if (res.ok) {
-      const data = await res.json();
-      const models: any[] = data.models || [];
-      const supported = models
-        .filter((m) => m.supportedGenerationMethods?.includes('generateContent'))
-        .map((m) => m.name?.replace(/^models\//, ''))
-        .filter((name: string) => isStableFlashGeminiModel(name));
-
-      if (supported.length > 0) {
-        const sorted = sortGeminiModelsNewestFirst(supported);
-        setBoundedDynamicModelCache(keyFp, sorted);
-        try {
-          if (sorted[0]) {
-            localStorage.setItem('gemini_preferred_model', sorted[0]);
-          }
-        } catch (_) {}
-        return sorted;
-      }
-    }
-  } catch (_) {
-    // Network or CORS fallback
-  }
-
   let preferred: string | null = null;
   try {
     const rawPreferred = localStorage.getItem('gemini_preferred_model');
@@ -679,9 +652,51 @@ export const discoverBestFlashModels = async (apiKey: string): Promise<string[]>
     }
   } catch (_) {}
 
-  return preferred
-    ? [preferred, ...FALLBACK_STABLE_FLASH_MODELS.filter((m) => m !== preferred)]
-    : [...FALLBACK_STABLE_FLASH_MODELS];
+  const fetchAndCacheModels = async (): Promise<string[] | null> => {
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 2500) : null;
+    try {
+      const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
+        headers: { 'x-goog-api-key': cleanKey },
+        signal: ctrl?.signal,
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const models: any[] = data.models || [];
+        const supported = models
+          .filter((m) => m.supportedGenerationMethods?.includes('generateContent'))
+          .map((m) => m.name?.replace(/^models\//, ''))
+          .filter((name: string) => isStableFlashGeminiModel(name));
+
+        if (supported.length > 0) {
+          const sorted = sortGeminiModelsNewestFirst(supported);
+          setBoundedDynamicModelCache(keyFp, sorted);
+          try {
+            if (sorted[0]) {
+              localStorage.setItem('gemini_preferred_model', sorted[0]);
+            }
+          } catch (_) {}
+          return sorted;
+        }
+      }
+    } catch (_) {
+      // Network or CORS fallback
+    } finally {
+      if (timer !== null) clearTimeout(timer);
+    }
+    return null;
+  };
+
+  // Stale-while-revalidate: avoid blocking OCR on GET /models when a valid preferred model is already known
+  if (preferred) {
+    const fastList = [preferred, ...FALLBACK_STABLE_FLASH_MODELS.filter((m) => m !== preferred)];
+    setBoundedDynamicModelCache(keyFp, fastList);
+    void fetchAndCacheModels();
+    return fastList;
+  }
+
+  const discovered = await fetchAndCacheModels();
+  return discovered ?? [...FALLBACK_STABLE_FLASH_MODELS];
 };
 
 /**
@@ -1857,8 +1872,9 @@ export const extractTextFromImageDirect = async (
               },
             ],
             generationConfig: buildGeminiGenerationConfig(model, {
-              temperature: 0.1,
+              temperature: 0.0,
               maxOutputTokens: 4096,
+              thinkingLevel: 'minimal',
             }),
           }),
           signal,
@@ -2060,9 +2076,10 @@ export const refineOcrLinesWithAi = async (
                   systemInstruction: { parts: [{ text: systemInstruction }] },
                   contents: [{ parts: [{ text: prompt }] }],
                   generationConfig: buildGeminiGenerationConfig(model, {
-                    temperature: 0.1,
+                    temperature: 0.0,
                     maxOutputTokens: 4096,
                     responseMimeType: 'application/json',
+                    thinkingLevel: 'minimal',
                   }),
                 }),
                 signal,
@@ -2130,8 +2147,14 @@ const normalizeLiveTextBlockEntry = (entry: any): GeminiLiveTextBlock | null => 
     ? entry.text.trim()
     : '';
   const text = rawText
-    .replace(/([a-zA-Z0-9._%+-])\s*@\s*([a-zA-Z0-9.-]+)/g, '$1@$2')
-    .replace(/https?\s*:\s*\/\s*\//gi, (m: string) => m.replace(/\s+/g, ''));
+    .replace(/[\u200B-\u200D\uFEFF\u00AD]/g, '')
+    .replace(/＠/g, '@')
+    .replace(/[：]/g, ':')
+    .replace(/[／]/g, '/')
+    .replace(/[＋]/g, '+')
+    .replace(/([a-zA-Z0-9._%+-])\s*@\s*([a-zA-Z0-9-]+(?:\s*\.\s*[a-zA-Z0-9-]+)+)/g, (_m: string, u: string, d: string) => `${u}@${d.replace(/\s+/g, '')}`)
+    .replace(/https?\s*[:;]\s*[\/\\]\s*[\/\\]\s*/gi, (m: string) => (/^https/i.test(m) ? 'https://' : 'http://'))
+    .replace(/\bwww\s*[.,]\s*([a-zA-Z0-9-]+)/gi, 'www.$1');
   const rawBox = Array.isArray(entry?.b)
     ? entry.b
     : Array.isArray(entry?.box)
@@ -2150,6 +2173,27 @@ const normalizeLiveTextBlockEntry = (entry: any): GeminiLiveTextBlock | null => 
   if (xmax <= xmin || ymax <= ymin) return null;
 
   return { text, box: [ymin, xmin, ymax, xmax] };
+};
+
+const deduplicateLiveTextBlocks = (blocks: GeminiLiveTextBlock[]): GeminiLiveTextBlock[] => {
+  const out: GeminiLiveTextBlock[] = [];
+  for (const cand of blocks) {
+    const [ay0, ax0, ay1, ax1] = cand.box;
+    const areaA = Math.max(1, (ax1 - ax0) * (ay1 - ay0));
+    const normText = cand.text.toLowerCase().replace(/\s+/g, ' ');
+    const isDup = out.some((prev) => {
+      if (prev.text.toLowerCase().replace(/\s+/g, ' ') !== normText) return false;
+      const [by0, bx0, by1, bx1] = prev.box;
+      const ix = Math.max(0, Math.min(ax1, bx1) - Math.max(ax0, bx0));
+      const iy = Math.max(0, Math.min(ay1, by1) - Math.max(ay0, by0));
+      const inter = ix * iy;
+      if (inter <= 0) return false;
+      const areaB = Math.max(1, (bx1 - bx0) * (by1 - by0));
+      return inter / (areaA + areaB - inter) >= 0.8;
+    });
+    if (!isDup) out.push(cand);
+  }
+  return out;
 };
 
 const parseGeminiLiveTextBlocksResponse = (rawText: string): GeminiLiveTextBlock[] | null => {
@@ -2229,10 +2273,10 @@ export const extractLiveTextBlocksWithGeminiFailover = async (
 
   const isAlreadyCompact =
     (imageDataUrl.startsWith('data:image/jpeg') || imageDataUrl.startsWith('data:image/webp')) &&
-    imageDataUrl.length <= 1_200_000;
+    imageDataUrl.length <= 900_000;
   const preparedImageDataUrl = isAlreadyCompact
     ? imageDataUrl
-    : await prepareOcrImageDataUrl(imageDataUrl, 2560, 2.6 * 1024 * 1024);
+    : await prepareOcrImageDataUrl(imageDataUrl, 1600, 1.2 * 1024 * 1024);
   if (signal?.aborted) return null;
 
   const dataUrlMatch = preparedImageDataUrl.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/s);
@@ -2241,13 +2285,12 @@ export const extractLiveTextBlocksWithGeminiFailover = async (
   const base64Data = dataUrlMatch[2];
 
   const bboxPrompt =
-    'Ultra-Precision Exhaustive Multilingual Live Text OCR (auto-detect Vietnamese, English, Chinese, Japanese, Korean, French, German, Thai, and mixed scripts). Detect EVERY SINGLE visible text line, table cell, header, sidebar/toolbar label, browser URL bar, bookmark, email address, phone number, bank account, tax ID, currency amount, store code, date, badge, button, and caption in natural top-to-bottom, left-to-right reading order — leave ZERO readable text out.\n' +
-    'Return ONLY a JSON array of objects: [{"text":"exact text","box_2d":[ymin,xmin,ymax,xmax]}]\n' +
+    'High-precision exhaustive multilingual OCR (Vietnamese, English, CJK, mixed). Extract EVERY visible text line, table cell, header, URL bar, link, email, phone/hotline, bank/tax ID, amount, date, store code, badge, button, and caption in top-to-bottom, left-to-right order.\n' +
+    'Return ONLY JSON array: [{"text":"exact text","box_2d":[ymin,xmin,ymax,xmax]}]\n' +
     'Rules:\n' +
-    '- "text": 100% verbatim characters in original language/script (exact Vietnamese diacritics, CJK/Kana/Hangul glyphs, numbers, symbols, punctuation). Keep URLs, domain names, emails (zero spaces around @ or dots), and phone numbers completely intact. Never translate, summarize, or omit small/low-contrast labels. Skip masked password dots (••••••).\n' +
-    '- "box_2d": pixel-accurate integer bounding box [ymin, xmin, ymax, xmax] normalized 0..1000 relative to the full image. Must enclose 100% of the visible text span from the very first glyph to the very last glyph (including Vietnamese ascenders/under-dots, trailing digits, domain extensions, punctuation, and closing parentheses) with zero left shift or right-edge clipping.\n' +
-    '- Split distinct table columns, badges, or buttons into separate items.\n' +
-    '- Return [] if no text.';
+    '- "text": 100% exact verbatim characters and Vietnamese diacritics. Preserve URLs, bare domains, emails (no spaces around @ or dots), and phone numbers with exact digits (never confuse 0/O or 1/l/I). Never summarize, translate, or omit small text. Skip masked password dots (••••).\n' +
+    '- "box_2d": tight integer [ymin,xmin,ymax,xmax] normalized 0..1000 enclosing the full text span including Vietnamese marks and trailing chars.\n' +
+    '- Split distinct table columns, badges, or buttons into separate items. Return [] if no text.';
 
   const liveTextResponseSchema = {
     type: 'ARRAY',
@@ -2263,10 +2306,12 @@ export const extractLiveTextBlocksWithGeminiFailover = async (
 
   for (const keyObj of visionKeys.slice(0, 2)) {
     if (signal?.aborted) return null;
+    let skipCurrentKey = false;
     try {
       const models = (await discoverBestFlashModels(keyObj.key)).slice(0, 2);
       const endpoints = getGeminiGenerateContentEndpoints(keyObj.key);
       for (const buildUrl of endpoints) {
+        if (skipCurrentKey) break;
         for (const model of models) {
           if (signal?.aborted) return null;
           try {
@@ -2274,7 +2319,7 @@ export const extractLiveTextBlocksWithGeminiFailover = async (
             const reqController = new AbortController();
             const onOuterAbort = () => reqController.abort();
             signal?.addEventListener('abort', onOuterAbort, { once: true });
-            const reqTimer = setTimeout(() => reqController.abort(), 18000);
+            const reqTimer = setTimeout(() => reqController.abort(), 10000);
             let res: Response;
             try {
               res = await fetch(url, {
@@ -2299,9 +2344,10 @@ export const extractLiveTextBlocksWithGeminiFailover = async (
                   ],
                   generationConfig: buildGeminiGenerationConfig(model, {
                     temperature: 0.0,
-                    maxOutputTokens: 12288,
+                    maxOutputTokens: 8192,
                     responseMimeType: 'application/json',
                     responseSchema: liveTextResponseSchema,
+                    thinkingLevel: 'minimal',
                   }),
                 }),
                 signal: reqController.signal,
@@ -2310,7 +2356,19 @@ export const extractLiveTextBlocksWithGeminiFailover = async (
               clearTimeout(reqTimer);
               signal?.removeEventListener('abort', onOuterAbort);
             }
-            if (!res.ok) continue;
+            if (!res.ok) {
+              // Short-circuit invalid or rate-limited keys immediately instead of retrying more models with the same key
+              if (res.status === 401 || res.status === 403 || res.status === 429) {
+                updateGeminiKey(keyObj.id, {
+                  status: res.status === 429 ? 'quota_exceeded' : 'invalid',
+                  statusMessage: res.status === 429 ? 'Hết hạn mức (429)' : `Lỗi xác thực (${res.status})`,
+                  lastCheckedAt: new Date().toISOString(),
+                });
+                skipCurrentKey = true;
+                break;
+              }
+              continue;
+            }
             const data = await res.json();
             const rawText = extractGeminiCandidateText(data);
             const parsed = parseGeminiLiveTextBlocksResponse(rawText);
@@ -2320,7 +2378,7 @@ export const extractLiveTextBlocksWithGeminiFailover = async (
                 statusMessage: 'Hoạt động tốt',
                 lastCheckedAt: new Date().toISOString(),
               });
-              return parsed;
+              return deduplicateLiveTextBlocks(parsed);
             }
           } catch (_) {
             if (signal?.aborted) return null;

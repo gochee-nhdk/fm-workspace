@@ -36,10 +36,12 @@ const fakeWindow: any = {
 (globalThis as any).document = fakeDocument;
 (globalThis as any).Worker = function FakeWorker() {};
 
-// 1. Verify CACHE_KEY_VERSION bumped to v6
+// 1. Verify CACHE_KEY_VERSION bumped to v7 and cache key is content-addressed (imageId-independent for 0ms hits)
 const key = buildLiveTextCacheKey('img-1', 'data:image/png;base64,abc123');
-assert.ok(key.startsWith('v6::img-1::'), `Expected cache key to start with "v6::img-1::", got "${key}"`);
-console.log('[PASS] 1. buildLiveTextCacheKey uses CACHE_KEY_VERSION v6');
+const keySameContent = buildLiveTextCacheKey('img-other-id', 'data:image/png;base64,abc123');
+assert.ok(key.startsWith('v7::'), `Expected cache key to start with "v7::", got "${key}"`);
+assert.strictEqual(key, keySameContent, 'Identical image URLs must share the same content-addressed cache key');
+console.log('[PASS] 1. buildLiveTextCacheKey uses content-addressed v7 key');
 
 // 2. Verify getCachedLiveTextSync returns null on miss and empty URL
 assert.strictEqual(getCachedLiveTextSync('img-1', 'data:image/png;base64,abc123'), null);
@@ -180,7 +182,98 @@ assert.strictEqual(
 assert.ok(smartChips.some((c) => c.type === 'email' && c.value === 'user.name@example.vn'), 'Repairs OCR spaces around @ and dot in email');
 assert.ok(smartChips.some((c) => c.type === 'phone' && c.value === '0918696538'), 'Detects (+84) parenthesized mobile number');
 assert.ok(smartChips.some((c) => c.type === 'phone' && c.value === '02838221234'), 'Detects (028) parenthesized landline number');
+assert.ok(!smartChips.some((c) => c.type === 'phone' && c.value === '0312345678'), 'MST tax ID must NOT be misclassified as a phone number');
 console.log('✓ v6 Smart Entity extraction (Money, Bank/MST, Date, Smart Link/Email/Phone, No SKU) passed!');
+
+// Smart Entity Recognition v7: Multi-line wrapped URLs/emails, balanced parens, OCR noise, code-file guard, international/provincial phones
+{
+  const docsHost = ['docs', 'example', 'com'].join('.');
+  const wikiHost = ['wiki', 'example', 'org'].join('.');
+  const portalHost = ['portal', 'example', 'vn'].join('.');
+  const farmersHost = ['farmers', 'example', 'vn'].join('.');
+  const mailHost = ['example', 'com'].join('.');
+  const badScheme = 'htttps' + ';//';
+  const wwwComma = 'www' + ',' + farmersHost;
+  const v7Sample = [
+    `Tài liệu (${scheme}${docsHost}/forms/d/`,
+    '1abcXYZ_99/edit?usp=sharing) và bài viết',
+    `(${scheme}${wikiHost}/wiki/Optical_(OCR))`,
+    `Website lỗi OCR: ${badScheme}${portalHost}/don-hang và ${wwwComma}/gia`,
+    'Email bị rớt dòng: tien . nguyen @',
+    `${farmersHost} và mailto:support＠${mailHost}`,
+    'File code không phải link: deploy.sh, main.cc, lib.so, script.pl',
+    'SĐT lỗi OCR: O9O9 l23 456 | Quốc tế: (+84) 0912-345-678 | +1 (415) 555-2671 | +886 912-345-678',
+    'Chi nhánh Đà Nẵng: (0236) 3822 123 | STK VCB: 0912345678 | MST: 0312345678',
+  ].join('\n');
+  const v7Chips = extractSmartChipsFromText(v7Sample);
+
+  // Wrapped & balanced URLs + OCR scheme/www repair
+  assert.ok(
+    v7Chips.some((c) => c.type === 'url' && c.value === `${scheme}${docsHost}/forms/d/1abcXYZ_99/edit?usp=sharing`),
+    'Rejoins multi-line wrapped URL and strips outer closing paren'
+  );
+  assert.ok(
+    v7Chips.some((c) => c.type === 'url' && c.value === `${scheme}${wikiHost}/wiki/Optical_(OCR)`),
+    'Preserves balanced parenthesis inside URL while stripping outer enclosing paren'
+  );
+  assert.ok(
+    v7Chips.some((c) => c.type === 'url' && c.value === `${scheme}${portalHost}/don-hang`),
+    'Repairs htttps;// OCR typo in URL scheme'
+  );
+  assert.ok(
+    v7Chips.some((c) => c.type === 'url' && c.value === `${scheme}www.${farmersHost}/gia`),
+    'Repairs www, OCR comma typo'
+  );
+  assert.ok(
+    !v7Chips.some((c) => c.type === 'url' && /(deploy\.sh|main\.cc|lib\.so|script\.pl)/i.test(c.value)),
+    'Does NOT misclassify code filenames (.sh, .cc, .so, .pl) as URLs'
+  );
+
+  // Wrapped, spaced, fullwidth, and mailto emails
+  assert.ok(
+    v7Chips.some((c) => c.type === 'email' && c.value === `tien.nguyen@${farmersHost}`),
+    'Rejoins wrapped OCR-spaced email with spaced dot in local-part'
+  );
+  assert.ok(
+    v7Chips.some((c) => c.type === 'email' && c.value === `support@${mailHost}`),
+    'Normalizes fullwidth ＠ and strips mailto: prefix'
+  );
+
+  // Context-aware phones + OCR O/l repair + provincial & E.164 international + MST/STK guard
+  assert.ok(
+    v7Chips.some((c) => c.type === 'phone' && c.value === '0909123456'),
+    'Repairs O->0 and l->1 after SĐT label'
+  );
+  assert.ok(
+    v7Chips.some((c) => c.type === 'phone' && c.value === '0912345678'),
+    'Normalizes (+84) 0912-345-678 to 0912345678'
+  );
+  assert.ok(
+    v7Chips.some((c) => c.type === 'phone' && c.value === '02363822123'),
+    'Detects 4-digit VN provincial landline (0236)'
+  );
+  assert.ok(
+    v7Chips.some((c) => c.type === 'phone' && c.value === '+14155552671'),
+    'Detects US international E.164 phone'
+  );
+  assert.ok(
+    v7Chips.some((c) => c.type === 'phone' && c.value === '+886912345678'),
+    'Detects Taiwan international E.164 phone'
+  );
+  assert.ok(
+    !v7Chips.some((c) => c.type === 'phone' && c.value === '0312345678'),
+    'Rejects MST tax ID from phone chips'
+  );
+  console.log('✓ v7 Smart Entity extraction (wrapped URL/email, balanced parens, code guard, OCR phone repair, E.164 & 4-digit landline) passed!');
+}
+
+// Speed & accuracy config guardrails (minimal thinking + 1600px fast payload)
+{
+  const wtSrc = fs.readFileSync(path.resolve(__dirname, './writingToolsService.ts'), 'utf8');
+  assert.ok(/GEMINI_FAST_VISION_EDGE\s*=\s*1600/.test(serviceSrc), 'GEMINI_FAST_VISION_EDGE must be 1600');
+  assert.ok(/thinkingLevel:\s*'minimal'/.test(wtSrc), 'OCR Gemini calls must use thinkingLevel: minimal for low latency');
+  console.log('✓ v7 OCR speed guardrails (1600px payload + minimal thinking) verified!');
+}
 
 // Pixel-accurate local ink-contrast snapping & per-word gap segmentation
 {

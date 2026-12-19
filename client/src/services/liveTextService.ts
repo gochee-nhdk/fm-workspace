@@ -62,7 +62,7 @@ const IDB_NAME = 'fm_live_text_cache';
 const IDB_VERSION = 1;
 const IDB_STORE = 'entries';
 const IDB_LRU_LIMIT = 200;
-const CACHE_KEY_VERSION = 'v6';
+const CACHE_KEY_VERSION = 'v7';
 const MAX_IMAGE_EDGE = 1800;
 const FAST_SCAN_EDGE = 1800;
 const MIN_UPSCALE_TRIGGER_EDGE = 720;
@@ -156,8 +156,9 @@ function fnv1aHash(input: string): string {
   return (hash >>> 0).toString(36);
 }
 
-export function buildLiveTextCacheKey(imageId: string, imageUrl: string): string {
-  return `${CACHE_KEY_VERSION}::${imageId}::${imageUrl.length}::${fnv1aHash(imageUrl)}`;
+export function buildLiveTextCacheKey(_imageId: string, imageUrl: string): string {
+  // Content-addressed key so identical images hit 0ms cache even if note imageId changes on re-render/paste
+  return `${CACHE_KEY_VERSION}::${imageUrl.length}::${fnv1aHash(imageUrl)}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -585,7 +586,8 @@ function detectDarkBackground(img: HTMLImageElement): boolean {
       sumLum += lum;
       if (lum < 96) darkPixels += 1;
     }
-    return sumLum / pixels < 118 || darkPixels / pixels > 0.55;
+    // Only invert genuinely dark-theme screenshots so mixed light/dark layouts are not destroyed
+    return sumLum / pixels < 95 && darkPixels / pixels > 0.72;
   } catch {
     return false;
   }
@@ -1146,7 +1148,7 @@ async function tryNativeTextDetector(
 }
 
 
-const GEMINI_FAST_VISION_EDGE = 2560;
+const GEMINI_FAST_VISION_EDGE = 1600;
 
 interface ImagePixelBuffer {
   data: Uint8ClampedArray;
@@ -1467,7 +1469,7 @@ async function loadImageForVisionAndPixels(
   if (signal?.aborted) return { dataUrl: null, pixels: null };
   const canFastPassDataUrl =
     (imageUrl.startsWith('data:image/webp') || imageUrl.startsWith('data:image/jpeg')) &&
-    imageUrl.length <= 1_200_000;
+    imageUrl.length <= 900_000;
 
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
@@ -1507,8 +1509,8 @@ async function loadImageForVisionAndPixels(
     const dataUrl = canFastPassDataUrl
       ? imageUrl
       : (() => {
-          const webp = c.toDataURL('image/webp', 0.94);
-          return webp.startsWith('data:image/webp') ? webp : c.toDataURL('image/jpeg', 0.95);
+          const webp = c.toDataURL('image/webp', 0.88);
+          return webp.startsWith('data:image/webp') ? webp : c.toDataURL('image/jpeg', 0.9);
         })();
     return { dataUrl, pixels };
   } catch {
@@ -1766,7 +1768,7 @@ export async function hydrateLiveTextMemoryCache(
 ): Promise<void> {
   if (!Array.isArray(images) || images.length === 0) return;
   await Promise.all(
-    images.slice(0, 12).map(async (img) => {
+    images.slice(0, 30).map(async (img) => {
       if (!img?.id || !img?.url) return;
       const key = buildLiveTextCacheKey(img.id, img.url);
       if (memoryCache.has(key)) return;
@@ -1776,7 +1778,7 @@ export async function hydrateLiveTextMemoryCache(
 }
 
 /**
- * Proactively pre-scans up to 8 uncached images in the background at idle priority
+ * Proactively pre-scans up to 8 uncached images in the background (concurrency 2 for Gemini Vision)
  * so opening Live Text feels instant (0ms cache hit).
  * Skips automatically in Low-Power Mode to protect weak PCs.
  */
@@ -1815,12 +1817,13 @@ export function prefetchImagesLiveText(
   }
 
   const runPrefetch = () => {
-    void (async () => {
-      for (const target of targets) {
+    const concurrency = useGeminiPrimary ? 2 : 1;
+    let cursor = 0;
+    const workerLoop = async () => {
+      while (cursor < targets.length) {
         if (isLowPowerModeEnabled()) break;
-        if (inFlightScans.has(target.cacheKey)) {
-          continue;
-        }
+        const target = targets[cursor++];
+        if (!target || inFlightScans.has(target.cacheKey)) continue;
         try {
           // Hydrate memoryCache from IndexedDB if already cached in a previous session
           const idbHit = await readCache(target.cacheKey);
@@ -1838,7 +1841,8 @@ export function prefetchImagesLiveText(
           // Swallow errors silently so background prefetch never disturbs the user
         }
       }
-    })();
+    };
+    void Promise.all(Array.from({ length: Math.min(concurrency, targets.length) }, () => workerLoop()));
   };
 
   if (options?.immediate) {
@@ -1890,7 +1894,7 @@ export async function recognizeImageLiveText(
     if (signal?.aborted) throw createAbortError();
     if (cached && (cached.lines.length > 0 || cached.fullText.trim().length > 0)) {
       options?.onRawResult?.(cached);
-      if ((cached.engine !== 'gemini' || !cached.bboxCalibrated || !cached.wordPixelSnapped) && hasActiveGeminiVisionKey()) {
+      if ((cached.engine !== 'gemini' || !cached.bboxCalibrated) && hasActiveGeminiVisionKey()) {
         void upgradeCachedOfflineWithGemini(cacheKey, imageUrl, options);
       } else if (!cached.refined && cached.lines.length > 0) {
         void tryRefineLinesWithAi(cached, cacheKey, options);
@@ -1917,6 +1921,23 @@ export async function recognizeImageLiveText(
     }
   }
 
+  // 2.5 Progressive native-first preview (~40–80ms on Chrome/Edge with TextDetector) while Gemini Vision runs
+  const hasNativeDetector = typeof (globalThis as unknown as { TextDetector?: unknown }).TextDetector === 'function';
+  let emittedNativePreview = false;
+  if (hasNativeDetector && hasActiveGeminiVisionKey() && options?.onRawResult) {
+    void preprocessImageToCanvas(imageUrl, signal)
+      .then(({ canvas, width, height, pad }) => tryNativeTextDetector(canvas, width, height, pad, signal))
+      .then((nativePreview) => {
+        if (signal?.aborted || !nativePreview || nativePreview.lines.length === 0) return;
+        if (!memoryCache.has(cacheKey)) {
+          emittedNativePreview = true;
+          options.onRawResult?.(nativePreview);
+          options.onRefiningStart?.();
+        }
+      })
+      .catch(() => {});
+  }
+
   // 3. Run OCR pipeline and track in inFlightScans for deduplication
   const result = await startInFlightScan(cacheKey, imageUrl, {
     signal,
@@ -1924,8 +1945,13 @@ export async function recognizeImageLiveText(
   });
   if (signal?.aborted) throw createAbortError();
 
-  // Emit immediate raw result so user can select & copy text right away
-  options?.onRawResult?.(result);
+  // Emit final result (or upgrade native preview seamlessly)
+  if (emittedNativePreview && options?.onRefinedResult) {
+    options.onRefinedResult(result);
+    options.onRefiningEnd?.();
+  } else {
+    options?.onRawResult?.(result);
+  }
 
   // 4. Fire non-blocking AI Vietnamese diacritic refinement if active keys exist
   if (!result.refined && result.lines.length > 0) {
@@ -1981,9 +2007,46 @@ export function extractTabularTextFromLines(lines: LiveTextLine[]): string {
     .join('\n');
 }
 
+const AMBIGUOUS_CODE_EXTS = new Set(['sh', 'cc', 'so', 'pl']);
+
+const KNOWN_SHORT_DOMAINS = new Set([
+  'zalo.me',
+  't.me',
+  'fb.me',
+  'wa.me',
+  'm.me',
+  'youtu.be',
+  'goo.gl',
+  'g.co',
+  'bit.ly',
+  'lnkd.in',
+  'aka.ms',
+  'shp.ee',
+  'fb.com',
+]);
+
+const NON_PHONE_PREFIX_RE =
+  /(?:^|[\s|;,([{-])(?:MST|Mã\s*số\s*thuế|Tax(?:\s*ID)?|STK|Số\s*TK|Tài\s*khoản|Account|CCCD|CMND|Passport|PO|SKU|Barcode|Mã\s*vạch|Mã\s*đơn|Order|Invoice|Số\s*HĐ|HĐ|VCB|Vietcombank|TCB|Techcombank|MB|MBBank|ACB|BIDV|VPBank|TPBank|VietinBank|Agribank|Sacombank|VIB|HDBank|OCB|MSB|SHB|Eximbank)\s*[:.#-]*\s*$/i;
+
+function trimBalancedUrlEnd(raw: string): string {
+  let out = raw.replace(/[.,;:!?…"'\]}>]+$/, '');
+  while (out.endsWith(')')) {
+    const opens = (out.match(/\(/g) || []).length;
+    const closes = (out.match(/\)/g) || []).length;
+    if (closes > opens) {
+      out = out.slice(0, -1).replace(/[.,;:!?…"'\]}>]+$/, '');
+    } else {
+      break;
+    }
+  }
+  return out;
+}
+
 /**
- * Extracts actionable Smart Entities (URLs, Emails, Vietnamese Phones/Hotlines, FM/FF store codes)
- * from recognized OCR text, repairing common OCR spacing glitches around @ and dots.
+ * Extracts actionable Smart Entities (URLs, Emails, Vietnamese & International Phones/Hotlines,
+ * FM/FF store codes, Money, Bank/Tax IDs, Dates) from recognized OCR text.
+ * Repairs common OCR glitches: fullwidth punctuation, wrapped multi-line URLs/emails,
+ * spaces around @/dots/schemes, and O/0 or l/1 confusions after phone labels.
  */
 export function extractSmartChipsFromText(fullText: string): SmartOcrChip[] {
   if (!fullText || !fullText.trim()) return [];
@@ -2000,18 +2063,50 @@ export function extractSmartChipsFromText(fullText: string): SmartOcrChip[] {
   };
 
   const pushUnique = (chip: SmartOcrChip) => {
-    const key = `${chip.type}::${chip.value.toLowerCase()}`;
+    const normVal =
+      chip.type === 'url'
+        ? chip.value.toLowerCase().replace(/\/+$/, '')
+        : chip.value.toLowerCase();
+    const key = `${chip.type}::${normVal}`;
     if (seen.has(key) || perTypeCount[chip.type] >= 12 || chips.length >= 36) return;
     seen.add(key);
     perTypeCount[chip.type] += 1;
     chips.push(chip);
   };
 
-  // Pre-normalize common OCR spaces around @, protocol ://, and domain dots in emails/www
+  // 0. Normalize invisible chars, fullwidth OCR punctuation, wrapped URLs/emails, and OCR spacing glitches
   const normalized = fullText
-    .replace(/([a-zA-Z0-9._%+-])\s*@\s*([a-zA-Z0-9-]+(?:\s*\.\s*[a-zA-Z0-9-]+)+)/g, (_m, u, d) => `${u}@${d.replace(/\s+/g, '')}`)
-    .replace(/https?\s*:\s*\/\s*\//gi, (m) => m.replace(/\s+/g, ''))
-    .replace(/\bwww\s*\.\s*([a-zA-Z0-9-]+)/gi, 'www.$1');
+    .replace(/[\u200B-\u200D\uFEFF\u00AD]/g, '')
+    .replace(/＠/g, '@')
+    .replace(/．/g, '.')
+    .replace(/：/g, ':')
+    .replace(/／/g, '/')
+    .replace(/＋/g, '+')
+    .replace(/[–—−]/g, '-')
+    .replace(/（/g, '(')
+    .replace(/）/g, ')')
+    // Rejoin multi-line wrapped emails (e.g. "user.name@\nexample.vn" or "user.name\n@example.vn")
+    .replace(/([a-zA-Z0-9._%+-]+@)\r?\n\s*([a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+)/g, '$1$2')
+    .replace(/([a-zA-Z0-9._%+-]+)\r?\n\s*(@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+)/g, '$1$2')
+    // Rejoin multi-line wrapped URLs (continuation right after /, ?, &, =, -, _ on an http(s) line)
+    .replace(/(https?:\/\/[^\s]*[/?&=\-_])\r?\n\s*([a-zA-Z0-9._~:/?#[\]@!$&'()*+,;=%-]+)/g, '$1$2')
+    // Repair OCR spaces inside email local-part dots and around @ / domain dots
+    .replace(
+      /([a-zA-Z0-9_%+-]+(?:\s*\.\s*[a-zA-Z0-9_%+-]+)*)\s*@\s*([a-zA-Z0-9-]+(?:\s*\.\s*[a-zA-Z0-9-]+)+)/g,
+      (_m, u: string, d: string) => `${u.replace(/\s+/g, '')}@${d.replace(/\s+/g, '')}`
+    )
+    // Repair OCR protocol & www glitches (htttps://, http;//, https : / / , www , example)
+    .replace(/h\s*t\s*t\s*t?\s*p\s*(s?)\s*[:;]\s*[/\\]\s*[/\\]\s*/gi, (_m, s: string) =>
+      s ? 'https://' : 'http://'
+    )
+    .replace(/\bwww\s*[.,]\s*([a-zA-Z0-9-]+)/gi, 'www.$1')
+    // Repair OCR spaces around dots in hostnames with scheme (e.g. https://fm-workspace . vercel . app/path)
+    .replace(
+      /(https?:\/\/[a-zA-Z0-9-]+(?:\s*\.\s*[a-zA-Z0-9-]+)+)/gi,
+      (m) => m.replace(/\s+/g, '')
+    )
+    // Strip mailto: prefix cleanly so the email itself is extracted cleanly
+    .replace(/\bmailto:\s*/gi, '');
 
   // 1. Emails (extract first so their domains are not duplicated as bare URLs)
   const emailDomains = new Set<string>();
@@ -2019,10 +2114,16 @@ export function extractSmartChipsFromText(fullText: string): SmartOcrChip[] {
     normalized.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+/g) ?? [];
   for (const rawEmail of emailMatches) {
     if (rawEmail.includes('..') || rawEmail.endsWith('…')) continue;
-    const cleaned = rawEmail.replace(/[.,;:!?)"']+$/, '').toLowerCase();
+    const cleaned = rawEmail.replace(/^[.]+|[.,;:!?)"']+$/g, '').toLowerCase();
     const parts = cleaned.split('@');
     const tld = parts[1]?.split('.').pop() ?? '';
-    if (parts.length === 2 && parts[0].length >= 1 && parts[1].includes('.') && /^[a-z]{2,12}$/.test(tld)) {
+    if (
+      parts.length === 2 &&
+      parts[0].length >= 1 &&
+      !parts[0].endsWith('.') &&
+      parts[1].includes('.') &&
+      /^[a-z]{2,14}$/.test(tld)
+    ) {
       emailDomains.add(parts[1]);
       pushUnique({ type: 'email', label: cleaned, value: cleaned });
     }
@@ -2030,9 +2131,9 @@ export function extractSmartChipsFromText(fullText: string): SmartOcrChip[] {
 
   // 2. Full URLs (http:// or https://)
   const fullUrlHosts = new Set<string>();
-  const urlMatches = normalized.match(/https?:\/\/[^\s<>()\[\]"']+/gi) ?? [];
+  const urlMatches = normalized.match(/https?:\/\/[^\s<>"'\u201C\u201D\u2018\u2019]+/gi) ?? [];
   for (const raw of urlMatches) {
-    const cleaned = raw.replace(/[.,;:!?)"'…]+$/, '');
+    const cleaned = trimBalancedUrlEnd(raw);
     try {
       const parsed = new URL(cleaned);
       const host = parsed.hostname.replace(/^www\./i, '').toLowerCase();
@@ -2046,17 +2147,32 @@ export function extractSmartChipsFromText(fullText: string): SmartOcrChip[] {
     }
   }
 
-  // 2b. Bare domains without protocol (e.g. fm-workspace.vercel.app, zalo.me/g/abc, goo.gl/..., youtu.be/...)
+  // 2b. Bare domains without protocol (e.g. fm-workspace.vercel.app, zalo.me/g/abc, forms.gle/..., youtu.be/...)
   const textWithoutEmailsAndUrls = normalized
     .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+/g, ' ')
-    .replace(/https?:\/\/[^\s<>()\[\]"']+/gi, ' ');
+    .replace(/https?:\/\/[^\s<>"'\u201C\u201D\u2018\u2019]+/gi, ' ');
   const bareDomainMatches =
     textWithoutEmailsAndUrls.match(
-      /(?<![@/\w])(?:www\.)?[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*\.(?:com|vn|net|org|app|io|me|co|edu|gov|gg|ly|gle|dev|ai|gl|be|to|sh|tv|cc|info|biz|site|store|shop|cloud|tech|page|link|xyz|us|uk|jp|kr|sg|au|ca|de|fr)(?:\.[a-zA-Z]{2,3})?(?:\/[^\s<>()\[\]"']*)?/gi
+      /(?<![@/\w])(?:www\.)?[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*\.(?:com|vn|net|org|app|io|me|co|edu|gov|gg|ly|gle|dev|ai|gl|be|to|sh|tv|cc|info|biz|site|store|shop|cloud|tech|page|link|xyz|pro|online|digital|agency|studio|design|news|blog|media|live|vip|top|asia|us|uk|jp|kr|sg|au|ca|de|fr|tw|hk|cn|th|my|id|ph|eu|in|ee|ms|so|fm|im|it|es|nl|ch|se|pl|br|nz)(?:\.(?:vn|uk|au|sg|tw|jp|kr|hk|cn|th|my|id|ph|in|nz|br|mx|za))?(?:\/[^\s<>"'\u201C\u201D\u2018\u2019]*)?/gi
     ) ?? [];
   for (const rawBare of bareDomainMatches) {
-    const cleaned = rawBare.replace(/[.,;:!?)"'…]+$/, '');
+    const cleaned = trimBalancedUrlEnd(rawBare);
     if (cleaned.length < 4 || cleaned.includes('..') || emailDomains.has(cleaned.toLowerCase())) continue;
+    const lowerClean = cleaned.toLowerCase();
+    const hasPath = lowerClean.includes('/');
+    const hostOnly = (hasPath ? lowerClean.slice(0, lowerClean.indexOf('/')) : lowerClean).replace(/^www\./, '');
+    const hostLabels = hostOnly.split('.');
+    const ext = hostLabels[hostLabels.length - 1] ?? '';
+    // Avoid false positives on code/script filenames like deploy.sh, main.cc, lib.so, script.pl
+    if (
+      !lowerClean.startsWith('www.') &&
+      !hasPath &&
+      hostLabels.length === 2 &&
+      AMBIGUOUS_CODE_EXTS.has(ext) &&
+      !KNOWN_SHORT_DOMAINS.has(hostOnly)
+    ) {
+      continue;
+    }
     const withProto = /^https?:\/\//i.test(cleaned) ? cleaned : `https://${cleaned}`;
     try {
       const parsed = new URL(withProto);
@@ -2071,8 +2187,11 @@ export function extractSmartChipsFromText(fullText: string): SmartOcrChip[] {
     }
   }
 
-  // 3. Vietnamese phone numbers: mobile (03/05/07/08/09, +84, (+84)), landlines ((02x)), hotlines (1800/1900)
+  // 3. Vietnamese & International phone numbers with OCR digit repair + anti-false-positive context guard
   const formatPhoneDisplay = (digits: string): string => {
+    if (digits.startsWith('+') && !digits.startsWith('+84')) {
+      return digits.replace(/^(\+\d{1,3})(\d{3})(\d{3})(\d+)$/, '$1 $2 $3 $4');
+    }
     const local = digits.startsWith('+84') ? `0${digits.slice(3)}` : digits;
     if (/^(?:1800|1900)\d{4,6}$/.test(local)) {
       return local.length === 8
@@ -2083,23 +2202,76 @@ export function extractSmartChipsFromText(fullText: string): SmartOcrChip[] {
       return `${local.slice(0, 4)} ${local.slice(4, 7)} ${local.slice(7)}`;
     }
     if (local.length === 11 && local.startsWith('02')) {
-      return `${local.slice(0, 3)} ${local.slice(3, 7)} ${local.slice(7)}`;
+      const isMetro = local.startsWith('024') || local.startsWith('028');
+      return isMetro
+        ? `${local.slice(0, 3)} ${local.slice(3, 7)} ${local.slice(7)}`
+        : `${local.slice(0, 4)} ${local.slice(4, 7)} ${local.slice(7)}`;
     }
     return local;
   };
 
-  const phoneMatches =
-    normalized.match(
-      /(?<![\d.])(?:(?:\(?\+84\)?[\s.-]?|\(?0)(?:3|5|7|8|9)\)?(?:[\s.-]?\d){8}|(?:\(?\+84\)?[\s.-]?|\(?0)2\d\)?(?:[\s.-]?\d){8}|(?:1800|1900)(?:[\s.-]?\d){4,6})(?!\d)/g
-    ) ?? [];
-  for (const rawPhone of phoneMatches) {
-    const digits = rawPhone.replace(/[\s.()-]/g, '');
-    const normalizedLocal = digits.startsWith('+84') ? `0${digits.slice(3)}` : digits;
-    if (normalizedLocal.length >= 8 && normalizedLocal.length <= 11) {
+  // Mask URLs & emails before scanning for phones, and repair O/0 + l/1 right after explicit phone labels
+  const phoneSource = textWithoutEmailsAndUrls.replace(
+    /((?:SĐT|SDT|ĐT|DT|Tel|Phone|Hotline|Zalo|Mobile|Fax|LH|Liên\s*hệ|Gọi)(?:[^\n:|]{0,20}?[:.]\s*|\s+))([+\d(OolI][\dOolI\s./()_-]{6,22})/gi,
+    (full, prefix: string, num: string) => {
+      const digitCount = (num.match(/\d/g) ?? []).length;
+      if (digitCount < 4) return full;
+      return `${prefix}${num.replace(/[Oo]/g, '0').replace(/[lI]/g, '1')}`;
+    }
+  );
+
+  const isNonPhoneContext = (src: string, matchIdx: number): boolean => {
+    const lineStart = src.lastIndexOf('\n', matchIdx - 1) + 1;
+    const before = src.slice(Math.max(lineStart, matchIdx - 32), matchIdx);
+    return NON_PHONE_PREFIX_RE.test(before);
+  };
+
+  // 3a. Vietnamese mobile (03/05/07/08/09, +84, (+84), 84, 0084, (+84) 0...), landlines (024/028 & 02xx 4-digit), hotlines (1800/1900)
+  const vnPhoneRegex =
+    /(?<![\d.])(?:(?:\(?(?:\+84|0084|84)\)?[\s./_-]*0?|\(?0)(?:3|5|7|8|9)\)?(?:[\s./_-]?\d){8}|(?:\(?(?:\+84|0084|84)\)?[\s./_-]*0?|\(?0)2\d{1,2}\)?(?:[\s./_-]?\d){7,8}|(?:1800|1900)(?:[\s./_-]?\d){4,6})(?!\d)/g;
+  let vnMatch: RegExpExecArray | null;
+  while ((vnMatch = vnPhoneRegex.exec(phoneSource)) !== null) {
+    if (isNonPhoneContext(phoneSource, vnMatch.index)) continue;
+    const rawDigits = vnMatch[0].replace(/[\s./()_-]/g, '');
+    let normalizedLocal = rawDigits;
+    if (normalizedLocal.startsWith('+840')) {
+      normalizedLocal = `0${normalizedLocal.slice(4)}`;
+    } else if (normalizedLocal.startsWith('+84')) {
+      normalizedLocal = `0${normalizedLocal.slice(3)}`;
+    } else if (normalizedLocal.startsWith('00840')) {
+      normalizedLocal = `0${normalizedLocal.slice(5)}`;
+    } else if (normalizedLocal.startsWith('0084')) {
+      normalizedLocal = `0${normalizedLocal.slice(4)}`;
+    } else if (normalizedLocal.startsWith('840') && normalizedLocal.length >= 12) {
+      normalizedLocal = `0${normalizedLocal.slice(3)}`;
+    } else if (normalizedLocal.startsWith('84') && normalizedLocal.length >= 11) {
+      normalizedLocal = `0${normalizedLocal.slice(2)}`;
+    }
+
+    const isValidVnMobile = /^0(?:3|5|7|8|9)\d{8}$/.test(normalizedLocal);
+    const isValidVnLandline = /^02\d{9}$/.test(normalizedLocal);
+    const isValidVnHotline = /^(?:1800|1900)\d{4,6}$/.test(normalizedLocal);
+    if (isValidVnMobile || isValidVnLandline || isValidVnHotline) {
       pushUnique({
         type: 'phone',
         label: formatPhoneDisplay(normalizedLocal),
         value: normalizedLocal,
+      });
+    }
+  }
+
+  // 3b. International E.164 phone numbers (+1, +886, +65, +81, +44, etc.)
+  const intlPhoneRegex = /(?<![\d.])\+(?!84\b)(?:[1-9]\d{0,2})(?:[\s./_-]*\(?\d{1,4}\)?){2,5}(?!\d)/g;
+  let intlMatch: RegExpExecArray | null;
+  while ((intlMatch = intlPhoneRegex.exec(phoneSource)) !== null) {
+    if (isNonPhoneContext(phoneSource, intlMatch.index)) continue;
+    const e164 = `+${intlMatch[0].replace(/[^\d]/g, '')}`;
+    const digitCount = e164.length - 1;
+    if (digitCount >= 9 && digitCount <= 15) {
+      pushUnique({
+        type: 'phone',
+        label: formatPhoneDisplay(e164),
+        value: e164,
       });
     }
   }
