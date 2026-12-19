@@ -97,57 +97,58 @@ export const WorkspaceSearchBar: React.FC<WorkspaceSearchBarProps> = React.memo(
 
 
     return (
-      <div className="relative z-20 glass-material rounded-[20px] p-3 sm:p-3.5 flex flex-col md:flex-row items-center justify-between gap-3 shadow-xs">
-        <div className="relative w-full md:w-96 group">
-          <SFMagnifyingglass
-            size={16}
-            className="text-[#76767b] dark:text-[#a1a1a6] group-focus-within:text-[#0066cc] dark:group-focus-within:text-[#2997ff] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none transition-colors"
-          />
-          <input
-            ref={searchInputRef}
-            type="text"
-            placeholder={
-              activeTab === 'links'
-                ? 'Tìm nhanh link, hạng mục, ghi chú...'
-                : activeTab === 'accounts'
-                ? 'Tìm theo phần mềm, tên đăng nhập, link...'
-                : 'Tìm theo mã CH (FM01), địa chỉ, khu vực...'
-            }
-            className="glass-input w-full text-[13px] rounded-full pl-9 pr-9 py-2 placeholder:text-[#86868b]"
-            value={search}
-            onChange={(e) => onSearchChange(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') {
-                e.stopPropagation();
-                if (search) {
-                  e.preventDefault();
-                  onSearchChange('');
-                } else {
-                  e.currentTarget.blur();
-                }
-              }
-            }}
-          />
-          {search ? (
-            <CloseButton
-              onClick={() => onSearchChange('')}
-              size="xs"
-              className="absolute right-2.5 top-1/2 -translate-y-1/2"
-              label="Xóa"
-              title="Xóa"
+      <div className="relative z-40 glass-material rounded-[20px] p-3 sm:p-3.5 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 sm:gap-3 shadow-xs">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 flex-1 min-w-0">
+          <div className="relative w-full sm:w-80 md:w-96 shrink-0 group">
+            <SFMagnifyingglass
+              size={16}
+              className="text-[#76767b] dark:text-[#a1a1a6] group-focus-within:text-[#0066cc] dark:group-focus-within:text-[#2997ff] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none transition-colors"
             />
-          ) : (
-            <kbd
-              aria-hidden="true"
-              className="hidden md:inline-flex items-center justify-center px-1.5 py-0.5 text-[10px] font-mono rounded-md bg-black/[0.04] dark:bg-white/[0.08] border border-black/[0.08] dark:border-white/[0.1] text-[#86868b] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none"
-            >
-              /
-            </kbd>
-          )}
-        </div>
+            <input
+              ref={searchInputRef}
+              type="text"
+              placeholder={
+                activeTab === 'links'
+                  ? 'Tìm nhanh link, hạng mục, ghi chú...'
+                  : activeTab === 'accounts'
+                  ? 'Tìm theo phần mềm, tên đăng nhập, link...'
+                  : 'Tìm theo mã CH (FM01), địa chỉ, khu vực...'
+              }
+              className="glass-input w-full text-[13px] rounded-full pl-9 pr-9 py-2 placeholder:text-[#86868b]"
+              value={search}
+              onChange={(e) => onSearchChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.stopPropagation();
+                  if (search) {
+                    e.preventDefault();
+                    onSearchChange('');
+                  } else {
+                    e.currentTarget.blur();
+                  }
+                }
+              }}
+            />
+            {search ? (
+              <CloseButton
+                onClick={() => onSearchChange('')}
+                size="xs"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2"
+                label="Xóa"
+                title="Xóa"
+              />
+            ) : (
+              <kbd
+                aria-hidden="true"
+                className="hidden md:inline-flex items-center justify-center px-1.5 py-0.5 text-[10px] font-mono rounded-md bg-black/[0.04] dark:bg-white/[0.08] border border-black/[0.08] dark:border-white/[0.1] text-[#86868b] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              >
+                /
+              </kbd>
+            )}
+          </div>
 
-        <div className="flex items-center gap-2.5 w-full md:w-auto justify-between md:justify-end flex-wrap">
-          {activeTab === 'links' && (
+          <div className="flex items-center gap-2 flex-wrap">
+            {activeTab === 'links' && (
             <>
 
             {categories.length > 0 && (
@@ -185,8 +186,8 @@ export const WorkspaceSearchBar: React.FC<WorkspaceSearchBarProps> = React.memo(
                 </button>
 
                 {categoryPresence.shouldRender && (
-                  <div className={`absolute left-0 md:left-auto md:right-0 top-full mt-2 w-64 max-w-[calc(100vw-2rem)] rounded-2xl bg-white/96 dark:bg-[#1c1c24]/96 backdrop-blur-lg border border-black/10 dark:border-white/15 p-1.5 shadow-[0_20px_48px_-6px_rgba(0,0,0,0.25),0_6px_16px_rgba(0,0,0,0.08)] z-50 ${categoryPresence.isExiting ? 'apple-popover-close-tr pointer-events-none' : 'apple-popover-tr'}`}>
-                    <div className="max-h-60 overflow-y-auto space-y-0.5 pr-0.5">
+                  <div className={`absolute left-0 top-full mt-2 w-64 max-w-[calc(100vw-2rem)] rounded-2xl bg-white/98 dark:bg-[#1c1c24]/98 backdrop-blur-xl border border-black/10 dark:border-white/15 p-1.5 shadow-[0_20px_48px_-6px_rgba(0,0,0,0.22),0_6px_16px_rgba(0,0,0,0.08)] z-[60] isolate ${categoryPresence.isExiting ? 'apple-popover-close-tl pointer-events-none' : 'apple-popover-tl'}`}>
+                    <div className="max-h-60 overflow-y-auto space-y-0.5 scrollbar-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                       <button
                         type="button"
                         onClick={() => {
@@ -278,8 +279,8 @@ export const WorkspaceSearchBar: React.FC<WorkspaceSearchBarProps> = React.memo(
               </button>
 
               {storeTypePresence.shouldRender && (
-                <div className={`absolute left-0 md:left-auto md:right-0 top-full mt-2 w-60 max-w-[calc(100vw-2rem)] rounded-2xl bg-white/96 dark:bg-[#1c1c24]/96 backdrop-blur-lg border border-black/10 dark:border-white/15 p-1.5 shadow-[0_20px_48px_-6px_rgba(0,0,0,0.25),0_6px_16px_rgba(0,0,0,0.08)] z-50 ${storeTypePresence.isExiting ? 'apple-popover-close-tr pointer-events-none' : 'apple-popover-tr'}`}>
-                  <div className="max-h-60 overflow-y-auto space-y-0.5 pr-0.5">
+                <div className={`absolute left-0 top-full mt-2 w-60 max-w-[calc(100vw-2rem)] rounded-2xl bg-white/98 dark:bg-[#1c1c24]/98 backdrop-blur-xl border border-black/10 dark:border-white/15 p-1.5 shadow-[0_20px_48px_-6px_rgba(0,0,0,0.22),0_6px_16px_rgba(0,0,0,0.08)] z-[60] isolate ${storeTypePresence.isExiting ? 'apple-popover-close-tl pointer-events-none' : 'apple-popover-tl'}`}>
+                  <div className="max-h-60 overflow-y-auto space-y-0.5 scrollbar-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                     <button
                       type="button"
                       onClick={() => {
@@ -332,10 +333,11 @@ export const WorkspaceSearchBar: React.FC<WorkspaceSearchBarProps> = React.memo(
                 </div>
               )}
             </div>
-          )}
+            )}
+          </div>
         </div>
 
-        <div className="hidden sm:flex items-center gap-1.5 text-xs text-[#76767b] dark:text-[#a1a1a6]">
+        <div className="hidden sm:flex items-center gap-1.5 text-xs text-[#76767b] dark:text-[#a1a1a6] shrink-0">
           <span>Hiển thị:</span>
           <span className="font-mono font-bold text-[#1d1d1f] dark:text-white">{resultCount}</span>
           <span>kết quả</span>

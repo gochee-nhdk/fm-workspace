@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import toast from 'react-hot-toast';
 import {
   SFSquareGrid2x2,
   SFGearshapeFill,
@@ -148,7 +149,6 @@ export const AppShell: React.FC = () => {
   const checkAutoLock = useSecurityStore((state) => state.checkAutoLock);
 
   const location = useLocation();
-  const navigate = useNavigate();
   const mainRef = useRef<HTMLElement>(null);
   const [isScrolled, setIsScrolled] = useState(false);
 
@@ -252,18 +252,33 @@ export const AppShell: React.FC = () => {
   }, []);
 
 
-  // Logo click: scroll to top on '/' or navigate home via React Router
-  const handleLogoClick = useCallback(
-    (e?: React.MouseEvent) => {
-      e?.preventDefault();
-      if (location.pathname === '/') {
-        mainRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
-      } else {
-        navigate('/');
+  // Logo click: clear temporary runtime/HTTP caches (preserving IndexedDB & localStorage data) and refresh app
+  const handleLogoClick = useCallback(async (e?: React.MouseEvent) => {
+    e?.preventDefault();
+    toast.loading('Đang làm mới & dọn bộ nhớ tạm...', { id: 'fm-app-refresh' });
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.clear();
       }
-    },
-    [location.pathname, navigate]
-  );
+      if (typeof caches !== 'undefined' && typeof caches.keys === 'function') {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k).catch(() => false)));
+      }
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations().catch(() => []);
+        await Promise.all(regs.map((r) => r.update().catch(() => undefined)));
+      }
+    } catch {
+      // Proceed with clean reload even if Cache Storage is unavailable
+    }
+    window.setTimeout(() => {
+      if (window.location.pathname === '/') {
+        window.location.reload();
+      } else {
+        window.location.href = '/';
+      }
+    }, 180);
+  }, []);
 
   const pageTitle = PAGE_TITLES[location.pathname] ?? 'FM Workspace';
 
@@ -301,21 +316,21 @@ export const AppShell: React.FC = () => {
             type="button"
             onClick={handleLogoClick}
             className={`flex items-center ${
-              isSidebarCollapsed ? 'justify-center' : 'gap-2.5 text-left min-w-0 flex-1'
+              isSidebarCollapsed ? 'justify-center' : 'gap-3 text-left min-w-0 flex-1'
             } group cursor-pointer outline-none focus:outline-none focus-visible:outline-none ring-0 focus:ring-0 border-none select-none [-webkit-tap-highlight-color:transparent]`}
-            title="Về trang chủ"
+            title="Làm mới ứng dụng & dọn bộ nhớ tạm"
+            aria-label="Làm mới ứng dụng và dọn bộ nhớ tạm"
           >
-            {/* Apple-grade crisp circular 3D glass logo (44px) */}
-            <div className="w-11 h-11 rounded-full overflow-hidden bg-[#FAC426] flex items-center justify-center shadow-[0_4px_14px_rgba(250,196,38,0.38),0_1px_3px_rgba(0,0,0,0.06)] border-2 border-white dark:border-white/20 shrink-0 group-hover:scale-105 group-active:scale-95 transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-200">
-              <img src="/logo.png" alt="Farmers Market" className="w-full h-full object-cover rounded-full pointer-events-none" />
+            <div className="w-[46px] h-[46px] rounded-full overflow-hidden bg-[#FAC426] flex items-center justify-center shadow-[0_4px_14px_rgba(250,196,38,0.34),0_1px_2px_rgba(0,0,0,0.08)] shrink-0 group-hover:scale-[1.04] group-active:scale-95 transition-transform duration-200 ease-spring">
+              <img src="/logo.png" alt="Farmers Market" className="w-full h-full object-cover scale-[1.04] rounded-full pointer-events-none" />
             </div>
             {!isSidebarCollapsed && (
-              <div className="min-w-0 flex-1 flex flex-col justify-center select-none font-sans">
-                <span className="font-extrabold text-[14px] leading-tight tracking-tight text-[#1d1d1f] dark:text-white whitespace-nowrap group-hover:text-[#9A7200] group-active:text-[#7A5900] dark:group-hover:text-[#FAC426] transition-colors duration-150">
-                  FARMERS MARKET
+              <div className="min-w-0 flex-1 flex flex-col justify-center select-none font-sans antialiased">
+                <span className="font-semibold text-[15px] leading-[1.15] tracking-[-0.022em] text-[#1d1d1f] dark:text-[#f5f5f7] whitespace-nowrap group-hover:text-[#0066cc] dark:group-hover:text-[#2997ff] transition-colors duration-180">
+                  Farmers Market
                 </span>
-                <span className="text-[9.5px] leading-tight font-bold text-[#0066cc] dark:text-[#2997ff] group-hover:text-[#9A7200] group-active:text-[#7A5900] dark:group-hover:text-[#FAC426] transition-colors duration-150 tracking-wider uppercase mt-1 whitespace-nowrap">
-                  FM WORKSPACE
+                <span className="text-[11.5px] leading-[1.2] font-medium tracking-[-0.01em] text-[#6e6e73] dark:text-[#98989f] mt-0.5 whitespace-nowrap">
+                  FM Workspace
                 </span>
               </div>
             )}
@@ -335,11 +350,6 @@ export const AppShell: React.FC = () => {
 
         {/* Navigation Items - Native macOS Sidebar Styling with fluid sliding active indicator */}
         <nav className="p-3 space-y-2 flex-1 overflow-y-auto select-none">
-          {!isSidebarCollapsed && (
-            <div className="px-3.5 py-1 text-[11px] font-bold uppercase tracking-tight text-[#1d1d1f] dark:text-white">
-              Không gian làm việc
-            </div>
-          )}
 
           {/* Dedicated Tab Track Container with Apple Spring Sliding Pill */}
           <div ref={sidebarTrackRef} className="relative flex flex-col gap-1.5">
@@ -435,10 +445,11 @@ export const AppShell: React.FC = () => {
             <button
               type="button"
               onClick={handleLogoClick}
-              className="md:hidden w-8 h-8 rounded-full overflow-hidden bg-[#FAC426] flex items-center justify-center shadow-xs border border-white/80 dark:border-white/20 shrink-0 active:scale-95 transition-transform cursor-pointer focus:outline-none"
-              title="Về trang chủ"
+              className="md:hidden w-9 h-9 rounded-full overflow-hidden bg-[#FAC426] flex items-center justify-center shadow-[0_2px_8px_rgba(250,196,38,0.3)] shrink-0 active:scale-95 transition-transform duration-180 ease-spring cursor-pointer focus:outline-none"
+              title="Làm mới ứng dụng & dọn bộ nhớ tạm"
+              aria-label="Làm mới ứng dụng và dọn bộ nhớ tạm"
             >
-              <img src="/logo.png" alt="Farmers Market" className="w-full h-full object-cover rounded-full" />
+              <img src="/logo.png" alt="Farmers Market" className="w-full h-full object-cover scale-[1.04] rounded-full" />
             </button>
 
             <div className="flex items-center gap-2 font-sans truncate min-w-0">
@@ -564,20 +575,21 @@ export const AppShell: React.FC = () => {
                   type="button"
                   onClick={(e) => {
                     handleCloseMobileMenu();
-                    handleLogoClick(e);
+                    void handleLogoClick(e);
                   }}
-                  className="flex items-center gap-2.5 text-left min-w-0 flex-1 group cursor-pointer outline-none select-none [-webkit-tap-highlight-color:transparent]"
-                  title="Về trang chủ"
+                  className="flex items-center gap-3 text-left min-w-0 flex-1 group cursor-pointer outline-none select-none [-webkit-tap-highlight-color:transparent]"
+                  title="Làm mới ứng dụng & dọn bộ nhớ tạm"
+                  aria-label="Làm mới ứng dụng và dọn bộ nhớ tạm"
                 >
-                  <div className="w-11 h-11 rounded-full overflow-hidden bg-[#FAC426] flex items-center justify-center shadow-[0_4px_14px_rgba(250,196,38,0.38),0_1px_3px_rgba(0,0,0,0.06)] border-2 border-white dark:border-white/20 shrink-0 group-hover:scale-105 active:scale-95 transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-200">
-                    <img src="/logo.png" alt="Farmers Market" className="w-full h-full object-cover rounded-full pointer-events-none" />
+                  <div className="w-[46px] h-[46px] rounded-full overflow-hidden bg-[#FAC426] flex items-center justify-center shadow-[0_4px_14px_rgba(250,196,38,0.34),0_1px_2px_rgba(0,0,0,0.08)] shrink-0 group-hover:scale-[1.04] active:scale-95 transition-transform duration-200 ease-spring">
+                    <img src="/logo.png" alt="Farmers Market" className="w-full h-full object-cover scale-[1.04] rounded-full pointer-events-none" />
                   </div>
-                  <div className="min-w-0 flex-1 flex flex-col justify-center select-none font-sans">
-                    <span className="font-extrabold text-[14px] leading-tight tracking-tight text-[#1d1d1f] dark:text-white whitespace-nowrap group-hover:text-[#9A7200] dark:group-hover:text-[#FAC426] transition-colors duration-150">
-                      FARMERS MARKET
+                  <div className="min-w-0 flex-1 flex flex-col justify-center select-none font-sans antialiased">
+                    <span className="font-semibold text-[15px] leading-[1.15] tracking-[-0.022em] text-[#1d1d1f] dark:text-[#f5f5f7] whitespace-nowrap group-hover:text-[#0066cc] dark:group-hover:text-[#2997ff] transition-colors duration-180">
+                      Farmers Market
                     </span>
-                    <span className="text-[9.5px] leading-tight font-bold text-[#0066cc] dark:text-[#2997ff] group-hover:text-[#9A7200] dark:group-hover:text-[#FAC426] transition-colors duration-150 tracking-wider uppercase mt-1 whitespace-nowrap">
-                      FM WORKSPACE
+                    <span className="text-[11.5px] leading-[1.2] font-medium tracking-[-0.01em] text-[#6e6e73] dark:text-[#98989f] mt-0.5 whitespace-nowrap">
+                      FM Workspace
                     </span>
                   </div>
                 </button>
@@ -591,9 +603,6 @@ export const AppShell: React.FC = () => {
 
               {/* Navigation Items - Exact 1:1 Desktop macOS Sidebar with Apple Spring Sliding Pill */}
               <nav className="p-3 space-y-2 flex-1 overflow-y-auto select-none scrollbar-none">
-                <div className="px-3.5 py-1 text-[11px] font-bold uppercase tracking-tight text-[#1d1d1f] dark:text-white">
-                  Không gian làm việc
-                </div>
 
                 <div className="flex flex-col gap-1.5">
                   {navItems.map((item) => (

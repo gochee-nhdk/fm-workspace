@@ -178,7 +178,7 @@ export const SmtpTab: React.FC = React.memo(() => {
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label className="text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] block mb-1">
+            <label className="text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] block mb-1">
               Tài khoản Gmail gửi thư:
             </label>
             <input
@@ -192,7 +192,7 @@ export const SmtpTab: React.FC = React.memo(() => {
 
           <div>
             <div className="flex items-center justify-between mb-1">
-              <label className="text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7]">
+              <label className="text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
                 Mật khẩu ứng dụng (Google App Password):
               </label>
               <a
@@ -229,7 +229,7 @@ export const SmtpTab: React.FC = React.memo(() => {
           </div>
 
           <div>
-            <label className="text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] block mb-1">
+            <label className="text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] block mb-1">
               Tên người gửi hiển thị:
             </label>
             <input
@@ -242,7 +242,7 @@ export const SmtpTab: React.FC = React.memo(() => {
           </div>
 
           <div>
-            <label className="text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] block mb-1">
+            <label className="text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] block mb-1">
               Máy chủ &amp; Cổng SMTP:
             </label>
             <div className="w-full px-3.5 py-2 rounded-xl text-[13px] bg-black/[0.03] dark:bg-white/5 border border-black/10 dark:border-white/10 text-[#76767b] dark:text-[#a1a1a6]">

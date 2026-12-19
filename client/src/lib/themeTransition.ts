@@ -134,8 +134,8 @@ function runViewTransition(
     isTransitioning = false;
   };
 
-  // Fail-safe guard: guaranteed cleanup within 800ms
-  const safetyTimer = setTimeout(cleanup, 800);
+  // Fail-safe guard: guaranteed cleanup within 1100ms
+  const safetyTimer = setTimeout(cleanup, 1100);
 
   try {
     const transition = doc.startViewTransition(() => {
@@ -159,14 +159,18 @@ function runViewTransition(
           `circle(${endRadius.toFixed(1)}px at ${x.toFixed(1)}px ${y.toFixed(1)}px)`,
         ];
 
-        // Explicit Web Animation guarantees subpixel accuracy & smooth GPU 120 FPS
+        // Single Web Animation drives 120fps GPU clip-path iris: expand on to-dark, contract on to-light
         const animation = document.documentElement.animate(
           {
             clipPath: isGoingDark ? clipPath : [clipPath[1], clipPath[0]],
           },
           {
-            duration: motionTokens.duration.themeIris,
-            easing: motionTokens.easing.iris,
+            duration: isGoingDark
+              ? motionTokens.duration.themeIris
+              : motionTokens.duration.themeIrisClose,
+            easing: isGoingDark
+              ? motionTokens.easing.iris
+              : motionTokens.easing.irisClose,
             pseudoElement: isGoingDark
               ? '::view-transition-new(root)'
               : '::view-transition-old(root)',
@@ -223,7 +227,7 @@ function runGpuOverlayFallback(
     isTransitioning = false;
   };
 
-  const fallbackTimer = setTimeout(removeOverlay, 800);
+  const fallbackTimer = setTimeout(removeOverlay, 1100);
 
   if (isGoingDark) {
     // Sáng -> Tối: Dark overlay starts at button and expands until full screen
@@ -270,8 +274,8 @@ function runGpuOverlayFallback(
       const anim = overlay.animate(
         { clipPath: [clipPath[1], clipPath[0]] },
         {
-          duration: motionTokens.duration.themeIris,
-          easing: motionTokens.easing.iris,
+          duration: motionTokens.duration.themeIrisClose,
+          easing: motionTokens.easing.irisClose,
           fill: 'forwards',
         }
       );

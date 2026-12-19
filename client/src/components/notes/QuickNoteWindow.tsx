@@ -7828,16 +7828,6 @@ export const QuickNoteWindow: React.FC = () => {
                         <SFPlus size={11.5} />
                         <span>Chèn Note</span>
                       </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setShowOcrPanel(true)}
-                        className="w-8 h-8 rounded-full bg-white/[0.08] hover:bg-white/[0.18] border border-white/[0.12] text-white/80 hover:text-white flex items-center justify-center shrink-0 active:scale-90 transition-[transform,background-color,color] duration-150 ease-spring cursor-pointer"
-                        title="Mở bảng Live Text chi tiết"
-                        aria-label="Mở bảng Live Text chi tiết"
-                      >
-                        <SFTextBelowPhoto size={13} />
-                      </button>
                     </div>
                   </div>
                 );

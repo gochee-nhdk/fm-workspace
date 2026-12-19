@@ -127,7 +127,7 @@ export const AccountDrawerForm: React.FC<AccountDrawerFormProps> = ({
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
-          <label htmlFor="account-software" className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
+          <label htmlFor="account-software" className="block text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
             Phần mềm / Hệ thống <span className="text-[#FF383C] font-bold ml-0.5">*</span>
           </label>
           <Input
@@ -144,7 +144,7 @@ export const AccountDrawerForm: React.FC<AccountDrawerFormProps> = ({
         </div>
 
         <div>
-          <label htmlFor="account-username" className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
+          <label htmlFor="account-username" className="block text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
             Tên đăng nhập / Email / ID <span className="text-[#FF383C] font-bold ml-0.5">*</span>
           </label>
           <Input
@@ -160,7 +160,7 @@ export const AccountDrawerForm: React.FC<AccountDrawerFormProps> = ({
         </div>
 
         <div>
-          <label htmlFor="account-password" className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
+          <label htmlFor="account-password" className="block text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
             Mật khẩu
           </label>
           <div className="group relative flex items-center rounded-xl shadow-2xs">
@@ -186,7 +186,7 @@ export const AccountDrawerForm: React.FC<AccountDrawerFormProps> = ({
         </div>
 
         <div>
-          <label htmlFor="account-login-url" className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
+          <label htmlFor="account-login-url" className="block text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
             Đường dẫn đăng nhập (URL)
           </label>
           <Input
@@ -202,7 +202,7 @@ export const AccountDrawerForm: React.FC<AccountDrawerFormProps> = ({
         </div>
 
         <div>
-          <label htmlFor="account-order" className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
+          <label htmlFor="account-order" className="block text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
             Thứ tự (STT)
           </label>
           <Input
@@ -215,7 +215,7 @@ export const AccountDrawerForm: React.FC<AccountDrawerFormProps> = ({
         </div>
 
         <div>
-          <label htmlFor="account-note" className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
+          <label htmlFor="account-note" className="block text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
             Ghi chú
           </label>
           <textarea

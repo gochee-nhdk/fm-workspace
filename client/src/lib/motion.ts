@@ -22,12 +22,13 @@ export const motionTokens = {
     micro:      110,  // 110ms — micro-interaction (icon swap, badge)
     hover:      140,  // 140ms — hover state morphing
     tabContent: 110,  // crisp directional content glide
-    popover:    160,  // popover expand from trigger origin
-    exit:       140,  // keep dialog unmount timing aligned with the exit keyframe
+    popover:    220,  // fluid Apple popover expand from trigger origin
+    exit:       165,  // unified exit timing aligned with close keyframes
     sidebar:    200,  // sidebar width morph
     modal:      190,  // snappy modal sheet entrance
     spatial:    210,  // large spatial transitions (window open)
-    themeIris:  280,  // circular iris theme transition
+    themeIris:  500,  // circular iris theme transition (Light -> Dark expand)
+    themeIrisClose: 460, // circular iris theme transition (Dark -> Light contract)
   },
   easing: {
     // Apple's signature: immediate acceleration, ultra-smooth overshooting deceleration
@@ -39,11 +40,12 @@ export const motionTokens = {
     // Gentle deceleration for slide-in content
     smooth:      'cubic-bezier(0.22, 1, 0.36, 1)',
     // Exit curve: quick drop-off
-    exit:        'cubic-bezier(0.3, 0, 0.8, 0.15)',
+    exit:        'cubic-bezier(0.32, 0, 0.67, 0)',
     // Subtle physical badge bounce (slight overshoot)
     subtleBounce:'cubic-bezier(0.34, 1.18, 0.64, 1)',
-    // Theme iris clip-path curve
-    iris:        'cubic-bezier(0.2, 0, 0, 1)',
+    // Theme iris clip-path curve — Apple fluid deceleration
+    iris:        'cubic-bezier(0.22, 1, 0.36, 1)',
+    irisClose:   'cubic-bezier(0.32, 0.72, 0, 1)',
     // Linear for shimmer/orb float
     linear:      'linear',
   },

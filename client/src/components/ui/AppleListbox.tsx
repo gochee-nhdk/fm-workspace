@@ -268,7 +268,7 @@ export const AppleListbox: React.FC<AppleListboxProps> = ({
   return (
     <div className={cn('relative w-full select-none font-sans', compact && 'w-auto inline-block', className)}>
       {label && (
-        <label htmlFor={triggerId} className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
+        <label htmlFor={triggerId} className="block text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
           {label}
         </label>
       )}

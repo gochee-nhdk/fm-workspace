@@ -162,7 +162,7 @@ export const LinkDrawerForm: React.FC<LinkDrawerFormProps> = ({
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
-          <label htmlFor="link-name" className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
+          <label htmlFor="link-name" className="block text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
             Tên hạng mục / Công cụ <span className="text-[#FF383C] font-bold ml-0.5">*</span>
           </label>
           <Input
@@ -179,7 +179,7 @@ export const LinkDrawerForm: React.FC<LinkDrawerFormProps> = ({
         </div>
 
         <div>
-          <label htmlFor="link-url" className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
+          <label htmlFor="link-url" className="block text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
             Đường dẫn (URL)
           </label>
           <div className="relative">
@@ -228,7 +228,7 @@ export const LinkDrawerForm: React.FC<LinkDrawerFormProps> = ({
 
             {isCustomCategory && (
               <div className="mt-2">
-                <label htmlFor="link-custom-category" className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
+                <label htmlFor="link-custom-category" className="block text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
                   Tên nhóm mới
                 </label>
                 <input
@@ -248,7 +248,7 @@ export const LinkDrawerForm: React.FC<LinkDrawerFormProps> = ({
           </div>
 
           <div>
-            <label htmlFor="link-order" className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
+            <label htmlFor="link-order" className="block text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
               Thứ tự (STT)
             </label>
             <Input
@@ -262,7 +262,7 @@ export const LinkDrawerForm: React.FC<LinkDrawerFormProps> = ({
         </div>
 
         <div>
-          <label htmlFor="link-note" className="block text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
+          <label htmlFor="link-note" className="block text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-tight mb-1.5">
             Ghi chú / Hướng dẫn
           </label>
           <textarea

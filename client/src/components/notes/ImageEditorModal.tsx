@@ -217,12 +217,12 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
   // Apple Liquid Glass popover spring enter/exit lifecycle
   const inlineColorPresence = useAnimatedPresence(
     isInlineColorOpen && Boolean(activeInlineText),
-    motionTokens.duration.hover
+    motionTokens.duration.exit
   );
-  const shapeMenuPresence = useAnimatedPresence(isShapeMenuOpen, motionTokens.duration.hover);
-  const colorPickerPresence = useAnimatedPresence(isColorPickerOpen, motionTokens.duration.hover);
-  const fontDropdownPresence = useAnimatedPresence(isFontDropdownOpen, motionTokens.duration.hover);
-  const textEffectsPresence = useAnimatedPresence(isTextEffectsOpen, motionTokens.duration.hover);
+  const shapeMenuPresence = useAnimatedPresence(isShapeMenuOpen, motionTokens.duration.exit);
+  const colorPickerPresence = useAnimatedPresence(isColorPickerOpen, motionTokens.duration.exit);
+  const fontDropdownPresence = useAnimatedPresence(isFontDropdownOpen, motionTokens.duration.exit);
+  const textEffectsPresence = useAnimatedPresence(isTextEffectsOpen, motionTokens.duration.exit);
 
   // Loaded Image state
   const [imgLoaded, setImgLoaded] = useState<boolean>(false);
