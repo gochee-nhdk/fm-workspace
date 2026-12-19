@@ -1228,11 +1228,21 @@ async function handleAiRoute(req, res, pathname) {
               if (interRes.ok) {
                 const interData = await interRes.json();
                 const outputs = Array.isArray(interData?.outputs) ? interData.outputs : [];
-                const replyText = outputs
+                let replyText = outputs
                   .filter((o) => o && (o.type === 'text' || typeof o.text === 'string'))
                   .map((o) => o.text || '')
                   .join('')
                   .trim();
+                if (!replyText && Array.isArray(interData?.steps)) {
+                  const stepParts = [];
+                  for (const step of interData.steps) {
+                    const stepOutputs = Array.isArray(step?.outputs) ? step.outputs : [];
+                    for (const o of stepOutputs) {
+                      if (o && typeof o.text === 'string') stepParts.push(o.text);
+                    }
+                  }
+                  replyText = stepParts.join('').trim();
+                }
                 if (replyText) {
                   if (interData.id) {
                     if (conversationInteractionsCache.size >= MAX_INTERACTIONS_CACHE_SIZE && !conversationInteractionsCache.has(convCacheKey)) {
@@ -1254,6 +1264,16 @@ async function handleAiRoute(req, res, pathname) {
                     apiMode: 'interactions',
                   });
                 }
+              } else if (interRes.status === 401 || interRes.status === 403 || interRes.status === 429) {
+                const errPayload = await interRes.json().catch(() => ({}));
+                lastErr = errPayload?.error?.message || `HTTP ${interRes.status}`;
+                if (interRes.status === 401 || interRes.status === 403) {
+                  return res.status(interRes.status).json({
+                    success: false,
+                    message: 'API Key Gemini không hợp lệ hoặc không có quyền truy cập.',
+                  });
+                }
+                continue;
               }
             } catch (_) {}
           }

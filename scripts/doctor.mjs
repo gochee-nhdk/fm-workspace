@@ -110,6 +110,43 @@ const checkBundleBudgets = () => {
   console.log('✓ All production bundle budgets within limits.');
 };
 
+const checkStaticRegressionGuards = () => {
+  console.log('\n▶ Running static anti-regression guards (cycles, eval, unsafe window.open)...');
+  const violations = [];
+
+  // 1. Guard against circular import regression: autoBackupManager -> dataService
+  const autoBackupPath = path.join(ROOT, 'client', 'src', 'services', 'autoBackupManager.ts');
+  if (fs.existsSync(autoBackupPath)) {
+    const abSrc = fs.readFileSync(autoBackupPath, 'utf8');
+    if (/^\s*import\s+[\s\S]*?from\s+['"]\.\/dataService['"]/m.test(abSrc)) {
+      violations.push('client/src/services/autoBackupManager.ts must NOT statically import ./dataService (breaks 4 circular import cycles via DI)');
+    }
+  }
+
+  // 2. Guard against raw eval() / new Function() across non-test source files
+  const scanRoots = ['client/src', 'client/api', 'server/src'].map((p) => path.join(ROOT, p));
+  for (const dir of scanRoots) {
+    for (const file of walkFiles(dir)) {
+      const content = fs.readFileSync(file, 'utf8');
+      const lines = content.split(/\r?\n/);
+      lines.forEach((line, idx) => {
+        const trimmed = line.trim();
+        if (trimmed.startsWith('//') || trimmed.startsWith('*')) return;
+        if (/\beval\s*\(/.test(line) || /\bnew\s+Function\s*\(/.test(line)) {
+          violations.push(`${path.relative(ROOT, file)}:${idx + 1}: disallowed dynamic code execution (${trimmed.slice(0, 80)})`);
+        }
+      });
+    }
+  }
+
+  if (violations.length > 0) {
+    console.error('✗ Static anti-regression guard failed:');
+    violations.forEach((v) => console.error(`  - ${v}`));
+    process.exit(1);
+  }
+  console.log('✓ All static anti-regression guards passed.');
+};
+
 try {
   if (!CHECK_ONLY) {
     run('npm run lint', 'Lint & Typecheck');
@@ -117,6 +154,7 @@ try {
     run('npm run build:all', 'Production Build (Server + Client)');
   }
   checkUrlKeyLeaks();
+  checkStaticRegressionGuards();
   checkBundleBudgets();
   console.log('\n✓ FM Workspace Doctor: ALL CHECKS PASSED.');
 } catch (err) {

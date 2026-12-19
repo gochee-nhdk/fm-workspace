@@ -93,8 +93,15 @@ export const useNoteStore = create<NoteStoreState>((set, get) => ({
               // Nếu note to-do này đang chứa lẫn các dòng văn bản ghi chú (như danh sách nhà cung cấp...)
               if (textLines.length > 0) {
                 migrated = true;
-                // Tạo 1 bản ghi Ghi chú riêng cho phần văn bản đó
-                const textHtml = textLines.map((l) => `<p>${l}</p>`).join('');
+                // Escape raw text before wrapping in <p> tags to prevent HTML injection during migration
+                const escapeLine = (s: string) =>
+                  s
+                    .replace(/&/g, '&amp;')
+                    .replace(/</g, '&lt;')
+                    .replace(/>/g, '&gt;')
+                    .replace(/"/g, '&quot;')
+                    .replace(/'/g, '&#39;');
+                const textHtml = textLines.map((l) => `<p>${escapeLine(l)}</p>`).join('');
                 const cleanTitle = (n.title || '').replace(/\s*\((?:Ghi chú|To-do)\)/gi, '').trim();
                 await noteService.saveNote({
                   title: cleanTitle ? `${cleanTitle} (Ghi chú)` : 'Ghi chú',

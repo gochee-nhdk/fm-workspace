@@ -17,7 +17,7 @@ import {
   WorkspaceSummary,
 } from '@/types/workspace';
 import { initialLinks, initialAccounts, initialStores } from '@/data/seedData';
-import { autoBackupManager } from './autoBackupManager';
+import { autoBackupManager, registerWorkspaceSummaryProvider } from './autoBackupManager';
 import { noteService } from './noteService';
 import { useNoteStore } from '@/stores/note-store';
 
@@ -215,14 +215,24 @@ class DataService {
 
   async reorderAccounts(items: AccountItem[]): Promise<void> {
     await this.ensureInitialized();
+    const existingRecords = await idbGetAll<AccountItem>(STORES.ACCOUNTS);
+    const existingById = new Map(existingRecords.map((acc) => [acc.id, acc]));
     const now = new Date().toISOString();
     const updated = await Promise.all(
-      items.map(async (item, index) => ({
-        ...item,
-        password: item.password ? await sealSecret(item.password) : '',
-        stt: index + 1,
-        updatedAt: now,
-      }))
+      items.map(async (item, index) => {
+        const existing = existingById.get(item.id);
+        // Preserve existing sealed ciphertext whenever UI state has empty password (e.g., locked vault / transient unseal failure)
+        const sealedPassword = item.password
+          ? await sealSecret(item.password)
+          : (existing?.password ?? '');
+        return {
+          ...existing,
+          ...item,
+          password: sealedPassword,
+          stt: index + 1,
+          updatedAt: now,
+        };
+      })
     );
     await idbBulkPut(STORES.ACCOUNTS, updated);
     autoBackupManager.scheduleSync();
@@ -250,16 +260,17 @@ class DataService {
     const existing = await idbGetById<AccountItem>(STORES.ACCOUNTS, id);
     if (!existing) throw new Error('Tài khoản không tồn tại');
 
-    const nextPlainPassword =
-      data.password !== undefined
-        ? data.password
-        : existing.password
-          ? await unsealSecret(existing.password).catch(() => '')
-          : '';
+    const passwordProvided = data.password !== undefined;
+    const nextStoredPassword = passwordProvided
+      ? (data.password ? await sealSecret(data.password) : '')
+      : (existing.password ?? '');
+    const nextPlainPassword = passwordProvided
+      ? (data.password ?? '')
+      : (existing.password ? await unsealSecret(existing.password).catch(() => '') : '');
     const updated: AccountItem = {
       ...existing,
       ...data,
-      password: nextPlainPassword ? await sealSecret(nextPlainPassword) : '',
+      password: nextStoredPassword,
       updatedAt: new Date().toISOString(),
     };
     await idbPut(STORES.ACCOUNTS, updated);
@@ -427,3 +438,5 @@ class DataService {
 }
 
 export const dataService = new DataService();
+
+registerWorkspaceSummaryProvider(() => dataService.getWorkspaceSummary());

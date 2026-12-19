@@ -263,12 +263,19 @@ function WorkspaceToaster() {
 
     updateBounds();
     const raf = requestAnimationFrame(updateBounds);
+    let pendingMutationRaf: number | null = null;
     const mo =
       typeof MutationObserver !== 'undefined'
         ? new MutationObserver(() => {
-            if (document.querySelector('main') !== observedMain) {
-              updateBounds();
-            }
+            // Fast path: skip full-document querySelector while <main> is still mounted & observed
+            if (observedMain && observedMain.isConnected) return;
+            if (pendingMutationRaf !== null) return;
+            pendingMutationRaf = requestAnimationFrame(() => {
+              pendingMutationRaf = null;
+              if (document.querySelector('main') !== observedMain) {
+                updateBounds();
+              }
+            });
           })
         : null;
     mo?.observe(document.body, { childList: true, subtree: true });
@@ -276,6 +283,7 @@ function WorkspaceToaster() {
 
     return () => {
       cancelAnimationFrame(raf);
+      if (pendingMutationRaf !== null) cancelAnimationFrame(pendingMutationRaf);
       ro?.disconnect();
       mo?.disconnect();
       window.removeEventListener('resize', updateBounds);

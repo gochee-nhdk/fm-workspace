@@ -1002,5 +1002,6 @@ async function handleRequest(req, res) {
     });
   }
 
-  return res.status(404).json({ success: false, message: `Endpoint /notifications/${action} không tồn tại` });
+  const safeAction = String(action || '').replace(/[\r\n\x00-\x1f\x7f<>]/g, '').slice(0, 80);
+  return res.status(404).json({ success: false, message: `Endpoint /notifications/${safeAction} không tồn tại` });
 }

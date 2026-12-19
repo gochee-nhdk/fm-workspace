@@ -244,25 +244,35 @@ export const useSecurityStore = create<SecurityState>()(
       lockoutUntil: 0,
 
       setPin: async (secret: string, mode: LockCredentialMode = 'pin', currentSecret?: string) => {
-        if (get().isLockEnabled && currentSecret) {
-          const changed = await changePinVaultProtection(currentSecret, secret, mode);
-          if (!changed) {
-            throw new Error('Không thể xác thực mã bảo vệ hiện tại để đổi mật khẩu kho.');
+        let resetRecoveryHash = false;
+        if (get().isLockEnabled) {
+          if (currentSecret) {
+            const changed = await changePinVaultProtection(currentSecret, secret, mode);
+            if (!changed) {
+              throw new Error('Không thể xác thực mã bảo vệ hiện tại để đổi mật khẩu kho.');
+            }
+          } else if (await hasWrappedMasterKey()) {
+            throw new Error('Vui lòng nhập mã bảo vệ hiện tại trước khi đổi mật khẩu kho.');
+          } else {
+            await enablePinVaultProtection(secret, mode);
+            resetRecoveryHash = true;
           }
         } else {
           await enablePinVaultProtection(secret, mode);
+          resetRecoveryHash = true;
         }
 
         const hash = await hashPinPBKDF2(secret);
-        set({
+        set((state) => ({
           isLockEnabled: true,
           lockMode: mode,
           pinHash: hash,
+          recoveryKeyHash: resetRecoveryHash ? null : state.recoveryKeyHash,
           isLocked: false,
           failedAttempts: 0,
           lockoutUntil: 0,
           lastActiveTimestamp: Date.now(),
-        });
+        }));
       },
 
       disableLock: async (currentSecret: string) => {
@@ -359,13 +369,34 @@ export const useSecurityStore = create<SecurityState>()(
       },
 
       unlockWithRecoveryKey: async (recoveryKey: string) => {
+        const now = Date.now();
+        if (now < get().lockoutUntil) {
+          return false;
+        }
+
         const storedHash = get().recoveryKeyHash;
         if (!storedHash || !recoveryKey.trim()) return false;
+
+        const recordFailedAttempt = () => {
+          const nextAttempts = get().failedAttempts + 1;
+          const backoffMs = computeLockoutDurationMs(nextAttempts);
+          set({
+            failedAttempts: nextAttempts,
+            lockoutUntil: backoffMs > 0 ? now + backoffMs : 0,
+          });
+        };
+
         const { valid } = await verifyStoredHash(recoveryKey, storedHash, 'RECOVERY');
-        if (!valid) return false;
+        if (!valid) {
+          recordFailedAttempt();
+          return false;
+        }
 
         const unwrapped = await unlockAndDisablePinWithRecovery(normalizeRecoveryKey(recoveryKey));
-        if (!unwrapped) return false;
+        if (!unwrapped) {
+          recordFailedAttempt();
+          return false;
+        }
 
         set({
           isLocked: false,
@@ -375,7 +406,7 @@ export const useSecurityStore = create<SecurityState>()(
           recoveryKeyHash: null,
           failedAttempts: 0,
           lockoutUntil: 0,
-          lastActiveTimestamp: Date.now(),
+          lastActiveTimestamp: now,
         });
         return true;
       },

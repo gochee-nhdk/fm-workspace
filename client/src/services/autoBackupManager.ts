@@ -6,7 +6,6 @@
  * Guards against sudden crashes, power outages, and browser tab teardowns.
  */
 
-import { dataService } from './dataService';
 import { persistentStorage } from './storage/persistentStorage';
 import { sealSecret, unsealSecret, isVaultUnlocked } from './localSecretVault';
 
@@ -31,7 +30,16 @@ type SnapshotPayloadProvider = (options?: {
   includeAttachments?: boolean;
 }) => Promise<{ payloadStr: string; checksum: string; itemCounts: Record<string, number> }>;
 
+type WorkspaceSummaryProvider = () => Promise<{
+  totalLinks: number;
+  totalAccounts: number;
+  totalStores: number;
+  totalNotes?: number;
+  totalTodos?: number;
+}>;
+
 let snapshotPayloadProvider: SnapshotPayloadProvider | null = null;
+let workspaceSummaryProvider: WorkspaceSummaryProvider | null = null;
 
 /**
  * Dependency injection hook registered by `backupService.ts` at startup.
@@ -40,6 +48,14 @@ let snapshotPayloadProvider: SnapshotPayloadProvider | null = null;
  */
 export function registerSnapshotPayloadProvider(provider: SnapshotPayloadProvider): void {
   snapshotPayloadProvider = provider;
+}
+
+/**
+ * Dependency injection hook registered by `dataService.ts` at startup.
+ * Breaks the 4 circular import chains passing through `autoBackupManager -> dataService`.
+ */
+export function registerWorkspaceSummaryProvider(provider: WorkspaceSummaryProvider): void {
+  workspaceSummaryProvider = provider;
 }
 
 function openSnapshotDb(): Promise<IDBDatabase> {
@@ -113,6 +129,8 @@ async function saveAutoSnapshot(record: AutoSnapshotRecord): Promise<void> {
 
 class AutoBackupManager {
   private syncTimer: ReturnType<typeof setTimeout> | null = null;
+  private startupTimer: ReturnType<typeof setTimeout> | null = null;
+  private startupIdleId: number | null = null;
   private intervalTimer: ReturnType<typeof setInterval> | null = null;
   private isSyncing = false;
   private pendingResync = false;
@@ -157,11 +175,13 @@ class AutoBackupManager {
 
     // 2. Perform initial background sync during idle time after app startup (defer to avoid contention)
     if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
-      window.requestIdleCallback(() => {
+      this.startupIdleId = window.requestIdleCallback(() => {
+        this.startupIdleId = null;
         this.triggerSync('auto').catch(() => {});
       }, { timeout: 15000 });
     } else {
-      setTimeout(() => {
+      this.startupTimer = setTimeout(() => {
+        this.startupTimer = null;
         this.triggerSync('auto').catch(() => {});
       }, 10000);
     }
@@ -213,6 +233,14 @@ class AutoBackupManager {
     if (this.syncTimer) {
       clearTimeout(this.syncTimer);
       this.syncTimer = null;
+    }
+    if (this.startupTimer) {
+      clearTimeout(this.startupTimer);
+      this.startupTimer = null;
+    }
+    if (this.startupIdleId !== null && typeof window !== 'undefined' && 'cancelIdleCallback' in window) {
+      window.cancelIdleCallback(this.startupIdleId);
+      this.startupIdleId = null;
     }
     if (this.intervalTimer) {
       clearInterval(this.intervalTimer);
@@ -269,14 +297,14 @@ class AutoBackupManager {
     this.notify();
 
     try {
-      const summary = await dataService.getWorkspaceSummary();
+      const summary = workspaceSummaryProvider ? await workspaceSummaryProvider() : null;
       const now = new Date();
       const counts = {
-        links: summary.totalLinks,
-        accounts: summary.totalAccounts,
-        stores: summary.totalStores,
-        notes: summary.totalNotes ?? 0,
-        todos: summary.totalTodos ?? 0,
+        links: summary?.totalLinks ?? 0,
+        accounts: summary?.totalAccounts ?? 0,
+        stores: summary?.totalStores ?? 0,
+        notes: summary?.totalNotes ?? 0,
+        todos: summary?.totalTodos ?? 0,
       };
 
       // Real snapshot (throttled; manual/snapshot triggers always attempt, auto only if stale)

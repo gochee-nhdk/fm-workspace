@@ -268,9 +268,72 @@ async function runTests() {
     globalThis.fetch = origFetch;
   }
 
+  // =========================================================================
+  // PHASE 4: FULL-CODEBASE AUDIT ANTI-REGRESSION INVARIANTS
+  // =========================================================================
+  console.log('\n[Phase 4] Testing full-codebase audit invariants...');
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const srcRoot = path.resolve(process.cwd(), 'src');
+
+  const dataServiceSrc = fs.readFileSync(path.join(srcRoot, 'services', 'dataService.ts'), 'utf8');
+  assert(
+    dataServiceSrc.includes('existingById.get(item.id)') && dataServiceSrc.includes('existing?.password'),
+    'P4.1a: reorderAccounts must preserve existing sealed password when UI password is empty'
+  );
+  assert(
+    dataServiceSrc.includes('const passwordProvided = data.password !== undefined') &&
+      dataServiceSrc.includes('existing.password ?? \'\''),
+    'P4.1b: updateAccount must preserve existing sealed ciphertext when data.password is omitted'
+  );
+  assert(
+    dataServiceSrc.includes('registerWorkspaceSummaryProvider('),
+    'P4.1c: dataService registers workspace summary provider via DI'
+  );
+
+  const autoBackupSrc = fs.readFileSync(path.join(srcRoot, 'services', 'autoBackupManager.ts'), 'utf8');
+  assert(
+    !/^\s*import\s+[\s\S]*?from\s+['"]\.\/dataService['"]/m.test(autoBackupSrc),
+    'P4.2a: autoBackupManager must not statically import dataService (prevents circular import cycles)'
+  );
+  assert(
+    autoBackupSrc.includes('cancelIdleCallback(this.startupIdleId)') &&
+      autoBackupSrc.includes('clearTimeout(this.startupTimer)'),
+    'P4.2b: autoBackupManager.destroy() must cancel startup idle/timer handles'
+  );
+
+  const secStoreSrc = fs.readFileSync(path.join(srcRoot, 'stores', 'security-store.ts'), 'utf8');
+  assert(
+    /unlockWithRecoveryKey[\s\S]*?now\s*<\s*get\(\)\.lockoutUntil/.test(secStoreSrc) &&
+      /unlockWithRecoveryKey[\s\S]*?computeLockoutDurationMs/.test(secStoreSrc),
+    'P4.3a: unlockWithRecoveryKey must enforce lockoutUntil and exponential backoff'
+  );
+  assert(
+    secStoreSrc.includes('recoveryKeyHash: resetRecoveryHash ? null : state.recoveryKeyHash'),
+    'P4.3b: setPin must clear stale recoveryKeyHash whenever a fresh vault master key is created'
+  );
+
+  const noteStoreSrc = fs.readFileSync(path.join(srcRoot, 'stores', 'note-store.ts'), 'utf8');
+  assert(
+    noteStoreSrc.includes('escapeLine(l)'),
+    'P4.4: note-store legacy checklist migration must HTML-escape text lines'
+  );
+
+  const themeSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'themeTransition.ts'), 'utf8');
+  assert(
+    themeSrc.includes('prefers-reduced-motion: reduce') && themeSrc.includes('lowPowerMode'),
+    'P4.5: toggleThemeWithIris must respect prefers-reduced-motion and lowPowerMode'
+  );
+
+  const appSrc = fs.readFileSync(path.join(srcRoot, 'app', 'App.tsx'), 'utf8');
+  assert(
+    appSrc.includes('if (observedMain && observedMain.isConnected) return;'),
+    'P4.6: WorkspaceToaster MutationObserver must short-circuit when <main> is still connected'
+  );
+
   await wipeVaultKeys();
   __resetVaultMemoryForTests();
-  console.log('\n=== ALL PRODUCTION AUDIT PHASE 1-3 REGRESSION TESTS PASSED! ===');
+  console.log('\n=== ALL PRODUCTION AUDIT PHASE 1-4 REGRESSION TESTS PASSED! ===');
 }
 
 runTests().catch((err) => {

@@ -1016,7 +1016,8 @@ async function handleNotificationsRoute(req, res, pathname) {
     });
   }
 
-  return sendError(res, 404, 'NotFound', `Endpoint ${pathname} không tồn tại`);
+  const safePath = sanitizeHeaderValue(pathname).slice(0, 120);
+  return sendError(res, 404, 'NotFound', `Endpoint ${safePath} không tồn tại`);
 }
 
 module.exports = {

@@ -38,6 +38,22 @@ export const toggleThemeWithIris = (
 
   const isGoingDark = nextResolved === 'dark';
 
+  // Respect WCAG 2.2 SC 2.3.3 (prefers-reduced-motion) and Low-Power Mode: switch theme immediately
+  const prefersReducedMotion =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (prefersReducedMotion || useUiStore.getState().lowPowerMode) {
+    const root = document.documentElement;
+    if (isGoingDark) {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+    setTheme(nextTarget);
+    return;
+  }
+
   // Determine button origin coordinates (x, y)
   let x = window.innerWidth - 60;
   let y = 30;
