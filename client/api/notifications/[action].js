@@ -10,6 +10,8 @@ import {
   prepareVercelRequest,
   sendError,
   parseZodError,
+  getClientIp,
+  logSecurityEvent,
 } from '../_lib/http.js';
 
 const ALLOWED_SMTP_PORTS = new Set([25, 465, 587, 2525]);
@@ -868,6 +870,11 @@ async function handleRequest(req, res) {
     const smtpHost = parsed.data.host || 'smtp.gmail.com';
     const hostCheck = await assertSafeSmtpHost(smtpHost);
     if (!hostCheck.safe) {
+      logSecurityEvent('ssrf.smtp_blocked', {
+        endpoint: `/notifications/${action}`,
+        host: sanitizeHeaderValue(smtpHost).slice(0, 100),
+        ip: getClientIp(req),
+      });
       return res.status(400).json({ success: false, message: hostCheck.reason });
     }
 
@@ -940,6 +947,11 @@ async function handleRequest(req, res) {
     const smtpHost = smtpConfig.host || 'smtp.gmail.com';
     const hostCheck = await assertSafeSmtpHost(smtpHost);
     if (!hostCheck.safe) {
+      logSecurityEvent('ssrf.smtp_blocked', {
+        endpoint: `/notifications/${action}`,
+        host: sanitizeHeaderValue(smtpHost).slice(0, 100),
+        ip: getClientIp(req),
+      });
       return res.status(400).json({ success: false, message: hostCheck.reason });
     }
 

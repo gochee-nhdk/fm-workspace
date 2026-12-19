@@ -1,9 +1,10 @@
 /**
  * Zero-Knowledge Military-Grade Cryptography Service
- * Standard: AES-GCM 256-bit + PBKDF2 (100,000 iterations, SHA-256)
+ * Standard: AES-GCM 256-bit + PBKDF2-HMAC-SHA256 (600,000 iterations, OWASP 2023–2026)
  * Built with standard Web Crypto API (SubtleCrypto) — zero external dependencies, ultra-fast.
  *
  * Prevents unauthorized reading or tampering of exported backups & synced payloads.
+ * Backward-compatible with legacy 100,000-iteration packages via dynamic `pkg.iterations`.
  */
 
 export interface EncryptedPackage {
@@ -15,7 +16,7 @@ export interface EncryptedPackage {
   ciphertext: string; // Base64
 }
 
-const KDF_ITERATIONS = 100000;
+const KDF_ITERATIONS = 600000;
 const MIN_KDF_ITERATIONS = 10000;
 const MAX_KDF_ITERATIONS = 1000000;
 

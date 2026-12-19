@@ -80,7 +80,7 @@ const INTERACTIONS_TTL_MS = 6 * 60 * 60 * 1000;
 const FALLBACK_STABLE_FLASH_MODELS = [
   'gemini-4-hydrogen',
   'gemini-3.5-flash-lite',
-  'gemini-2.5-flash',
+  'gemini-3.1-flash-lite',
 ];
 
 const EXCLUDED_GEMINI_MODEL_TOKENS = [

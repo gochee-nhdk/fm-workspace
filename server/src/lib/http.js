@@ -127,6 +127,12 @@ function evaluateOrigin(req) {
 function requireAllowedOriginInHosted(req, res) {
   const { isAllowedOrigin, hasOrigin, hosted } = evaluateOrigin(req);
   if (hosted && (!hasOrigin || !isAllowedOrigin)) {
+    logSecurityEvent('auth.origin_denied', {
+      reason: hasOrigin ? 'untrusted_origin' : 'missing_origin',
+      ip: getClientIp(req),
+      method: req.method,
+      path: sanitizeHeaderValue(String(req.url || '')).slice(0, 120),
+    });
     sendError(res, 403, 'Forbidden', 'Origin không hợp lệ hoặc bị thiếu trên môi trường production');
     return false;
   }
@@ -147,14 +153,16 @@ function applyCorsAndSecurityHeaders(req, res) {
   );
   res.setHeader('Access-Control-Max-Age', '86400');
 
-  // Hardened Security Headers
+  // Hardened Security Headers (OWASP A02:2025)
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('X-DNS-Prefetch-Control', 'off');
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
-  res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  res.setHeader('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload');
   res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
   res.setHeader('Cache-Control', 'no-store');
 
@@ -248,6 +256,11 @@ function checkRateLimit(req, res, bucket, { max = 30, windowMs = 5 * 60 * 1000, 
   if (entry.count > max) {
     const retryAfterSec = Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
     res.setHeader('Retry-After', String(retryAfterSec));
+    logSecurityEvent('ratelimit.exceeded', {
+      bucket,
+      ip,
+      retryAfterSec,
+    });
     sendError(
       res,
       429,
@@ -269,6 +282,47 @@ function sanitizeHeaderValue(value) {
     .trim();
 }
 
+/**
+ * Redact secrets, API keys, Bearer tokens, and credentials before writing logs (OWASP A09:2025).
+ */
+function redactLogSecrets(value) {
+  return String(value || '')
+    .replace(/AIza[0-9A-Za-z_-]{10,}/g, '[REDACTED_KEY]')
+    .replace(/sk-[a-zA-Z0-9_-]{10,}/g, '[REDACTED_KEY]')
+    .replace(/AQ\.[a-zA-Z0-9_-]{10,}/g, '[REDACTED_KEY]')
+    .replace(/Bearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED]')
+    .replace(/"(?:pass|password|apiKey|secret|token|authorization)"\s*:\s*"[^"]*"/gi, '"[REDACTED_FIELD]":"[REDACTED]"');
+}
+
+/**
+ * Structured JSON security audit logger (OWASP A09:2025 — zero PII or secrets).
+ */
+function logSecurityEvent(event, meta = {}, level = 'warn') {
+  const safeMeta = {};
+  if (meta && typeof meta === 'object') {
+    for (const [k, v] of Object.entries(meta)) {
+      if (v === undefined || v === null) continue;
+      if (typeof v === 'string') {
+        safeMeta[k] = redactLogSecrets(sanitizeHeaderValue(v)).slice(0, 200);
+      } else if (typeof v === 'number' || typeof v === 'boolean') {
+        safeMeta[k] = v;
+      }
+    }
+  }
+  const entry = JSON.stringify({
+    ts: new Date().toISOString(),
+    type: 'security_audit',
+    event: sanitizeHeaderValue(String(event || 'unknown')).slice(0, 80),
+    ...safeMeta,
+  });
+  if (level === 'error') {
+    console.error(entry);
+  } else {
+    console.warn(entry);
+  }
+  return entry;
+}
+
 module.exports = {
   DANGEROUS_PROTO_KEYS,
   MAX_JSON_DEPTH,
@@ -287,4 +341,6 @@ module.exports = {
   checkRateLimit,
   containsHeaderInjection,
   sanitizeHeaderValue,
+  redactLogSecrets,
+  logSecurityEvent,
 };

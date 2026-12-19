@@ -61,10 +61,31 @@ async function runSecurityVerification() {
   const pkg1 = await cryptoService.encrypt(secretPlaintext, passphrase);
   const pkg2 = await cryptoService.encrypt(secretPlaintext, passphrase);
   assert(pkg1.algorithm === 'AES-GCM-256' && pkg1.kdf === 'PBKDF2', 'Encrypted package metadata must match AES-GCM-256/PBKDF2');
+  assert(pkg1.iterations === 600000, 'New encrypted packages must use 600,000 PBKDF2-HMAC-SHA256 iterations (OWASP 2026)');
   assert(pkg1.salt !== pkg2.salt && pkg1.iv !== pkg2.iv && pkg1.ciphertext !== pkg2.ciphertext, 'Each encryption must use fresh random salt & IV');
 
   const decrypted = await cryptoService.decrypt(pkg1, passphrase);
   assert(decrypted === secretPlaintext, 'Decrypted plaintext must match original exactly');
+
+  // Backward-compatibility check: legacy 100,000-iteration packages must still decrypt cleanly
+  const legacySalt = crypto.getRandomValues(new Uint8Array(16));
+  const legacyIv = crypto.getRandomValues(new Uint8Array(12));
+  const enc = new TextEncoder();
+  const legacyKeyMat = await crypto.subtle.importKey('raw', enc.encode(passphrase), { name: 'PBKDF2' }, false, ['deriveKey']);
+  const legacyAesKey = await crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt: legacySalt, iterations: 100000, hash: 'SHA-256' },
+    legacyKeyMat,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt']
+  );
+  const legacyCt = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: legacyIv }, legacyAesKey, enc.encode('legacy-backup-2025'));
+  const toB64 = (buf: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...(buf instanceof Uint8Array ? buf : new Uint8Array(buf))));
+  const legacyDecrypted = await cryptoService.decrypt(
+    { algorithm: 'AES-GCM-256', kdf: 'PBKDF2', iterations: 100000, salt: toB64(legacySalt), iv: toB64(legacyIv), ciphertext: toB64(legacyCt) },
+    passphrase
+  );
+  assert(legacyDecrypted === 'legacy-backup-2025', 'Legacy 100k-iteration backups must remain decryptable');
 
   // Wrong passphrase rejection
   await assertRejects(

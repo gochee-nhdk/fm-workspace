@@ -10,6 +10,8 @@ const {
   sanitizeHeaderValue,
   checkRateLimit,
   requireAllowedOriginInHosted,
+  getClientIp,
+  logSecurityEvent,
 } = require('../lib/http');
 
 const ALLOWED_SMTP_PORTS = new Set([25, 465, 587, 2525]);
@@ -884,6 +886,11 @@ async function handleNotificationsRoute(req, res, pathname) {
     const smtpHost = parsed.data.host || 'smtp.gmail.com';
     const hostCheck = await assertSafeSmtpHost(smtpHost);
     if (!hostCheck.safe) {
+      logSecurityEvent('ssrf.smtp_blocked', {
+        endpoint: pathname,
+        host: sanitizeHeaderValue(smtpHost).slice(0, 100),
+        ip: getClientIp(req),
+      });
       return sendError(res, 400, 'ValidationError', hostCheck.reason);
     }
 
@@ -947,6 +954,11 @@ async function handleNotificationsRoute(req, res, pathname) {
     const smtpHost = activeConfig.host || 'smtp.gmail.com';
     const hostCheck = await assertSafeSmtpHost(smtpHost);
     if (!hostCheck.safe) {
+      logSecurityEvent('ssrf.smtp_blocked', {
+        endpoint: pathname,
+        host: sanitizeHeaderValue(smtpHost).slice(0, 100),
+        ip: getClientIp(req),
+      });
       return sendError(res, 400, 'ValidationError', hostCheck.reason);
     }
 

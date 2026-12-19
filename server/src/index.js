@@ -2,7 +2,7 @@ require('dotenv/config');
 const http = require('http');
 const { URL } = require('url');
 const { handleApiRequest, getMaxBodyBytesForPath } = require('./app');
-const { DANGEROUS_PROTO_KEYS, applyCorsAndSecurityHeaders } = require('./lib/http');
+const { DANGEROUS_PROTO_KEYS, applyCorsAndSecurityHeaders, redactLogSecrets } = require('./lib/http');
 
 const MAX_QUERY_PARAMS = 100;
 
@@ -184,11 +184,11 @@ if (require.main === module) {
   process.on('SIGINT', () => shutdown('SIGINT'));
   process.on('SIGTERM', () => shutdown('SIGTERM'));
   process.on('uncaughtException', (err) => {
-    console.error('[FM Workspace Backend] Uncaught exception:', err?.stack || err);
+    console.error('[FM Workspace Backend] Uncaught exception:', redactLogSecrets(err?.stack || err));
     process.exit(1);
   });
   process.on('unhandledRejection', (reason) => {
-    console.error('[FM Workspace Backend] Unhandled rejection:', reason);
+    console.error('[FM Workspace Backend] Unhandled rejection:', redactLogSecrets(reason?.stack || reason));
     process.exit(1);
   });
 }

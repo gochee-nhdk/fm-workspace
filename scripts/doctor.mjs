@@ -123,8 +123,9 @@ const checkStaticRegressionGuards = () => {
     }
   }
 
-  // 2. Guard against raw eval() / new Function() across non-test source files
-  const scanRoots = ['client/src', 'client/api', 'server/src'].map((p) => path.join(ROOT, p));
+  // 2. Guard against raw eval() / new Function() and hardcoded secret keys across non-test source files
+  const HARDCODED_SECRET_RE = /\b(AIzaSy[0-9A-Za-z_-]{20,}|sk-ant-[0-9A-Za-z_-]{20,}|sk-proj-[0-9A-Za-z_-]{20,})\b/;
+  const scanRoots = ['client/src', 'client/api', 'server/src', 'api'].map((p) => path.join(ROOT, p));
   for (const dir of scanRoots) {
     for (const file of walkFiles(dir)) {
       const content = fs.readFileSync(file, 'utf8');
@@ -135,7 +136,35 @@ const checkStaticRegressionGuards = () => {
         if (/\beval\s*\(/.test(line) || /\bnew\s+Function\s*\(/.test(line)) {
           violations.push(`${path.relative(ROOT, file)}:${idx + 1}: disallowed dynamic code execution (${trimmed.slice(0, 80)})`);
         }
+        if (HARDCODED_SECRET_RE.test(line)) {
+          violations.push(`${path.relative(ROOT, file)}:${idx + 1}: potential hardcoded API key detected`);
+        }
       });
+    }
+  }
+
+  // 3. Guard 2026 Security Baseline: HSTS preload + CSP in vercel.json & TLS >= 1.2 in SMTP routes
+  const vercelPath = path.join(ROOT, 'vercel.json');
+  if (fs.existsSync(vercelPath)) {
+    const vercelCfg = JSON.parse(fs.readFileSync(vercelPath, 'utf8'));
+    const rootHeaders = vercelCfg?.headers?.[0]?.headers || [];
+    const hsts = rootHeaders.find((h) => h.key === 'Strict-Transport-Security')?.value || '';
+    const csp = rootHeaders.find((h) => h.key === 'Content-Security-Policy')?.value || '';
+    if (!hsts.includes('preload') || !hsts.includes('includeSubDomains')) {
+      violations.push('vercel.json Strict-Transport-Security must include includeSubDomains and preload');
+    }
+    if (!csp.includes("default-src 'self'") || !csp.includes("frame-ancestors 'none'")) {
+      violations.push("vercel.json Content-Security-Policy must enforce default-src 'self' and frame-ancestors 'none'");
+    }
+  }
+
+  for (const relSmtp of ['server/src/routes/notifications.js', 'client/api/notifications/[action].js']) {
+    const smtpFile = path.join(ROOT, relSmtp);
+    if (fs.existsSync(smtpFile)) {
+      const smtpSrc = fs.readFileSync(smtpFile, 'utf8');
+      if (!smtpSrc.includes("minVersion: 'TLSv1.2'") || !smtpSrc.includes('rejectUnauthorized: true')) {
+        violations.push(`${relSmtp} must enforce TLS minVersion TLSv1.2 and rejectUnauthorized: true`);
+      }
     }
   }
 
@@ -144,7 +173,7 @@ const checkStaticRegressionGuards = () => {
     violations.forEach((v) => console.error(`  - ${v}`));
     process.exit(1);
   }
-  console.log('✓ All static anti-regression guards passed.');
+  console.log('✓ All static anti-regression & 2026 security baseline guards passed.');
 };
 
 try {

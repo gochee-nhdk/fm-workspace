@@ -6,6 +6,8 @@ const {
   requireAllowedOriginInHosted,
   sendError,
   sanitizeHeaderValue,
+  getClientIp,
+  logSecurityEvent,
 } = require('./lib/http');
 const { handleAiRoute } = require('./routes/ai');
 const { handleNotificationsRoute } = require('./routes/notifications');
@@ -48,12 +50,14 @@ async function handleApiRequest(req, res, forcedPath) {
 
   if (method === 'OPTIONS') {
     if (!isAllowedOrigin && req.headers.origin) {
+      logSecurityEvent('auth.origin_denied', { method, ip: getClientIp(req), reason: 'preflight_untrusted_origin' });
       return sendError(res, 403, 'Forbidden', 'Origin không nằm trong danh sách cho phép');
     }
     return res.status(200).end();
   }
 
   if (req.headers.origin && !isAllowedOrigin) {
+    logSecurityEvent('auth.origin_denied', { method, ip: getClientIp(req), reason: 'untrusted_origin' });
     return sendError(res, 403, 'Forbidden', 'Origin không nằm trong danh sách cho phép');
   }
 
@@ -131,7 +135,11 @@ async function handleApiRequest(req, res, forcedPath) {
       `Endpoint ${safePath} không tồn tại trên Backend API`
     );
   } catch (error) {
-    console.error('Backend API Error:', error?.message || error);
+    logSecurityEvent('server.unhandled_error', {
+      path: sanitizeHeaderValue(pathname).slice(0, 120),
+      errorName: error?.name || 'Error',
+      message: error?.message || 'Unknown error',
+    }, 'error');
     const hideDetails = isHostedEnvironment();
     return sendError(
       res,

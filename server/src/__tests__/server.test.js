@@ -8,6 +8,8 @@ const {
   safeJsonParse,
   sanitizeHeaderValue,
   containsHeaderInjection,
+  redactLogSecrets,
+  logSecurityEvent,
 } = require('../lib/http');
 const {
   isPrivateOrReservedIp,
@@ -41,6 +43,12 @@ async function runTests() {
     assert.strictEqual(healthRes.headers.get('x-frame-options'), 'DENY');
     assert.strictEqual(healthRes.headers.get('x-dns-prefetch-control'), 'off');
     assert.strictEqual(healthRes.headers.get('cross-origin-opener-policy'), 'same-origin');
+    assert.strictEqual(healthRes.headers.get('cross-origin-resource-policy'), 'same-origin');
+    assert.strictEqual(healthRes.headers.get('x-permitted-cross-domain-policies'), 'none');
+    assert.ok(
+      (healthRes.headers.get('strict-transport-security') || '').includes('preload'),
+      'Strict-Transport-Security must include preload'
+    );
     assert.strictEqual(healthRes.headers.get('cache-control'), 'no-store');
     assert.strictEqual(healthRes.headers.get('x-powered-by'), null, 'Must not leak X-Powered-By');
     const healthJson = await healthRes.json();
@@ -467,6 +475,17 @@ async function runTests() {
       assert.ok(serverAiSrc.includes(guard), `server ai.js missing guard: ${guard}`);
       assert.ok(vercelAiSrc.includes(guard), `client/api ai/[action].js missing guard: ${guard}`);
     }
+
+    // 16. OWASP A09 Structured Redacted Security Audit Logging
+    const redacted = redactLogSecrets('Bearer eyJhbGciOiJIUzI1NiJ9.abc.def AIzaSySecretKey1234567890 {"pass":"myAppPass"}');
+    assert.strictEqual(redacted.includes('eyJhbGci'), false, 'redactLogSecrets must strip Bearer tokens');
+    assert.strictEqual(redacted.includes('AIzaSySecretKey'), false, 'redactLogSecrets must strip API keys');
+    assert.strictEqual(redacted.includes('myAppPass'), false, 'redactLogSecrets must strip JSON password fields');
+    const auditEntry = logSecurityEvent('test.audit', { detail: 'key=AIzaSySecretKey1234567890', count: 1 });
+    const parsedAudit = JSON.parse(auditEntry);
+    assert.strictEqual(parsedAudit.type, 'security_audit');
+    assert.strictEqual(parsedAudit.event, 'test.audit');
+    assert.strictEqual(parsedAudit.detail.includes('AIzaSy'), false, 'logSecurityEvent must redact secrets');
 
     console.log('✅ All stateless backend server & adversarial security tests passed.');
   } finally {

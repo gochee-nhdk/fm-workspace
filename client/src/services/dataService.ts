@@ -394,6 +394,24 @@ class DataService {
     // IMPORTANT: Log BEFORE clearing — after clear, the activity store is also wiped!
     void this.logActivity('delete', 'ALL', 'all', 'Đã xóa toàn bộ dữ liệu workspace');
     await idbClearAll();
+    // Law 91/2025/QH15 Right to Erasure: also purge secondary IndexedDB stores (OCR text cache & auto-snapshots)
+    if (typeof indexedDB !== 'undefined') {
+      const purgeSecondaryDb = (name: string) =>
+        new Promise<void>((resolve) => {
+          try {
+            const req = indexedDB.deleteDatabase(name);
+            req.onsuccess = () => resolve();
+            req.onerror = () => resolve();
+            req.onblocked = () => resolve();
+          } catch {
+            resolve();
+          }
+        });
+      await Promise.all([
+        purgeSecondaryDb('fm_live_text_cache'),
+        purgeSecondaryDb('FM_AUTO_SNAPSHOTS_DB'),
+      ]);
+    }
     // Clear note cache as well to prevent resurrection
     noteService.clearCache();
     // Mark as seeded so returning to workspace remains 100% clean (does NOT re-seed sample data)

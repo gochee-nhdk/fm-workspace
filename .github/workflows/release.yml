@@ -28,13 +28,15 @@ jobs:
       - name: Build production backend & frontend
         run: npm run build:all
 
-      - name: Package Full-Stack Release (Render Backend + Vercel Frontend)
+      - name: Generate CycloneDX SBOM & Package Full-Stack Release
         run: |
+          npm --prefix server sbom --sbom-format=cyclonedx > sbom-server.cdx.json
+          npm --prefix client sbom --sbom-format=cyclonedx > sbom-client.cdx.json
           mkdir -p release-pkg
-          cp -r server client/dist package.json render.yaml vercel.json .env.example release-pkg/
+          cp -r server client/dist package.json render.yaml vercel.json .env.example sbom-server.cdx.json sbom-client.cdx.json release-pkg/
           rm -rf release-pkg/server/node_modules
           cd release-pkg && zip -r ../FM-Workspace-Release.zip . && cd ..
-          sha256sum FM-Workspace-Release.zip > checksums.sha256
+          sha256sum FM-Workspace-Release.zip sbom-server.cdx.json sbom-client.cdx.json > checksums.sha256
 
       - name: Upload Release Assets
         uses: softprops/action-gh-release@v2
@@ -42,6 +44,8 @@ jobs:
         with:
           files: |
             FM-Workspace-Release.zip
+            sbom-server.cdx.json
+            sbom-client.cdx.json
             checksums.sha256
           draft: false
           prerelease: false
