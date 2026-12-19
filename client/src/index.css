@@ -389,42 +389,32 @@
     }
   }
 
-  ::view-transition-group(root) {
-    animation-duration: 0s !important;
-  }
-
   ::view-transition-image-pair(root) {
-    isolation: isolate !important;
+    isolation: isolate;
   }
 
   /* Disable default UA cross-fade so Web Animations API drives pure 120fps GPU clip-path iris without conflict */
   ::view-transition-old(root),
   ::view-transition-new(root) {
-    animation: none !important;
-    mix-blend-mode: normal !important;
-    display: block !important;
-    position: fixed !important;
-    inset: 0 !important;
-    width: 100vw !important;
-    height: 100vh !important;
-    backface-visibility: hidden !important;
+    animation: none;
+    mix-blend-mode: normal;
     will-change: clip-path;
   }
 
   /* Sáng -> Tối: New dark snapshot expands outward from theme button above the light snapshot */
   html[data-theme-transition="to-dark"]::view-transition-old(root) {
-    z-index: 1 !important;
+    z-index: 1;
   }
   html[data-theme-transition="to-dark"]::view-transition-new(root) {
-    z-index: 999999 !important;
+    z-index: 999999;
   }
 
   /* Tối -> Sáng: Old dark snapshot contracts back into theme button, revealing light UI underneath */
   html[data-theme-transition="to-light"]::view-transition-old(root) {
-    z-index: 999999 !important;
+    z-index: 999999;
   }
   html[data-theme-transition="to-light"]::view-transition-new(root) {
-    z-index: 1 !important;
+    z-index: 1;
   }
 
   button, input, select, textarea {
@@ -1357,15 +1347,15 @@ header .liquid-lens-circle,
   backface-visibility: hidden;
 }
 
-/* Apple Liquid Glass Image Lightbox Spring Physics (120 FPS, GPU-accelerated) */
+/* Apple Quick Look / Photos Image Lightbox & Editor Spring Physics (120 FPS, GPU-accelerated) */
 @keyframes appleLightboxStageEnter {
   0% {
     opacity: 0;
-    transform: scale3d(0.96, 0.96, 1) translate3d(0, 8px, 0);
+    transform: scale3d(0.92, 0.92, 1) translate3d(0, 14px, 0);
   }
-  65% {
+  62% {
     opacity: 1;
-    transform: scale3d(1.008, 1.008, 1) translate3d(0, -0.8px, 0);
+    transform: scale3d(1.005, 1.005, 1) translate3d(0, -1px, 0);
   }
   100% {
     opacity: 1;
@@ -1380,19 +1370,71 @@ header .liquid-lens-circle,
   }
   100% {
     opacity: 0;
-    transform: scale3d(0.97, 0.97, 1) translate3d(0, 6px, 0);
+    transform: scale3d(0.93, 0.93, 1) translate3d(0, 10px, 0);
+  }
+}
+
+@keyframes appleEditorDockEnter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale3d(0.96, 0.96, 1);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+  }
+}
+
+@keyframes appleEditorDockExit {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale3d(0.96, 0.96, 1);
+  }
+}
+
+@keyframes appleInlineTextEnter {
+  0% {
+    opacity: 0;
+    transform: scale3d(0.94, 0.94, 1);
+  }
+  100% {
+    opacity: 1;
+    transform: scale3d(1, 1, 1);
   }
 }
 
 .apple-lightbox-stage-enter {
-  animation: appleLightboxStageEnter var(--motion-duration-popover) var(--motion-ease-spring) both;
+  animation: appleLightboxStageEnter 340ms var(--motion-ease-spring) both;
   transform-origin: center center;
+  backface-visibility: hidden;
 }
 
 .apple-lightbox-stage-exit {
-  animation: appleLightboxStageExit var(--motion-duration-exit) var(--motion-ease-exit) forwards;
+  animation: appleLightboxStageExit 210ms var(--motion-ease-fluid) forwards;
   transform-origin: center center;
+  backface-visibility: hidden;
   pointer-events: none;
+}
+
+.apple-editor-dock-enter {
+  animation: appleEditorDockEnter 300ms var(--motion-ease-spring) both;
+  backface-visibility: hidden;
+}
+
+.apple-editor-dock-exit {
+  animation: appleEditorDockExit 190ms var(--motion-ease-fluid) forwards;
+  backface-visibility: hidden;
+  pointer-events: none;
+}
+
+.apple-inline-text-enter {
+  animation: appleInlineTextEnter 200ms var(--motion-ease-spring) both;
+  transform-origin: top left;
+  backface-visibility: hidden;
 }
 
 /* Apple Floating Side Inspector Spring Motion (Desktop: slide from right, Mobile: slide from bottom) */

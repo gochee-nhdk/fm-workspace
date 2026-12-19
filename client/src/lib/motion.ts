@@ -27,8 +27,8 @@ export const motionTokens = {
     sidebar:    200,  // sidebar width morph
     modal:      190,  // snappy modal sheet entrance
     spatial:    210,  // large spatial transitions (window open)
-    themeIris:  500,  // circular iris theme transition (Light -> Dark expand)
-    themeIrisClose: 460, // circular iris theme transition (Dark -> Light contract)
+    themeIris:  560,  // circular iris theme transition (Light -> Dark expand)
+    themeIrisClose: 500, // circular iris theme transition (Dark -> Light contract)
   },
   easing: {
     // Apple's signature: immediate acceleration, ultra-smooth overshooting deceleration

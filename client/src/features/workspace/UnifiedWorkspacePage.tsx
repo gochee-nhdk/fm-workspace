@@ -530,23 +530,23 @@ export const UnifiedWorkspacePage: React.FC = () => {
               variant="liquiGlass"
               size="sm"
               className="h-[38px] px-3.5 sm:px-4 rounded-full text-[13px] leading-none font-medium whitespace-nowrap shrink-0"
-              onClick={() => window.dispatchEvent(new CustomEvent('fm:open-import'))}
-              icon={<SFArrowDownDocument size={14} className="text-emerald-600 dark:text-emerald-400" />}
-              title="Nhập file Excel vào hệ thống"
-            >
-              Nhập
-            </Button>
-
-            <Button
-              variant="liquiGlass"
-              size="sm"
-              className="h-[38px] px-3.5 sm:px-4 rounded-full text-[13px] leading-none font-medium whitespace-nowrap shrink-0"
               onPointerEnter={() => void loadQuickPasteModal().catch(() => {})}
               onClick={() => setQuickPasteOpen(true)}
               icon={<SFDocumentOnClipboard size={14} className="text-amber-600 dark:text-amber-400" />}
               title="Dán nhanh nhiều dòng từ Excel, Google Sheets hoặc Zalo"
             >
               Dán nhanh
+            </Button>
+
+            <Button
+              variant="liquiGlass"
+              size="sm"
+              className="h-[38px] px-3.5 sm:px-4 rounded-full text-[13px] leading-none font-medium whitespace-nowrap shrink-0"
+              onClick={() => window.dispatchEvent(new CustomEvent('fm:open-import'))}
+              icon={<SFArrowDownDocument size={14} className="text-emerald-600 dark:text-emerald-400" />}
+              title="Nhập file Excel vào hệ thống"
+            >
+              Nhập
             </Button>
 
             <Button

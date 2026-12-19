@@ -570,7 +570,7 @@ export const QuickNoteWindow: React.FC = () => {
   const [isCapturingScreen, setIsCapturingScreen] = useState(false);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [lightboxImage, setLightboxImage] = useState<NoteImageAttachment | null>(null);
-  const lightboxPresence = useAnimatedPresence(Boolean(lightboxImage), 200);
+  const lightboxPresence = useAnimatedPresence(Boolean(lightboxImage), 220);
   const lastLightboxImageRef = useRef<NoteImageAttachment | null>(null);
   if (lightboxImage) {
     lastLightboxImageRef.current = lightboxImage;

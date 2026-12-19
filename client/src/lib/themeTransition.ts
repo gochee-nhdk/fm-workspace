@@ -54,13 +54,15 @@ export const toggleThemeWithIris = (
     return;
   }
 
-  // Determine button origin coordinates (x, y)
+  // Determine button origin coordinates (x, y) and trigger tactile spring pulse on button
   let x = window.innerWidth - 60;
   let y = 30;
+  let originEl: HTMLElement | null = null;
 
   if (event) {
     const currentTarget = (event.currentTarget || event.target) as HTMLElement | null;
     if (currentTarget && typeof currentTarget.getBoundingClientRect === 'function') {
+      originEl = currentTarget;
       const rect = currentTarget.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
         x = rect.left + rect.width / 2;
@@ -71,17 +73,34 @@ export const toggleThemeWithIris = (
       y = event.clientY;
     }
   } else {
-    // Try to find the active header theme toggle button in the DOM
-    const btn =
+    const btn = (
       document.querySelector('[data-theme-toggle]') ||
       document.querySelector('button[aria-label*="Sáng / Tối"]') ||
-      document.querySelector('button[aria-label*="Chủ đề"]');
+      document.querySelector('button[aria-label*="Chủ đề"]')
+    ) as HTMLElement | null;
     if (btn) {
+      originEl = btn;
       const rect = btn.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
         x = rect.left + rect.width / 2;
         y = rect.top + rect.height / 2;
       }
+    }
+  }
+
+  if (originEl && typeof originEl.animate === 'function') {
+    try {
+      originEl.animate(
+        [
+          { transform: 'scale(1)' },
+          { transform: 'scale(0.86)' },
+          { transform: 'scale(1.06)' },
+          { transform: 'scale(1)' },
+        ],
+        { duration: 360, easing: motionTokens.easing.spring }
+      );
+    } catch {
+      // ignore if animations unsupported
     }
   }
 
@@ -174,7 +193,7 @@ function runViewTransition(
             pseudoElement: isGoingDark
               ? '::view-transition-new(root)'
               : '::view-transition-old(root)',
-            fill: 'forwards',
+            fill: 'both',
           }
         );
 
