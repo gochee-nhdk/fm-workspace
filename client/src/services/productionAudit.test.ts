@@ -301,6 +301,28 @@ async function runTests() {
       autoBackupSrc.includes('clearTimeout(this.startupTimer)'),
     'P4.2b: autoBackupManager.destroy() must cancel startup idle/timer handles'
   );
+  assert(
+    autoBackupSrc.includes('if (!this.isDirty) return;') &&
+      autoBackupSrc.includes("if (type === 'snapshot' && !this.isDirty)"),
+    'P4.2c: autoBackupManager must skip idle periodic snapshots when workspace is not dirty'
+  );
+
+  const swSrc = fs.readFileSync(path.join(srcRoot, '..', 'public', 'sw.js'), 'utf8');
+  assert(
+    swSrc.includes('PROTECTED_SHELL_PATHS') && swSrc.includes('MAX_CACHE_ENTRIES = 100'),
+    'P4.2d: Service Worker must protect APP_SHELL_URLS from trimCache eviction and keep >=100 entry budget'
+  );
+
+  const { scrubAccountPasswordsFromPayload } = await import('./localFolderBackup.js');
+  const scrubbed = JSON.parse(
+    scrubAccountPasswordsFromPayload(
+      JSON.stringify({ accounts: [{ id: 'a1', username: 'u', password: 'secret-value' }], links: [] })
+    )
+  );
+  assert(
+    scrubbed.accounts[0].password === '' && scrubbed.accounts[0].username === 'u',
+    'P4.2e: localFolderBackup must scrub plaintext account passwords before mirroring to disk'
+  );
 
   const secStoreSrc = fs.readFileSync(path.join(srcRoot, 'stores', 'security-store.ts'), 'utf8');
   assert(

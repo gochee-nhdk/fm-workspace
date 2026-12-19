@@ -6,6 +6,7 @@ declare module 'axios' {
     suppressErrorToast?: boolean;
     showWakeupToast?: boolean;
     _retryCount?: number;
+    _usedFallbackBaseUrl?: boolean;
   }
 }
 
@@ -19,8 +20,33 @@ export const resolveApiBaseUrl = (rawUrl?: string): string => {
   return trimmed.endsWith('/api') ? trimmed : `${trimmed}/api`;
 };
 
+const isProductionHttpsOrigin = (origin?: string): boolean => {
+  if (!origin || !origin.startsWith('https://')) return false;
+  try {
+    const { hostname } = new URL(origin);
+    return hostname !== 'localhost' && hostname !== '127.0.0.1';
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Prefer same-origin `/api` (Vercel Free Serverless, <1s cold start) on HTTPS production hosts
+ * to eliminate Render Free 30–55s wake-up latency, falling back to `VITE_API_URL` only if needed.
+ */
+export const resolvePreferredApiBaseUrl = (rawUrl?: string, runtimeOrigin?: string): string => {
+  if (isProductionHttpsOrigin(runtimeOrigin)) return '/api';
+  return resolveApiBaseUrl(rawUrl);
+};
+
 export const getApiBaseUrl = (): string => {
-  return resolveApiBaseUrl(import.meta.env?.VITE_API_URL);
+  const origin = typeof window !== 'undefined' ? window.location.origin : undefined;
+  return resolvePreferredApiBaseUrl(import.meta.env?.VITE_API_URL, origin);
+};
+
+export const getFallbackApiBaseUrl = (): string | null => {
+  const configured = resolveApiBaseUrl(import.meta.env?.VITE_API_URL);
+  return configured !== '/api' ? configured : null;
 };
 
 export const api = axios.create({
@@ -115,6 +141,26 @@ api.interceptors.response.use(
       config?.headers?.['X-Suppress-Error-Toast'] ||
       config?.headers?.['x-suppress-error-toast']
     );
+
+    // Same-origin '/api' fallback: if Vercel Serverless '/api' is absent (404) or unreachable and VITE_API_URL is set, fall back once
+    if (
+      config &&
+      !config._usedFallbackBaseUrl &&
+      !config.signal?.aborted &&
+      (config.baseURL === '/api' || (!config.baseURL && api.defaults.baseURL === '/api')) &&
+      (status === 404 || !error.response)
+    ) {
+      const fallbackBase = getFallbackApiBaseUrl();
+      if (fallbackBase) {
+        const url = String(config.url || '');
+        const isSafeFallback = status === 404 || isSafeRetryableRequest(method, url, Boolean(error.response));
+        if (isSafeFallback) {
+          config._usedFallbackBaseUrl = true;
+          config.baseURL = fallbackBase;
+          return api.request(config);
+        }
+      }
+    }
 
     // Retry transient network / Render Free cold-start errors with backoff
     if (config && isNetworkOrColdStart && !config.signal?.aborted) {

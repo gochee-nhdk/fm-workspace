@@ -1,4 +1,4 @@
-import { isSafeRetryableRequest, resolveApiBaseUrl } from './api.js';
+import { isSafeRetryableRequest, resolveApiBaseUrl, resolvePreferredApiBaseUrl } from './api.js';
 
 function assert(condition: boolean, testName: string) {
   if (condition) {
@@ -98,4 +98,19 @@ assert(
   '17. POST /ai/* retries only on network/no-response errors'
 );
 
-console.log('\n=== ALL 17 API CLIENT TESTS PASSED! ===');
+// 18. Same-origin '/api' first on HTTPS production hosts (eliminates Render Free cold start)
+assert(
+  resolvePreferredApiBaseUrl('https://fm-backend.onrender.com', 'https://fm-workspace.vercel.app') === '/api',
+  '18. Production HTTPS origin prefers same-origin /api over external VITE_API_URL'
+);
+assert(
+  resolvePreferredApiBaseUrl('https://fm-backend.onrender.com', 'http://localhost:5173') ===
+    'https://fm-backend.onrender.com/api',
+  '19. Localhost origin keeps configured VITE_API_URL'
+);
+assert(
+  resolvePreferredApiBaseUrl(undefined, 'https://fm-workspace.vercel.app') === '/api',
+  '20. Undefined VITE_API_URL on HTTPS origin resolves to /api'
+);
+
+console.log('\n=== ALL 20 API CLIENT TESTS PASSED! ===');

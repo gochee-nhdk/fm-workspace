@@ -410,6 +410,7 @@ class DataService {
       await Promise.all([
         purgeSecondaryDb('fm_live_text_cache'),
         purgeSecondaryDb('FM_AUTO_SNAPSHOTS_DB'),
+        purgeSecondaryDb('FM_LOCAL_BACKUP_HANDLE_DB'),
       ]);
     }
     // Clear note cache as well to prevent resurrection

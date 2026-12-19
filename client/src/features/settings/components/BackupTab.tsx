@@ -1,4 +1,4 @@
-import React, { useState, useRef, useCallback } from 'react';
+import React, { useState, useRef, useCallback, useEffect } from 'react';
 import {
   SFInternaldrive,
   SFTrash,
@@ -15,6 +15,14 @@ import {
 import { Button } from '@/components/ui/button';
 import { dataService } from '@/services/dataService';
 import { backupService } from '@/services/backupService';
+import { persistentStorage, type StorageStatus } from '@/services/storage/persistentStorage';
+import {
+  disconnectLocalBackupFolder,
+  getLocalFolderStatus,
+  pickLocalBackupFolder,
+  syncPayloadToLocalFolder,
+  type LocalFolderBackupStatus,
+} from '@/services/localFolderBackup';
 import { ConfirmDeleteDialog } from '@/components/ui/ConfirmDeleteDialog';
 import { AppleLiquidDialog } from '@/components/ui/AppleLiquidDialog';
 import { CloseButton } from '@/components/ui/close-button';
@@ -63,12 +71,93 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
     const [showImportPassword, setShowImportPassword] = useState(false);
     const [pendingEncryptedBackup, setPendingEncryptedBackup] = useState<FMBackupFile | null>(null);
     const [showPasswordPromptModal, setShowPasswordPromptModal] = useState(false);
+    const [storageStatus, setStorageStatus] = useState<StorageStatus | null>(null);
+    const [isRequestingPersist, setIsRequestingPersist] = useState(false);
+    const [localFolderStatus, setLocalFolderStatus] = useState<LocalFolderBackupStatus | null>(null);
+    const [isSyncingFolder, setIsSyncingFolder] = useState(false);
+
+    const refreshStorageAndFolder = useCallback(async () => {
+      try {
+        const [st, folder] = await Promise.all([
+          persistentStorage.getStatus(),
+          getLocalFolderStatus(),
+        ]);
+        setStorageStatus(st);
+        setLocalFolderStatus(folder);
+      } catch (_) {}
+    }, []);
+
+    useEffect(() => {
+      void refreshStorageAndFolder();
+    }, [refreshStorageAndFolder]);
+
+    const handleRequestPersistence = async () => {
+      setIsRequestingPersist(true);
+      try {
+        const res = await persistentStorage.requestPersistence({ allowNotificationPrompt: true });
+        if (res.success) {
+          toast.success(res.message);
+        } else {
+          toast.error(res.message, { duration: 6000 });
+        }
+        await refreshStorageAndFolder();
+      } finally {
+        setIsRequestingPersist(false);
+      }
+    };
+
+    const handlePickLocalFolder = async () => {
+      setIsSyncingFolder(true);
+      try {
+        const status = await pickLocalBackupFolder();
+        setLocalFolderStatus(status);
+        const { payloadStr, itemCounts } = await backupService.generateBackupPayload({ includeAttachments: false });
+        const synced = await syncPayloadToLocalFolder(payloadStr, itemCounts, { requestPermissionIfNeeded: true });
+        await refreshStorageAndFolder();
+        if (synced) {
+          toast.success(`Đã kết nối & sao lưu vào thư mục "${status.folderName}"!`);
+        } else {
+          toast.success(`Đã kết nối thư mục "${status.folderName}".`);
+        }
+      } catch (err: any) {
+        if (err?.name !== 'AbortError') {
+          toast.error(err?.message || 'Không thể kết nối thư mục sao lưu.');
+        }
+      } finally {
+        setIsSyncingFolder(false);
+      }
+    };
+
+    const handleManualFolderSync = async () => {
+      setIsSyncingFolder(true);
+      try {
+        const { payloadStr, itemCounts } = await backupService.generateBackupPayload({ includeAttachments: false });
+        const ok = await syncPayloadToLocalFolder(payloadStr, itemCounts, { requestPermissionIfNeeded: true });
+        await refreshStorageAndFolder();
+        if (ok) {
+          toast.success('Đã đồng bộ bản sao lưu mới nhất ra thư mục máy tính!');
+        } else {
+          toast.error('Chưa cấp quyền ghi vào thư mục. Hãy bấm chọn lại thư mục.');
+        }
+      } catch (err: any) {
+        toast.error(err?.message || 'Đồng bộ ra thư mục thất bại.');
+      } finally {
+        setIsSyncingFolder(false);
+      }
+    };
+
+    const handleDisconnectLocalFolder = async () => {
+      await disconnectLocalBackupFolder();
+      await refreshStorageAndFolder();
+      toast.success('Đã ngắt kết nối thư mục sao lưu tự động.');
+    };
 
     const handleRepairIDB = async () => {
       setIsRepairing(true);
       try {
         await dataService.resetInitialized();
         await onRefreshStats();
+        await refreshStorageAndFolder();
         toast.success('IndexedDB đã được kiểm tra & kết nối lại thành công!', { id: 'idb-repair' });
       } catch {
         toast.error('Không thể tự sửa IndexedDB. Thử F5 hoặc mở tab mới.');
@@ -248,11 +337,24 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
                 Trạng thái lưu trữ (IndexedDB)
               </h3>
             </div>
-            <div className="flex items-center gap-2">
-              <div className="apple-badge-base apple-badge-success">
-                <SFCheckmarkCircleFill size={13} className="shrink-0" />
-                <span>Đã kết nối & bền vững</span>
-              </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              {storageStatus?.isPersisted ? (
+                <div className="apple-badge-base apple-badge-success">
+                  <SFCheckmarkCircleFill size={13} className="shrink-0" />
+                  <span>Đã khóa lưu trữ vĩnh viễn</span>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleRequestPersistence}
+                  disabled={isRequestingPersist}
+                  className="apple-badge-base apple-badge-warning apple-status-action disabled:opacity-50"
+                  title="Yêu cầu trình duyệt bảo vệ IndexedDB khỏi bị tự động xóa"
+                >
+                  <SFShieldFill size={12} className="shrink-0" />
+                  <span>{isRequestingPersist ? 'Đang kích hoạt...' : 'Chưa khóa lưu trữ — Bật ngay'}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleRepairIDB}
@@ -291,13 +393,99 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
               <div className="text-[22px] font-semibold tracking-tight text-[#0071e3] dark:text-[#2997ff]">
                 {formatBytes(storageBytes)}
               </div>
-              <div className="text-[11.5px] text-[#86868b] dark:text-[#a1a1a6] font-medium mt-0.5">Dung lượng dùng</div>
+              <div className="text-[11.5px] text-[#86868b] dark:text-[#a1a1a6] font-medium mt-0.5">
+                {storageStatus?.quotaBytes
+                  ? `Đã dùng ${storageStatus.usagePercent ?? 0}% / ${formatBytes(storageStatus.quotaBytes)}`
+                  : 'Dung lượng dùng'}
+              </div>
             </div>
           </div>
+
+          {storageStatus?.usagePercent !== undefined && storageStatus.usagePercent >= 80 && (
+            <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 text-[12.5px] text-amber-700 dark:text-amber-300">
+              ⚠️ Bộ nhớ trình duyệt đã dùng {storageStatus.usagePercent}%. Hãy xuất file .fmbackup hoặc dọn bớt tệp đính kèm cũ.
+            </div>
+          )}
 
           <p className="text-[13px] text-[#86868b] dark:text-[#a1a1a6] leading-relaxed">
             Tất cả dữ liệu được lưu trực tiếp trong IndexedDB của trình duyệt trên thiết bị của bạn. Dữ liệu không bị mất khi bạn bấm F5, refresh trình duyệt hoặc đóng mở lại website.
           </p>
+        </div>
+
+        <div className="glass-material rounded-[22px] p-6 shadow-xs space-y-4">
+          <div className="flex items-center justify-between pb-3 border-b border-[#e0e0e0] dark:border-white/10 flex-wrap gap-2">
+            <div className="flex items-center gap-2">
+              <SFInternaldrive size={18} className="text-[#0071e3] dark:text-[#2997ff]" />
+              <h3 className="text-[15px] font-semibold text-[#1d1d1f] dark:text-white">
+                Đồng bộ tự động ra thư mục máy tính (0đ)
+              </h3>
+            </div>
+            {localFolderStatus?.connected ? (
+              <div className="apple-badge-base apple-badge-success">
+                <SFCheckmarkCircleFill size={12} className="shrink-0" />
+                <span>{localFolderStatus.folderName}</span>
+              </div>
+            ) : (
+              <div className="apple-badge-base apple-badge-info">
+                <span>{localFolderStatus?.supported ? 'Chưa kết nối' : 'Cần Chrome/Edge Desktop'}</span>
+              </div>
+            )}
+          </div>
+
+          <p className="text-[13px] text-[#86868b] dark:text-[#a1a1a6] leading-relaxed">
+            Tự động ghi bản sao <code className="text-[12px] px-1.5 py-0.5 rounded-md bg-black/[0.06] dark:bg-white/10 font-mono">FM_Workspace_AutoBackup_Latest.fmbackup</code> mỗi khi dữ liệu thay đổi. Chọn thư mục <strong>Google Drive</strong> hoặc <strong>OneDrive</strong> trên máy để có sao lưu 3-2-1 miễn phí — an toàn tuyệt đối kể cả khi xóa trắng trình duyệt. <em>(Vì bảo mật, bản tự động không ghi mật khẩu tài khoản thô ra đĩa.)</em>
+          </p>
+
+          {localFolderStatus?.lastSyncedAt && (
+            <div className="text-[12px] text-[#86868b] dark:text-[#a1a1a6]">
+              Lần đồng bộ gần nhất:{' '}
+              <strong className="text-[#1d1d1f] dark:text-white">
+                {new Date(localFolderStatus.lastSyncedAt).toLocaleString('vi-VN')}
+              </strong>
+            </div>
+          )}
+
+          {localFolderStatus?.lastError && (
+            <div className="text-[12px] text-rose-600 dark:text-rose-400">
+              ⚠️ {localFolderStatus.lastError}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Button
+              type="button"
+              onClick={handlePickLocalFolder}
+              disabled={!localFolderStatus?.supported || isSyncingFolder}
+              className="rounded-full"
+            >
+              <SFArrowDownDocument size={14} className="mr-1.5" />
+              {localFolderStatus?.connected ? 'Đổi thư mục sao lưu' : 'Chọn thư mục sao lưu'}
+            </Button>
+            {localFolderStatus?.connected && (
+              <>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={handleManualFolderSync}
+                  disabled={isSyncingFolder}
+                  className="rounded-full"
+                >
+                  <SFArrowClockwise size={14} className={isSyncingFolder ? 'mr-1.5 animate-spin' : 'mr-1.5'} />
+                  {isSyncingFolder ? 'Đang đồng bộ...' : 'Đồng bộ ngay'}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={handleDisconnectLocalFolder}
+                  disabled={isSyncingFolder}
+                  className="rounded-full text-rose-600 dark:text-rose-400"
+                >
+                  <SFTrash size={14} className="mr-1.5" />
+                  Ngắt kết nối
+                </Button>
+              </>
+            )}
+          </div>
         </div>
 
         <div className="glass-material rounded-[22px] p-6 shadow-xs space-y-4">

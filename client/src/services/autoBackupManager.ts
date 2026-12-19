@@ -8,6 +8,7 @@
 
 import { persistentStorage } from './storage/persistentStorage';
 import { sealSecret, unsealSecret, isVaultUnlocked } from './localSecretVault';
+import { syncPayloadToLocalFolder } from './localFolderBackup';
 
 // ──────────────────────────────────────────────
 // Dedicated IndexedDB for real workspace snapshots (capped to last N)
@@ -134,6 +135,7 @@ class AutoBackupManager {
   private intervalTimer: ReturnType<typeof setInterval> | null = null;
   private isSyncing = false;
   private pendingResync = false;
+  private isDirty = true;
   private initialized = false;
   private lastBackupTime: Date | null = null;
   private lastSnapshotAt = 0;
@@ -186,8 +188,10 @@ class AutoBackupManager {
       }, 10000);
     }
 
-    // 3. Periodic snapshot every 3 minutes (continuous background heartbeat)
+    // 3. Periodic snapshot every 3 minutes — skip when idle/unchanged or tab is hidden to save CPU/IO
     this.intervalTimer = setInterval(() => {
+      if (!this.isDirty) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       this.triggerSync('snapshot').catch(() => {});
     }, 3 * 60 * 1000);
 
@@ -269,6 +273,7 @@ class AutoBackupManager {
    * Lowered to 2,000ms for rapid persistence while avoiding request flood.
    */
   scheduleSync(delayMs = 2000): void {
+    this.isDirty = true;
     if (this.isSyncing) {
       this.pendingResync = true;
     }
@@ -287,6 +292,9 @@ class AutoBackupManager {
    * Execute local-first emergency snapshot metadata persistence (no server account required)
    */
   async triggerSync(type: 'auto' | 'manual' | 'snapshot' = 'auto'): Promise<boolean> {
+    if (type === 'snapshot' && !this.isDirty) {
+      return false;
+    }
     if (this.isSyncing) {
       this.pendingResync = true;
       return false;
@@ -324,6 +332,10 @@ class AutoBackupManager {
               counts: itemCounts,
               payload: payloadStr,
             });
+            // Best-effort mirror to user-selected local folder (scrubbed, zero plaintext passwords)
+            await syncPayloadToLocalFolder(payloadStr, itemCounts).catch(() => {});
+          } else if (type === 'manual') {
+            await syncPayloadToLocalFolder(payloadStr, itemCounts, { requestPermissionIfNeeded: true }).catch(() => {});
           }
           this.lastSnapshotAt = now.getTime();
         } catch (snapErr) {
@@ -338,6 +350,7 @@ class AutoBackupManager {
         );
       } catch (_) {}
       this.lastBackupTime = now;
+      this.isDirty = false;
       return true;
     } catch (err) {
       console.warn('[AutoBackup] Local snapshot check failed:', err);

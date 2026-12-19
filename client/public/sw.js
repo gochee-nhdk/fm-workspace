@@ -1,6 +1,6 @@
 const BUILD_ID = '__BUILD_ID__';
 const CACHE_NAME = 'fm-workspace-shell-' + BUILD_ID;
-const MAX_CACHE_ENTRIES = 60;
+const MAX_CACHE_ENTRIES = 100;
 const APP_SHELL_URLS = [
   '/',
   '/index.html',
@@ -13,10 +13,11 @@ const APP_SHELL_URLS = [
   '/logo.png',
   '/theme-init.js',
 ];
+const PROTECTED_SHELL_PATHS = new Set(APP_SHELL_URLS);
 
 function isCacheableStaticPath(pathname) {
   return (
-    APP_SHELL_URLS.includes(pathname) ||
+    PROTECTED_SHELL_PATHS.has(pathname) ||
     pathname.startsWith('/assets/') ||
     pathname.startsWith('/fonts/') ||
     pathname.startsWith('/icons/') ||
@@ -29,9 +30,17 @@ async function trimCache(cacheName, maxEntries) {
     const cache = await caches.open(cacheName);
     const keys = await cache.keys();
     if (keys.length <= maxEntries) return;
+    // Never evict core App Shell assets so offline launch always succeeds
+    const evictable = keys.filter((req) => {
+      try {
+        return !PROTECTED_SHELL_PATHS.has(new URL(req.url).pathname);
+      } catch (_) {
+        return true;
+      }
+    });
     const excess = keys.length - maxEntries;
-    for (let i = 0; i < excess; i++) {
-      await cache.delete(keys[i]);
+    for (let i = 0; i < Math.min(excess, evictable.length); i++) {
+      await cache.delete(evictable[i]);
     }
   } catch (_) {}
 }
