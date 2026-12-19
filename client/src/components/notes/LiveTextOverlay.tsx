@@ -838,7 +838,7 @@ export const LiveTextOverlay: React.FC<LiveTextOverlayProps> = ({
                 e.stopPropagation();
               }}
               onClick={handleCopySelectionPill}
-              className="apple-popover-tc flex items-center gap-1.5 px-3 py-1.5 bg-[#16161b]/95 hover:bg-[#1f1f26] backdrop-blur-2xl border border-white/15 rounded-full shadow-2xl text-white text-[12px] font-medium tracking-[-0.01em] active:scale-95 transition-[transform,background-color] duration-150 cursor-pointer whitespace-nowrap"
+              className="apple-popover-tc flex items-center gap-1.5 px-3 py-1.5 bg-[#16161b]/95 hover:bg-[#1f1f26] backdrop-blur-md border border-white/15 rounded-full shadow-2xl text-white text-[12px] font-medium tracking-[-0.01em] active:scale-95 transition-[transform,background-color] duration-150 cursor-pointer whitespace-nowrap"
             >
               <SFSquareOnSquare size={12.5} className="text-[#60A5FA] shrink-0" />
               <span>Sao chép</span>

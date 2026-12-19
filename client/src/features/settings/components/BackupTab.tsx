@@ -694,7 +694,7 @@ export const BackupTab: React.FC<BackupTabProps> = React.memo(
           zIndex={10020}
           title="Mở khóa tệp sao lưu"
           overlayClassName="p-3 sm:p-4"
-          contentClassName="relative w-full max-w-[420px] p-5 sm:p-6 rounded-[24px] bg-white/96 dark:bg-[#1c1c24]/96 backdrop-blur-2xl border border-black/10 dark:border-white/15 shadow-[0_24px_80px_rgba(0,0,0,0.25),inset_0_1.5px_1px_rgba(255,255,255,0.95)] dark:shadow-[0_28px_84px_rgba(0,0,0,0.65),inset_0_1.5px_1px_rgba(255,255,255,0.12)] space-y-4"
+          contentClassName="relative w-full max-w-[420px] p-5 sm:p-6 rounded-[24px] bg-white/96 dark:bg-[#1c1c24]/96 backdrop-blur-md border border-black/10 dark:border-white/15 shadow-[0_24px_80px_rgba(0,0,0,0.25),inset_0_1.5px_1px_rgba(255,255,255,0.95)] dark:shadow-[0_28px_84px_rgba(0,0,0,0.65),inset_0_1.5px_1px_rgba(255,255,255,0.12)] space-y-4"
         >
           <CloseButton
             onClick={() => {

@@ -30,7 +30,7 @@ export const NoteTemplatesModal: React.FC<NoteTemplatesModalProps> = React.memo(
         zIndex={10008}
         title={draft.id ? 'Chỉnh sửa mẫu' : 'Lưu mẫu tùy chỉnh'}
         overlayClassName="p-4"
-        contentClassName="w-full max-w-[448px] flex flex-col bg-white/95 dark:bg-[#1c1c24]/95 backdrop-blur-2xl rounded-[26px] border border-white/60 dark:border-white/12 shadow-[0_24px_60px_rgba(0,0,0,0.18),0_2px_8px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.8)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.7),inset_0_1px_0_rgba(255,255,255,0.1)] overflow-hidden text-left"
+        contentClassName="w-full max-w-[448px] flex flex-col bg-white/95 dark:bg-[#1c1c24]/95 backdrop-blur-md rounded-[26px] border border-white/60 dark:border-white/12 shadow-[0_24px_60px_rgba(0,0,0,0.18),0_2px_8px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.8)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.7),inset_0_1px_0_rgba(255,255,255,0.1)] overflow-hidden text-left"
       >
         <div className="px-5 py-4 border-b border-black/[0.06] dark:border-white/10 flex items-center justify-between gap-3 bg-black/[0.01] dark:bg-white/[0.02]">
           <div className="flex items-center gap-3 min-w-0">

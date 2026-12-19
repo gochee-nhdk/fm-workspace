@@ -351,7 +351,7 @@ export const QuickPasteModal: React.FC<QuickPasteModalProps> = ({
       closeOnEsc={!submitting}
       closeOnBackdropClick={!submitting}
       containerClassName="w-full max-w-2xl"
-      contentClassName="w-full max-h-[90dvh] flex flex-col bg-white/95 dark:bg-[#1c1c24]/96 backdrop-blur-2xl rounded-[24px] border border-white/60 dark:border-white/12 shadow-[0_28px_80px_rgba(0,0,0,0.28)] overflow-hidden"
+      contentClassName="w-full max-h-[90dvh] flex flex-col bg-white/95 dark:bg-[#1c1c24]/96 backdrop-blur-md rounded-[24px] border border-white/60 dark:border-white/12 shadow-[0_28px_80px_rgba(0,0,0,0.28)] overflow-hidden"
     >
       {/* Header */}
       <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-black/[0.06] dark:border-white/10">

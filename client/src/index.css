@@ -522,9 +522,9 @@
 
 /* 1. Authentic Liquid Glass 3D Lens Pill (Floating toolbar & Spotlight capsule) */
 .liquid-lens-pill {
-  background: rgba(255, 255, 255, 0.62);
-  backdrop-filter: blur(16px) saturate(180%);
-  -webkit-backdrop-filter: blur(16px) saturate(180%);
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(10px) saturate(140%);
+  -webkit-backdrop-filter: blur(10px) saturate(140%);
   border-radius: 9999px;
   border: 1px solid rgba(255, 255, 255, 0.68);
   box-shadow: 
@@ -547,9 +547,9 @@
 }
 
 .dark .liquid-lens-pill {
-  background: rgba(30, 30, 38, 0.65);
-  backdrop-filter: blur(18px) saturate(185%);
-  -webkit-backdrop-filter: blur(18px) saturate(185%);
+  background: rgba(30, 30, 38, 0.74);
+  backdrop-filter: blur(10px) saturate(140%);
+  -webkit-backdrop-filter: blur(10px) saturate(140%);
   border: 1px solid rgba(255, 255, 255, 0.18);
   box-shadow: 
     inset 0 1.5px 1px 0 rgba(255, 255, 255, 0.45),
@@ -562,9 +562,9 @@
 
 /* 2. Authentic Liquid Glass 3D Circular Button (Floating action button) */
 .liquid-lens-circle {
-  background: rgba(255, 255, 255, 0.66);
-  backdrop-filter: blur(16px) saturate(180%);
-  -webkit-backdrop-filter: blur(16px) saturate(180%);
+  background: rgba(255, 255, 255, 0.74);
+  backdrop-filter: blur(10px) saturate(140%);
+  -webkit-backdrop-filter: blur(10px) saturate(140%);
   border-radius: 9999px;
   border: 1px solid rgba(255, 255, 255, 0.72);
   box-shadow: 
@@ -632,23 +632,32 @@
 }
 
 /* 3. visionOS Frosted Floating Sidebar Panel (Low-GPU optimized translucency) */
+/* Avoid double-pass nested GPU backdrop-filter inside already-blurred header & sidebar */
+header .liquid-lens-pill,
+header .liquid-lens-circle,
+.vision-glass-sidebar .liquid-lens-pill,
+.vision-glass-sidebar .liquid-lens-circle {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
 .vision-glass-sidebar {
-  background: rgba(255, 255, 255, 0.58);
-  backdrop-filter: blur(18px) saturate(180%);
-  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(12px) saturate(140%);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
   border-right: 1px solid rgba(255, 255, 255, 0.65);
   box-shadow: 
     inset -1px 0 1px 0 rgba(255, 255, 255, 0.75),
     inset 1px 0 1px 0 rgba(255, 255, 255, 0.5),
-    4px 0 32px -4px rgba(0, 0, 0, 0.03);
+    4px 0 24px -4px rgba(0, 0, 0, 0.03);
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
 }
 
 .dark .vision-glass-sidebar {
-  background: rgba(18, 18, 24, 0.62);
-  backdrop-filter: blur(20px) saturate(185%);
-  -webkit-backdrop-filter: blur(20px) saturate(185%);
+  background: rgba(18, 18, 24, 0.76);
+  backdrop-filter: blur(12px) saturate(140%);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
   border-right: 1px solid rgba(255, 255, 255, 0.10);
   box-shadow: 
     inset -1px 0 1px 0 rgba(255, 255, 255, 0.15),
@@ -658,15 +667,15 @@
 /* 4. Enhanced Glass Material & Panels (GPU-lightweight Liquid Glass) */
 .liquid-glass,
 .glass-material {
-  background: rgba(255, 255, 255, 0.66);
-  backdrop-filter: blur(16px) saturate(175%);
-  -webkit-backdrop-filter: blur(16px) saturate(175%);
+  background: rgba(255, 255, 255, 0.76);
+  backdrop-filter: blur(12px) saturate(140%);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
   border: 1px solid rgba(255, 255, 255, 0.75);
   box-shadow: 
     inset 0 1.5px 1px 0 rgba(255, 255, 255, 0.92),
     inset 0 0 18px 0 rgba(255, 255, 255, 0.22),
     inset 0 -1.5px 1px 0 rgba(0, 0, 0, 0.04),
-    0 12px 36px -8px rgba(0, 0, 0, 0.06),
+    0 12px 30px -8px rgba(0, 0, 0, 0.06),
     0 2px 8px -1px rgba(0, 0, 0, 0.02);
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -674,9 +683,9 @@
 
 .dark .liquid-glass,
 .dark .glass-material {
-  background: rgba(22, 22, 28, 0.68);
-  backdrop-filter: blur(18px) saturate(180%);
-  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  background: rgba(22, 22, 28, 0.78);
+  backdrop-filter: blur(12px) saturate(140%);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
   border: 1px solid rgba(255, 255, 255, 0.14);
   box-shadow: 
     inset 0 1.5px 1px 0 rgba(255, 255, 255, 0.28),
@@ -1039,25 +1048,21 @@
 .apple-popover-tr {
   transform-origin: top right;
   animation: applePopoverOpenTR var(--motion-duration-hover) var(--motion-ease-spring) both;
-  will-change: transform, opacity;
 }
 
 .apple-popover-tl {
   transform-origin: top left;
   animation: applePopoverOpenTL var(--motion-duration-hover) var(--motion-ease-spring) both;
-  will-change: transform, opacity;
 }
 
 .apple-popover-br {
   transform-origin: bottom right;
   animation: applePopoverOpenBR var(--motion-duration-hover) var(--motion-ease-spring) both;
-  will-change: transform, opacity;
 }
 
 .apple-popover-bl {
   transform-origin: bottom left;
   animation: applePopoverOpenBL var(--motion-duration-hover) var(--motion-ease-spring) both;
-  will-change: transform, opacity;
 }
 
 /* Apple Popover Liquid Glass Physics Exits (Closing Animations — 120 FPS GPU-only) */
@@ -1108,28 +1113,24 @@
 .apple-popover-close-tr {
   transform-origin: top right;
   animation: applePopoverCloseTR var(--motion-duration-hover) var(--motion-ease-exit) both;
-  will-change: transform, opacity;
   pointer-events: none;
 }
 
 .apple-popover-close-tl {
   transform-origin: top left;
   animation: applePopoverCloseTL var(--motion-duration-hover) var(--motion-ease-exit) both;
-  will-change: transform, opacity;
   pointer-events: none;
 }
 
 .apple-popover-close-br {
   transform-origin: bottom right;
   animation: applePopoverCloseBR var(--motion-duration-hover) var(--motion-ease-exit) both;
-  will-change: transform, opacity;
   pointer-events: none;
 }
 
 .apple-popover-close-bl {
   transform-origin: bottom left;
   animation: applePopoverCloseBL var(--motion-duration-hover) var(--motion-ease-exit) both;
-  will-change: transform, opacity;
   pointer-events: none;
 }
 
@@ -1163,13 +1164,11 @@
 .apple-picker-open {
   transform-origin: top center;
   animation: applePickerEnter var(--motion-duration-hover) var(--motion-ease-spring) both;
-  will-change: transform, opacity;
 }
 
 .apple-picker-close {
   transform-origin: top center;
   animation: applePickerExit var(--motion-duration-hover) var(--motion-ease-exit) both;
-  will-change: transform, opacity;
   pointer-events: none;
 }
 
@@ -1198,13 +1197,11 @@
 .apple-picker-open-up {
   transform-origin: bottom center;
   animation: applePickerEnterUp var(--motion-duration-hover) var(--motion-ease-spring) both;
-  will-change: transform, opacity;
 }
 
 .apple-picker-close-up {
   transform-origin: bottom center;
   animation: applePickerExitUp var(--motion-duration-hover) var(--motion-ease-exit) both;
-  will-change: transform, opacity;
   pointer-events: none;
 }
 
@@ -1238,7 +1235,6 @@
 .apple-modal-enter,
 .liquid-droplet-enter {
   animation: appleModalOpen var(--motion-duration-modal) var(--motion-ease-spring) forwards;
-  will-change: transform, opacity;
   transform: translateZ(0);
   backface-visibility: hidden;
 }
@@ -1246,20 +1242,17 @@
 .apple-modal-exit,
 .liquid-droplet-exit {
   animation: appleModalClose var(--motion-duration-exit) var(--motion-ease-exit) forwards;
-  will-change: transform, opacity;
   transform: translateZ(0);
   backface-visibility: hidden;
 }
 
 .liquid-backdrop-enter {
   animation: liquidBackdropFadeIn var(--motion-duration-popover) var(--motion-ease-spring) forwards;
-  will-change: opacity;
   transform: translateZ(0);
 }
 
 .liquid-backdrop-exit {
   animation: liquidBackdropFadeOut var(--motion-duration-exit) var(--motion-ease-exit) forwards;
-  will-change: opacity;
   transform: translateZ(0);
 }
 
@@ -1284,13 +1277,11 @@
 
 .apple-bottom-sheet-enter {
   animation: appleBottomSheetSlideIn var(--motion-duration-modal) var(--motion-ease-spring) forwards;
-  will-change: transform;
   transform: translateZ(0);
 }
 
 .apple-bottom-sheet-exit {
   animation: appleBottomSheetSlideOut var(--motion-duration-exit) var(--motion-ease-exit) forwards;
-  will-change: transform;
   transform: translateZ(0);
 }
 
@@ -1298,13 +1289,11 @@
 @media (max-width: 639px) {
   .apple-drawer-surface-enter {
     animation: appleBottomSheetSlideIn var(--motion-duration-modal) var(--motion-ease-spring) forwards;
-    will-change: transform;
     transform: translateZ(0);
     backface-visibility: hidden;
   }
   .apple-drawer-surface-exit {
     animation: appleBottomSheetSlideOut var(--motion-duration-exit) var(--motion-ease-exit) forwards;
-    will-change: transform;
     transform: translateZ(0);
     backface-visibility: hidden;
   }
@@ -1313,13 +1302,11 @@
 @media (min-width: 640px) {
   .apple-drawer-surface-enter {
     animation: appleModalOpen var(--motion-duration-modal) var(--motion-ease-spring) forwards;
-    will-change: transform, opacity;
     transform: translateZ(0);
     backface-visibility: hidden;
   }
   .apple-drawer-surface-exit {
     animation: appleModalClose var(--motion-duration-exit) var(--motion-ease-exit) forwards;
-    will-change: transform, opacity;
     transform: translateZ(0);
     backface-visibility: hidden;
   }
@@ -1346,14 +1333,12 @@
 
 .apple-drawer-enter {
   animation: appleDrawerSlideIn var(--motion-duration-sidebar) var(--motion-ease-spring) forwards;
-  will-change: transform;
   transform: translateZ(0);
   backface-visibility: hidden;
 }
 
 .apple-drawer-exit {
   animation: appleDrawerSlideOut var(--motion-duration-exit) var(--motion-ease-exit) forwards;
-  will-change: transform;
   transform: translateZ(0);
   backface-visibility: hidden;
 }
@@ -1387,13 +1372,11 @@
 
 .apple-lightbox-stage-enter {
   animation: appleLightboxStageEnter var(--motion-duration-popover) var(--motion-ease-spring) both;
-  will-change: transform, opacity;
   transform-origin: center center;
 }
 
 .apple-lightbox-stage-exit {
   animation: appleLightboxStageExit var(--motion-duration-exit) var(--motion-ease-exit) forwards;
-  will-change: transform, opacity;
   transform-origin: center center;
   pointer-events: none;
 }
@@ -1445,13 +1428,11 @@
 
 .apple-inspector-enter {
   animation: appleInspectorEnterMobile var(--motion-duration-modal) var(--motion-ease-spring) both;
-  will-change: transform, opacity;
   backface-visibility: hidden;
 }
 
 .apple-inspector-exit {
   animation: appleInspectorExitMobile var(--motion-duration-exit) var(--motion-ease-exit) forwards;
-  will-change: transform, opacity;
   backface-visibility: hidden;
   pointer-events: none;
 }
@@ -1564,9 +1545,9 @@ tbody td {
   max-width: min(92vw, 460px);
   flex-shrink: 0;
   margin: 0 auto;
-  background: rgba(255, 255, 255, 0.92);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(12px) saturate(140%);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
   border: 1px solid rgba(255, 255, 255, 0.9);
   box-shadow: 
     /* Specular highlights */
@@ -1614,9 +1595,9 @@ tbody td {
 }
 
 .dark .liquid-glass-macos27-toast {
-  background: rgba(28, 28, 34, 0.90);
-  backdrop-filter: blur(20px) saturate(185%);
-  -webkit-backdrop-filter: blur(20px) saturate(185%);
+  background: rgba(28, 28, 34, 0.92);
+  backdrop-filter: blur(12px) saturate(140%);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
   border: 1px solid rgba(255, 255, 255, 0.2);
   box-shadow: 
     inset 0 1.5px 1px 0 rgba(255, 255, 255, 0.35),
@@ -1903,10 +1884,8 @@ tbody td {
   top: -1rem;
   z-index: 30;
   background-color: rgba(248, 249, 252, 0.985);
-  backdrop-filter: blur(24px) saturate(180%);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
   border-bottom: 1px solid rgba(0, 0, 0, 0.08);
-  box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.06);
+  box-shadow: 0 8px 24px -10px rgba(0, 0, 0, 0.06);
 }
 
 @media (min-width: 640px) {
@@ -1923,10 +1902,8 @@ tbody td {
 
 .dark .sticky-liquid-header {
   background-color: rgba(18, 18, 22, 0.985);
-  backdrop-filter: blur(24px) saturate(185%);
-  -webkit-backdrop-filter: blur(24px) saturate(185%);
   border-bottom: 1px solid rgba(255, 255, 255, 0.10);
-  box-shadow: 0 14px 40px -10px rgba(0, 0, 0, 0.85);
+  box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.8);
 }
 
 /* Quick Notes Typography: Headings must render with uniform font weight regardless of internal <b> or <strong> tags */
@@ -2213,7 +2190,6 @@ tbody td {
 
 .apple-shake {
   animation: appleShake 0.45s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
-  will-change: transform;
 }
 
 
@@ -2318,12 +2294,10 @@ tbody td {
 
 .apple-toast-enter {
   animation: appleToastSpringEnter 380ms cubic-bezier(0.22, 1, 0.36, 1) both !important;
-  will-change: transform, opacity;
 }
 
 .apple-toast-exit {
   animation: appleToastSpringExit 220ms cubic-bezier(0.4, 0, 1, 1) forwards !important;
-  will-change: transform, opacity;
 }
 
 /* ==========================================================================
@@ -2349,7 +2323,6 @@ tbody td {
 
 .apple-floating-toolbar-enter {
   animation: appleFloatingToolbarEnter var(--motion-duration-sidebar) var(--motion-ease-spring) both;
-  will-change: transform, opacity;
 }
 
 /* ==========================================================================
@@ -2366,7 +2339,6 @@ tbody td {
   -webkit-backdrop-filter: none;
   animation: appleAiHighlightBreathe 2.2s ease-in-out infinite;
   transform: translate3d(0, 0, 0);
-  will-change: opacity;
 }
 
 .dark .apple-ai-scan-pill {
@@ -2413,7 +2385,6 @@ tbody td {
   opacity: 0.9;
   animation: appleAiShimmerSweep 1.65s cubic-bezier(0.4, 0, 0.2, 1) infinite;
   pointer-events: none;
-  will-change: transform;
   transform: translate3d(-100%, 0, 0);
 }
 

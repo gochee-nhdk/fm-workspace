@@ -224,7 +224,7 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
 
     if (loadError && !loading) {
       return (
-        <div className="relative rounded-[22px] border border-white/60 dark:border-white/10 bg-white/80 dark:bg-[#141418]/80 backdrop-blur-lg overflow-hidden shadow-[0_8px_30px_rgba(0,0,0,0.04)] dark:shadow-[0_8px_30px_rgba(0,0,0,0.4)] p-8">
+        <div className="relative rounded-[22px] border border-white/70 dark:border-white/10 bg-white/95 dark:bg-[#141418]/95 overflow-hidden shadow-[0_8px_28px_rgba(0,0,0,0.04)] dark:shadow-[0_8px_28px_rgba(0,0,0,0.4)] p-8">
           <EmptyState
             icon={<SFShieldFill size={22} />}
             title="Không thể tải dữ liệu"
@@ -237,7 +237,7 @@ export const WorkspaceTables: React.FC<WorkspaceTablesProps> = React.memo(
     }
 
     return (
-      <div className="relative rounded-[22px] border border-white/60 dark:border-white/10 bg-white/80 dark:bg-[#141418]/80 backdrop-blur-lg overflow-hidden shadow-[0_8px_30px_rgba(0,0,0,0.04)] dark:shadow-[0_8px_30px_rgba(0,0,0,0.4)]">
+      <div className="relative rounded-[22px] border border-white/70 dark:border-white/10 bg-white/95 dark:bg-[#141418]/95 overflow-hidden shadow-[0_8px_28px_rgba(0,0,0,0.04)] dark:shadow-[0_8px_28px_rgba(0,0,0,0.4)]">
         <div className="absolute top-0 inset-x-0 h-px bg-gradient-to-r from-transparent via-white/80 dark:via-white/20 to-transparent pointer-events-none z-30" />
 
         <div className="relative">

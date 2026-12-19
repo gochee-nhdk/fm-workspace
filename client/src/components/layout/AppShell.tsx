@@ -64,6 +64,8 @@ export const AppShell: React.FC = () => {
   const [hasOpenedCommandPalette, setHasOpenedCommandPalette] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [hasOpenedImportModal, setHasOpenedImportModal] = useState(false);
+  const isNoteOpen = useNoteStore((state) => state.isOpen);
+  const [hasOpenedQuickNote, setHasOpenedQuickNote] = useState(false);
 
   useEffect(() => {
     if (commandPaletteOpen && !hasOpenedCommandPalette) {
@@ -76,6 +78,12 @@ export const AppShell: React.FC = () => {
       setHasOpenedImportModal(true);
     }
   }, [importModalOpen, hasOpenedImportModal]);
+
+  useEffect(() => {
+    if (isNoteOpen && !hasOpenedQuickNote) {
+      setHasOpenedQuickNote(true);
+    }
+  }, [isNoteOpen, hasOpenedQuickNote]);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem('fm_sidebar_collapsed');
@@ -384,8 +392,8 @@ export const AppShell: React.FC = () => {
           className={cn(
             "min-h-[calc(3.75rem+env(safe-area-inset-top,0px))] pt-[env(safe-area-inset-top,0px)] shrink-0 px-3 sm:px-6 border-b flex items-center justify-between z-20 transition-[background-color,border-color,box-shadow] duration-200 ease-out",
             isScrolled
-              ? "bg-white/88 dark:bg-[#16161c]/88 backdrop-blur-xl border-black/[0.08] dark:border-white/10 shadow-[0_4px_20px_-2px_rgba(0,0,0,0.06),inset_0_-0.5px_0_rgba(255,255,255,0.1)] dark:shadow-[0_4px_20px_-2px_rgba(0,0,0,0.35),inset_0_-0.5px_0_rgba(255,255,255,0.05)]"
-              : "bg-white/65 dark:bg-[#16161c]/65 backdrop-blur-lg border-black/[0.04] dark:border-white/[0.06]"
+              ? "bg-white/92 dark:bg-[#16161c]/92 backdrop-blur-md border-black/[0.08] dark:border-white/10 shadow-[0_4px_16px_-2px_rgba(0,0,0,0.06),inset_0_-0.5px_0_rgba(255,255,255,0.1)] dark:shadow-[0_4px_16px_-2px_rgba(0,0,0,0.35),inset_0_-0.5px_0_rgba(255,255,255,0.05)]"
+              : "bg-white/75 dark:bg-[#16161c]/75 backdrop-blur-md border-black/[0.04] dark:border-white/[0.06]"
           )}
         >
           <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
@@ -642,12 +650,14 @@ export const AppShell: React.FC = () => {
         </React.Suspense>
       )}
 
-      {/* Quick Note Floating Capsule & Interactive Window (120fps Lazy-loaded) */}
-      <ErrorBoundary compact fallbackTitle="Cửa sổ Ghi chú nhanh gặp sự cố">
-        <React.Suspense fallback={null}>
-          <QuickNoteWindow />
-        </React.Suspense>
-      </ErrorBoundary>
+      {/* Quick Note Floating Capsule & Interactive Window (True on-demand lazy mount) */}
+      {hasOpenedQuickNote && (
+        <ErrorBoundary compact fallbackTitle="Cửa sổ Ghi chú nhanh gặp sự cố">
+          <React.Suspense fallback={null}>
+            <QuickNoteWindow />
+          </React.Suspense>
+        </ErrorBoundary>
+      )}
       <QuickNoteFloatingButton />
 
       {/* Local Privacy Screen Shield */}

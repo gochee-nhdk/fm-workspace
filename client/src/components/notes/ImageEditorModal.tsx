@@ -2592,7 +2592,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
         {activeTool !== 'crop' && imgLoaded && (
           <div
             onMouseDown={(e) => e.stopPropagation()}
-            className="absolute right-4 bottom-3 z-30 flex items-center gap-1 h-8 px-1.5 rounded-full bg-[#18181e]/82 backdrop-blur-2xl border border-white/16 shadow-[0_10px_30px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(255,255,255,0.16)] text-white select-none"
+            className="absolute right-4 bottom-3 z-30 flex items-center gap-1 h-8 px-1.5 rounded-full bg-[#18181e]/82 backdrop-blur-md border border-white/16 shadow-[0_10px_30px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(255,255,255,0.16)] text-white select-none"
           >
             <button
               type="button"
@@ -2650,7 +2650,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
         }}
         className="min-h-[72px] sm:min-h-[84px] flex flex-col items-center justify-center px-3 sm:px-4 pb-[calc(env(safe-area-inset-bottom,0px)+0.75rem)] pt-1 shrink-0 relative z-40"
       >
-        <div className="flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-full bg-[#16161a]/75 dark:bg-white/[0.08] backdrop-blur-3xl border border-white/15 shadow-[0_20px_60px_rgba(0,0,0,0.65),inset_0_1px_0.5px_rgba(255,255,255,0.28)] text-white flex-nowrap overflow-x-auto scrollbar-none max-w-[calc(100vw-24px)] justify-start sm:flex-wrap sm:overflow-visible sm:justify-center touch-pan-x">
+        <div className="flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-full bg-[#16161a]/75 dark:bg-white/[0.08] backdrop-blur-md border border-white/15 shadow-[0_20px_60px_rgba(0,0,0,0.65),inset_0_1px_0.5px_rgba(255,255,255,0.28)] text-white flex-nowrap overflow-x-auto scrollbar-none max-w-[calc(100vw-24px)] justify-start sm:flex-wrap sm:overflow-visible sm:justify-center touch-pan-x">
           {/* Primary Markup Tools — Uniform h-8 w-8 Circular Controls */}
           <div className="flex items-center gap-0.5">
             {/* Tool 1: Con trỏ chọn & di chuyển (Select) */}
@@ -2769,7 +2769,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                 <div className="absolute bottom-full mb-3 left-1/2 -translate-x-1/2 z-50">
                   <div
                     className={cn(
-                      "rounded-2xl bg-[#16161b]/95 backdrop-blur-3xl border border-white/15 shadow-[0_24px_60px_rgba(0,0,0,0.7),inset_0_1px_0_rgba(255,255,255,0.16)] p-1.5 flex items-center gap-1 select-none text-white",
+                      "rounded-2xl bg-[#16161b]/95 backdrop-blur-md border border-white/15 shadow-[0_24px_60px_rgba(0,0,0,0.7),inset_0_1px_0_rgba(255,255,255,0.16)] p-1.5 flex items-center gap-1 select-none text-white",
                       shapeMenuPresence.isExiting ? "apple-picker-close-up" : "apple-picker-open-up"
                     )}
                   >
@@ -3056,7 +3056,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                   <div className="absolute bottom-full mb-3 left-1/2 -translate-x-1/2 z-50">
                     <div
                       className={cn(
-                        "w-[264px] rounded-[20px] bg-[#16161b]/95 backdrop-blur-3xl border border-white/15 shadow-[0_24px_64px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.18)] p-3 space-y-2.5 text-white select-none",
+                        "w-[264px] rounded-[20px] bg-[#16161b]/95 backdrop-blur-md border border-white/15 shadow-[0_24px_64px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.18)] p-3 space-y-2.5 text-white select-none",
                         colorPickerPresence.isExiting ? "apple-picker-close-up" : "apple-picker-open-up"
                       )}
                     >
@@ -3237,7 +3237,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                     {fontDropdownPresence.shouldRender && (
                       <div
                         className={cn(
-                          "absolute bottom-full mb-2.5 left-0 w-64 rounded-[16px] bg-[#1c1c1e]/95 backdrop-blur-3xl border border-white/15 shadow-[0_24px_60px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.16)] p-1.5 z-50 text-white",
+                          "absolute bottom-full mb-2.5 left-0 w-64 rounded-[16px] bg-[#1c1c1e]/95 backdrop-blur-md border border-white/15 shadow-[0_24px_60px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.16)] p-1.5 z-50 text-white",
                           fontDropdownPresence.isExiting ? "apple-popover-close-bl" : "apple-popover-bl"
                         )}
                       >
@@ -3389,7 +3389,7 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                     {textEffectsPresence.shouldRender && (
                       <div
                         className={cn(
-                          "absolute bottom-full mb-2.5 right-0 w-[292px] rounded-[18px] bg-[#1c1c1e]/95 backdrop-blur-3xl border border-white/14 shadow-[0_24px_64px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.16)] p-2.5 z-50 text-white",
+                          "absolute bottom-full mb-2.5 right-0 w-[292px] rounded-[18px] bg-[#1c1c1e]/95 backdrop-blur-md border border-white/14 shadow-[0_24px_64px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.16)] p-2.5 z-50 text-white",
                           textEffectsPresence.isExiting ? "apple-popover-close-br" : "apple-popover-br"
                         )}
                       >

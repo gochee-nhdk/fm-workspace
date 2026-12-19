@@ -2479,7 +2479,7 @@ export const QuickNoteWindow: React.FC = () => {
     if (!activeNote) return [];
 
     const html = localContentRef.current || activeNote.content || '';
-    if (!html) return [];
+    if (!html || !html.includes('<img')) return [];
 
     const parser = new DOMParser();
     const doc = parser.parseFromString(html, 'text/html');
@@ -3011,11 +3011,12 @@ export const QuickNoteWindow: React.FC = () => {
       }
     }
 
-    setLocalContent(html);
+    // Keep typing 100% zero-re-render: update ref immediately, defer React state & IndexedDB save
     localContentRef.current = html;
 
     if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
     debounceTimerRef.current = setTimeout(() => {
+      setLocalContent(html);
       if (activeNoteIdRef.current) {
         updateNote(activeNoteIdRef.current, { content: html });
       }
@@ -4471,7 +4472,7 @@ export const QuickNoteWindow: React.FC = () => {
                   : motionTokens.easing.fluid,
               }}
               className={cn(
-                "absolute top-0 left-0 bottom-0 w-full max-w-[288px] z-30 flex flex-col bg-[#fbfbfd]/96 dark:bg-[#1c1c20]/96 backdrop-blur-2xl shrink-0 border-r border-black/[0.08] dark:border-white/[0.10] shadow-[8px_0_28px_rgba(0,0,0,0.08)] dark:shadow-[10px_0_32px_rgba(0,0,0,0.45)] transition-[transform,opacity] will-change-[transform,opacity]",
+                "absolute top-0 left-0 bottom-0 w-full max-w-[288px] z-30 flex flex-col bg-[#fbfbfd]/96 dark:bg-[#1c1c20]/96 backdrop-blur-md shrink-0 border-r border-black/[0.08] dark:border-white/[0.10] shadow-[8px_0_28px_rgba(0,0,0,0.08)] dark:shadow-[10px_0_32px_rgba(0,0,0,0.45)] transition-[transform,opacity] will-change-[transform,opacity]",
                 showSidebar ? "translate-x-0 opacity-100 pointer-events-auto" : "-translate-x-full opacity-0 pointer-events-none"
               )}
             >
@@ -5231,7 +5232,7 @@ export const QuickNoteWindow: React.FC = () => {
                   {compactAiPresence.shouldRender && (
                     <div
                       onClick={(e) => e.stopPropagation()}
-                      className={`absolute right-0 top-full mt-1.5 w-60 rounded-2xl bg-white/95 dark:bg-[#1c1c24]/95 backdrop-blur-2xl border border-black/10 dark:border-white/15 shadow-[0_24px_60px_-8px_rgba(0,0,0,0.22),0_4px_16px_rgba(0,0,0,0.06),inset_0_1px_1px_rgba(255,255,255,0.9)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.7),inset_0_1px_1px_rgba(255,255,255,0.15)] p-1.5 z-50 space-y-0.5 text-left max-h-[min(295px,calc(100vh-300px))] overflow-y-auto overscroll-y-contain touch-pan-y [scrollbar-width:thin] [&::-webkit-scrollbar]:w-1 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-black/12 dark:[&::-webkit-scrollbar-thumb]:bg-white/15 select-none ${
+                      className={`absolute right-0 top-full mt-1.5 w-60 rounded-2xl bg-white/95 dark:bg-[#1c1c24]/95 backdrop-blur-md border border-black/10 dark:border-white/15 shadow-[0_24px_60px_-8px_rgba(0,0,0,0.22),0_4px_16px_rgba(0,0,0,0.06),inset_0_1px_1px_rgba(255,255,255,0.9)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.7),inset_0_1px_1px_rgba(255,255,255,0.15)] p-1.5 z-50 space-y-0.5 text-left max-h-[min(295px,calc(100vh-300px))] overflow-y-auto overscroll-y-contain touch-pan-y [scrollbar-width:thin] [&::-webkit-scrollbar]:w-1 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-black/12 dark:[&::-webkit-scrollbar-thumb]:bg-white/15 select-none ${
                         compactAiPresence.isExiting
                           ? 'apple-popover-close-tr'
                           : 'apple-popover-tr'
@@ -5676,7 +5677,7 @@ export const QuickNoteWindow: React.FC = () => {
 
                     return (
                       <div
-                        className="absolute z-50 flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/95 dark:bg-[#1a1a24]/95 backdrop-blur-2xl border border-purple-500/40 dark:border-purple-400/50 shadow-[0_10px_30px_rgba(0,0,0,0.18),0_2px_12px_rgba(168,85,247,0.25)] select-none animate-in fade-in zoom-in-95 duration-150 pointer-events-auto"
+                        className="absolute z-50 flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/95 dark:bg-[#1a1a24]/95 backdrop-blur-md border border-purple-500/40 dark:border-purple-400/50 shadow-[0_10px_30px_rgba(0,0,0,0.18),0_2px_12px_rgba(168,85,247,0.25)] select-none animate-in fade-in zoom-in-95 duration-150 pointer-events-auto"
                         style={{
                           top: `${pillTop}px`,
                           left: `${pillLeft}px`,
@@ -5731,7 +5732,7 @@ export const QuickNoteWindow: React.FC = () => {
                         left: `${toolbarCoords.left}px`,
                         transform: 'translateX(-50%)',
                       }}
-                      className="absolute z-30 flex items-center gap-1 p-1 rounded-full bg-white/90 dark:bg-[#1c1c24]/90 backdrop-blur-3xl border border-white/80 dark:border-white/20 shadow-[0_20px_50px_rgba(0,0,0,0.22),inset_0_1px_1.5px_rgba(255,255,255,0.95)] select-none apple-floating-toolbar-enter"
+                      className="absolute z-30 flex items-center gap-1 p-1 rounded-full bg-white/90 dark:bg-[#1c1c24]/90 backdrop-blur-md border border-white/80 dark:border-white/20 shadow-[0_20px_50px_rgba(0,0,0,0.22),inset_0_1px_1.5px_rgba(255,255,255,0.95)] select-none apple-floating-toolbar-enter"
                     >
                       {/* Basic Typography Formatting Buttons */}
                       <div className="flex items-center gap-0.5 pr-1 border-r border-black/[0.08] dark:border-white/10">
@@ -5910,7 +5911,7 @@ export const QuickNoteWindow: React.FC = () => {
                             style={{
                               maxHeight: toolbarCoords.maxMenuHeight ? `${toolbarCoords.maxMenuHeight}px` : '220px',
                             }}
-                            className={`absolute right-0 w-60 rounded-[20px] bg-white/95 dark:bg-[#1e1e24]/95 backdrop-blur-2xl border border-black/10 dark:border-white/15 shadow-[0_24px_60px_-8px_rgba(0,0,0,0.22),0_4px_16px_rgba(0,0,0,0.06),inset_0_1px_1px_rgba(255,255,255,0.9)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.7),inset_0_1px_1px_rgba(255,255,255,0.15)] p-1.5 z-50 space-y-0.5 text-left overflow-y-auto overscroll-y-contain touch-pan-y scrollbar-none select-none ${
+                            className={`absolute right-0 w-60 rounded-[20px] bg-white/95 dark:bg-[#1e1e24]/95 backdrop-blur-md border border-black/10 dark:border-white/15 shadow-[0_24px_60px_-8px_rgba(0,0,0,0.22),0_4px_16px_rgba(0,0,0,0.06),inset_0_1px_1px_rgba(255,255,255,0.9)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.7),inset_0_1px_1px_rgba(255,255,255,0.15)] p-1.5 z-50 space-y-0.5 text-left overflow-y-auto overscroll-y-contain touch-pan-y scrollbar-none select-none ${
                               toolbarCoords.openMenuUp
                                 ? (floatingAiPresence.isExiting ? 'bottom-full mb-2 apple-popover-close-br' : 'bottom-full mb-2 apple-popover-br')
                                 : (floatingAiPresence.isExiting ? 'top-full mt-2 apple-popover-close-tr' : 'top-full mt-2 apple-popover-tr')
@@ -6125,7 +6126,7 @@ export const QuickNoteWindow: React.FC = () => {
                     return (
                       <div
                         data-testid="templates-popover"
-                        className={`absolute right-0 bottom-full mb-2 w-[328px] max-w-[calc(100vw-2rem)] rounded-[22px] bg-white/95 dark:bg-[#1c1c24]/95 backdrop-blur-2xl border border-black/[0.08] dark:border-white/14 p-2 shadow-[0_24px_56px_-10px_rgba(0,0,0,0.22),0_4px_16px_rgba(0,0,0,0.08),inset_0_1px_0_rgba(255,255,255,0.7)] dark:shadow-[0_24px_56px_-10px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.08)] z-[10020] ${templatesPresence.isExiting ? 'apple-popover-close-br pointer-events-none' : 'apple-popover-br'}`}
+                        className={`absolute right-0 bottom-full mb-2 w-[328px] max-w-[calc(100vw-2rem)] rounded-[22px] bg-white/95 dark:bg-[#1c1c24]/95 backdrop-blur-md border border-black/[0.08] dark:border-white/14 p-2 shadow-[0_24px_56px_-10px_rgba(0,0,0,0.22),0_4px_16px_rgba(0,0,0,0.08),inset_0_1px_0_rgba(255,255,255,0.7)] dark:shadow-[0_24px_56px_-10px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.08)] z-[10020] ${templatesPresence.isExiting ? 'apple-popover-close-br pointer-events-none' : 'apple-popover-br'}`}
                       >
                         <div className="max-h-[364px] overflow-y-auto space-y-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                           {modeTemplates.map((tpl) => (
@@ -6236,7 +6237,7 @@ export const QuickNoteWindow: React.FC = () => {
                   {zaloMenuPresence.shouldRender && (
                     <div
                       data-testid="zalo-copy-popover"
-                      className={`absolute right-0 bottom-full mb-2 w-64 max-w-[calc(100vw-2rem)] rounded-[18px] bg-white/96 dark:bg-[#1c1c24]/96 backdrop-blur-2xl border border-black/[0.08] dark:border-white/14 p-1.5 shadow-[0_20px_48px_-8px_rgba(0,0,0,0.24),0_4px_12px_rgba(0,0,0,0.08)] z-[10020] ${zaloMenuPresence.isExiting ? 'apple-popover-close-br pointer-events-none' : 'apple-popover-br'}`}
+                      className={`absolute right-0 bottom-full mb-2 w-64 max-w-[calc(100vw-2rem)] rounded-[18px] bg-white/96 dark:bg-[#1c1c24]/96 backdrop-blur-md border border-black/[0.08] dark:border-white/14 p-1.5 shadow-[0_20px_48px_-8px_rgba(0,0,0,0.24),0_4px_12px_rgba(0,0,0,0.08)] z-[10020] ${zaloMenuPresence.isExiting ? 'apple-popover-close-br pointer-events-none' : 'apple-popover-br'}`}
                     >
                       <button
                         type="button"
@@ -6334,7 +6335,7 @@ export const QuickNoteWindow: React.FC = () => {
         zIndex={10005}
         title="Cài lịch nhắc nhở"
         overlayClassName="p-4"
-        contentClassName="w-full max-w-[460px] max-h-[85vh] flex flex-col bg-white/90 dark:bg-[#1c1c24]/90 backdrop-blur-2xl rounded-[26px] border border-white/60 dark:border-white/12 shadow-[0_24px_60px_rgba(0,0,0,0.16),0_2px_8px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.8)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.7),0_2px_8px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,255,255,0.1)] overflow-hidden text-left"
+        contentClassName="w-full max-w-[460px] max-h-[85vh] flex flex-col bg-white/90 dark:bg-[#1c1c24]/90 backdrop-blur-md rounded-[26px] border border-white/60 dark:border-white/12 shadow-[0_24px_60px_rgba(0,0,0,0.16),0_2px_8px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.8)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.7),0_2px_8px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,255,255,0.1)] overflow-hidden text-left"
       >
         {activeNote && (
           <>
@@ -6622,7 +6623,7 @@ export const QuickNoteWindow: React.FC = () => {
         zIndex={10006}
         title="Hẹn giờ nhắc việc"
         overlayClassName="p-4"
-        contentClassName="w-full max-w-[392px] flex flex-col bg-white/95 dark:bg-[#1c1c24]/95 backdrop-blur-2xl rounded-[26px] border border-white/60 dark:border-white/12 shadow-[0_24px_60px_rgba(0,0,0,0.16),0_2px_8px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.8)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.7),0_2px_8px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,255,255,0.1)] overflow-hidden text-left"
+        contentClassName="w-full max-w-[392px] flex flex-col bg-white/95 dark:bg-[#1c1c24]/95 backdrop-blur-md rounded-[26px] border border-white/60 dark:border-white/12 shadow-[0_24px_60px_rgba(0,0,0,0.16),0_2px_8px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.8)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.7),0_2px_8px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,255,255,0.1)] overflow-hidden text-left"
       >
         {todoReminderTarget && (() => {
           const buildEvening = () => {
@@ -6847,7 +6848,7 @@ export const QuickNoteWindow: React.FC = () => {
         title="Cài đặt mã PIN"
         overlayClassName="p-4"
         contentClassName={cn(
-          "w-full max-w-[340px] bg-white/95 dark:bg-[#1c1c24]/95 backdrop-blur-2xl rounded-[26px] border border-white/60 dark:border-white/12 shadow-[0_24px_60px_rgba(0,0,0,0.16),0_2px_8px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.8)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.7),0_2px_8px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,255,255,0.1)] p-6 text-center space-y-5 relative cursor-default",
+          "w-full max-w-[340px] bg-white/95 dark:bg-[#1c1c24]/95 backdrop-blur-md rounded-[26px] border border-white/60 dark:border-white/12 shadow-[0_24px_60px_rgba(0,0,0,0.16),0_2px_8px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.8)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.7),0_2px_8px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,255,255,0.1)] p-6 text-center space-y-5 relative cursor-default",
           lockConfigMismatch && "apple-shake"
         )}
       >
@@ -7070,7 +7071,7 @@ export const QuickNoteWindow: React.FC = () => {
         title="Gỡ bỏ mật khẩu ghi chú"
         overlayClassName="p-4"
         contentClassName={cn(
-          "w-full max-w-[340px] bg-white/95 dark:bg-[#1c1c24]/95 backdrop-blur-2xl rounded-[26px] border border-white/60 dark:border-white/12 shadow-[0_24px_60px_rgba(0,0,0,0.16),0_2px_8px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.8)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.7),0_2px_8px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,255,255,0.1)] p-6 text-center space-y-4 relative cursor-default",
+          "w-full max-w-[340px] bg-white/95 dark:bg-[#1c1c24]/95 backdrop-blur-md rounded-[26px] border border-white/60 dark:border-white/12 shadow-[0_24px_60px_rgba(0,0,0,0.16),0_2px_8px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.8)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.7),0_2px_8px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,255,255,0.1)] p-6 text-center space-y-4 relative cursor-default",
           lockRemoveMismatch && "apple-shake"
         )}
       >
@@ -7238,7 +7239,7 @@ export const QuickNoteWindow: React.FC = () => {
               <header
                 onClick={(e) => e.stopPropagation()}
                 className={cn(
-                  "w-full max-w-2xl flex items-center justify-between gap-2 px-3 py-1.5 rounded-full bg-[#16161b]/88 backdrop-blur-3xl border border-white/15 shadow-[0_18px_48px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.16)] text-white shrink-0 z-20 antialiased transition-[transform,opacity] duration-200 ease-spring",
+                  "w-full max-w-2xl flex items-center justify-between gap-2 px-3 py-1.5 rounded-full bg-[#16161b]/88 backdrop-blur-md border border-white/15 shadow-[0_18px_48px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.16)] text-white shrink-0 z-20 antialiased transition-[transform,opacity] duration-200 ease-spring",
                   lightboxPresence.isExiting
                     ? "-translate-y-4 opacity-0 scale-95 pointer-events-none"
                     : "translate-y-0 opacity-100 scale-100"
@@ -7626,7 +7627,7 @@ export const QuickNoteWindow: React.FC = () => {
                     data-testid="ocr-inline-quick-bar"
                     onClick={(e) => e.stopPropagation()}
                     className={cn(
-                      "max-w-[min(94vw,860px)] flex items-center gap-1.5 p-1.5 mb-2 rounded-full bg-[#1c1c22]/78 backdrop-blur-2xl border border-white/[0.14] shadow-[0_12px_36px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.16)] text-white overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden shrink-0 z-20 transition-[transform,opacity] duration-200 ease-spring",
+                      "max-w-[min(94vw,860px)] flex items-center gap-1.5 p-1.5 mb-2 rounded-full bg-[#1c1c22]/78 backdrop-blur-md border border-white/[0.14] shadow-[0_12px_36px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.16)] text-white overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden shrink-0 z-20 transition-[transform,opacity] duration-200 ease-spring",
                       lightboxPresence.isExiting
                         ? "translate-y-4 opacity-0 scale-95 pointer-events-none"
                         : "translate-y-0 opacity-100 scale-100"
@@ -7794,7 +7795,7 @@ export const QuickNoteWindow: React.FC = () => {
               <footer
                 onClick={(e) => e.stopPropagation()}
                 className={cn(
-                  "flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-[#14141a]/82 backdrop-blur-2xl border border-white/14 shadow-[0_14px_40px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.14)] text-white text-[12px] shrink-0 z-20 transition-[transform,opacity] duration-200 ease-spring",
+                  "flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-[#14141a]/82 backdrop-blur-md border border-white/14 shadow-[0_14px_40px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.14)] text-white text-[12px] shrink-0 z-20 transition-[transform,opacity] duration-200 ease-spring",
                   lightboxPresence.isExiting
                     ? "translate-y-4 opacity-0 scale-95 pointer-events-none"
                     : "translate-y-0 opacity-100 scale-100"

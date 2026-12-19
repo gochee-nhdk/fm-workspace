@@ -313,7 +313,7 @@ export const SnippingToolOverlay: React.FC<SnippingToolOverlayProps> = ({
       <div
         onMouseDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
-        className="absolute top-5 inset-x-0 mx-auto w-fit flex items-center gap-3 px-4.5 py-2 rounded-full bg-black/80 dark:bg-[#1c1c1e]/90 backdrop-blur-2xl border border-white/20 text-white shadow-2xl text-[12.5px] font-medium z-50 animate-in slide-in-from-top-4 duration-200"
+        className="absolute top-5 inset-x-0 mx-auto w-fit flex items-center gap-3 px-4.5 py-2 rounded-full bg-black/80 dark:bg-[#1c1c1e]/90 backdrop-blur-md border border-white/20 text-white shadow-2xl text-[12.5px] font-medium z-50 animate-in slide-in-from-top-4 duration-200"
       >
         <div className="w-2.5 h-2.5 rounded-full bg-[#0071e3] animate-pulse" />
         <span>Kéo chuột để vẽ khung cắt ảnh (hoặc Enter để lưu)</span>
@@ -388,7 +388,7 @@ export const SnippingToolOverlay: React.FC<SnippingToolOverlayProps> = ({
                     : { bottom: '8px', right: '8px' }
                   : { bottom: '-52px', right: '0px' }),
               }}
-              className="flex items-center gap-1.5 p-1.5 rounded-full bg-black/85 dark:bg-[#1c1c1e]/90 backdrop-blur-2xl border border-white/20 shadow-2xl z-50 pointer-events-auto animate-in zoom-in-95 duration-150"
+              className="flex items-center gap-1.5 p-1.5 rounded-full bg-black/85 dark:bg-[#1c1c1e]/90 backdrop-blur-md border border-white/20 shadow-2xl z-50 pointer-events-auto animate-in zoom-in-95 duration-150"
             >
               {/* Confirm / Done Button */}
               <button

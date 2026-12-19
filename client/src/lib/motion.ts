@@ -200,9 +200,10 @@ export function useAppleTabSpring(
     rafId: 0,
   });
 
-    const snap = useCallback((pos: number, size: number) => {
+  const snap = useCallback((pos: number, size: number) => {
     const pill = pillRef.current;
     if (!pill) return;
+    pill.style.transformOrigin = '';
     if (isVertical) {
       pill.style.transform = `translate3d(0, ${pos}px, 0) scale(1, 1)`;
       pill.style.height = `${size}px`;
@@ -266,7 +267,15 @@ export function useAppleTabSpring(
 
     state.lastTime = performance.now();
     state.animating = true;
-    pill.style.willChange = isVertical ? 'transform, height' : 'transform, width';
+    // Lock final layout size once BEFORE rAF so the spring loop is 100% GPU compositor-only (zero layout thrashing)
+    if (isVertical) {
+      pill.style.height = `${targetSize}px`;
+      pill.style.transformOrigin = 'center top';
+    } else {
+      pill.style.width = `${targetSize}px`;
+      pill.style.transformOrigin = 'left center';
+    }
+    pill.style.willChange = 'transform';
 
     const step = (now: number) => {
       if (!state.animating) return;
@@ -326,12 +335,13 @@ export function useAppleTabSpring(
         }
       }
 
+      const sizeRatio = state.targetSize > 0 ? Math.max(0.2, state.size / state.targetSize) : 1;
       if (isVertical) {
-        pill.style.transform = `translate3d(0, ${state.pos.toFixed(3)}px, 0) scale(${scaleX}, ${scaleY})`;
-        pill.style.height    = `${state.size.toFixed(3)}px`;
+        const finalScaleY = +(sizeRatio * scaleY).toFixed(4);
+        pill.style.transform = `translate3d(0, ${state.pos.toFixed(3)}px, 0) scale(${scaleX}, ${finalScaleY})`;
       } else {
-        pill.style.transform = `translate3d(${state.pos.toFixed(3)}px, 0, 0) scale(${scaleX}, ${scaleY})`;
-        pill.style.width     = `${state.size.toFixed(3)}px`;
+        const finalScaleX = +(sizeRatio * scaleX).toFixed(4);
+        pill.style.transform = `translate3d(${state.pos.toFixed(3)}px, 0, 0) scale(${finalScaleX}, ${scaleY})`;
       }
 
       state.rafId = requestAnimationFrame(step);
@@ -342,6 +352,7 @@ export function useAppleTabSpring(
     return () => {
       state.animating = false;
       if (state.rafId) cancelAnimationFrame(state.rafId);
+      pill.style.transformOrigin = '';
       pill.style.willChange = 'auto';
     };
   }, [activeTabId, stiffness, damping, mass, allowDeformation, isVertical, reducedMotion, snap]);

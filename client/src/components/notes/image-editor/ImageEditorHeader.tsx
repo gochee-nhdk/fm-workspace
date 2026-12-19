@@ -96,7 +96,7 @@ export const ImageEditorHeader: React.FC<ImageEditorHeaderProps> = React.memo(
           </div>
         </div>
 
-        <div className="justify-self-center flex items-center gap-1 sm:gap-1.5 px-2 py-1 rounded-full bg-[#16161b]/85 border border-white/[0.12] backdrop-blur-2xl shadow-[0_8px_24px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.12)]">
+        <div className="justify-self-center flex items-center gap-1 sm:gap-1.5 px-2 py-1 rounded-full bg-[#16161b]/85 border border-white/[0.12] backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.12)]">
           <button
             type="button"
             onClick={onUndo}

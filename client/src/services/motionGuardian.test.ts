@@ -113,4 +113,67 @@ Object.defineProperty(globalThis, 'navigator', {
 assert.strictEqual(detectDefaultLowPowerMode(), true, 'hardwareConcurrency <= 4 -> lowPowerMode defaults true');
 console.log('[PASS] 6. detectDefaultLowPowerMode() defaults correctly for reduced-motion & <= 4 CPU cores');
 
-console.log('=== ALL WCAG REDUCED-MOTION & LOW-POWER MODE TESTS PASSED ===');
+// 7. Performance & 120fps Compositor Anti-Regression Guards
+const quickNoteBtn = fs.readFileSync(
+  path.resolve(__dirname, '../components/notes/QuickNoteFloatingButton.tsx'),
+  'utf8'
+);
+assert.ok(
+  !/animate-ping/.test(quickNoteBtn) && !/backdrop-blur-\[36px\]/.test(quickNoteBtn),
+  'QuickNoteFloatingButton must not run infinite animate-ping or 36px backdrop-blur'
+);
+
+const motionTs = fs.readFileSync(path.resolve(__dirname, '../lib/motion.ts'), 'utf8');
+const stepFnMatch = motionTs.match(/const step = \(now: number\) => \{[\s\S]*?state\.rafId = requestAnimationFrame\(step\);\s*\};/);
+assert.ok(stepFnMatch, 'useAppleTabSpring step() function must exist in motion.ts');
+assert.ok(
+  !/pill\.style\.(?:width|height)\s*=/.test(stepFnMatch![0]),
+  'useAppleTabSpring rAF step() must NOT mutate pill.style.width/height (causes layout thrashing)'
+);
+
+const appShellTsx = fs.readFileSync(
+  path.resolve(__dirname, '../components/layout/AppShell.tsx'),
+  'utf8'
+);
+assert.ok(
+  /hasOpenedQuickNote\s*&&[\s\S]*?<QuickNoteWindow\s*\/>/.test(appShellTsx),
+  'AppShell.tsx must lazy-mount QuickNoteWindow behind hasOpenedQuickNote'
+);
+
+const stickyHeaderMatch = indexCss.match(/\.sticky-liquid-header\s*\{[^}]*\}/);
+assert.ok(
+  stickyHeaderMatch && !/backdrop-filter\s*:\s*blur\(24px\)/i.test(stickyHeaderMatch[0]),
+  '.sticky-liquid-header must not run heavy blur(24px) behind a 98.5% opaque background'
+);
+
+const workspaceTablesTsx = fs.readFileSync(
+  path.resolve(__dirname, '../features/workspace/components/WorkspaceTables.tsx'),
+  'utf8'
+);
+assert.ok(
+  !/backdrop-blur-/.test(workspaceTablesTsx),
+  'WorkspaceTables.tsx must not apply backdrop-blur on the full-viewport data table container'
+);
+
+// Scan all .tsx files under client/src to prevent reintroducing backdrop-blur-3xl / backdrop-blur-[36px]
+const walkTsx = (dir: string): string[] => {
+  const out: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...walkTsx(full));
+    else if (entry.name.endsWith('.tsx')) out.push(full);
+  }
+  return out;
+};
+const srcRoot = path.resolve(__dirname, '..');
+const heavyBlurFiles = walkTsx(srcRoot).filter((f) =>
+  /backdrop-blur-(?:3xl|\[36px\])/.test(fs.readFileSync(f, 'utf8'))
+);
+assert.strictEqual(
+  heavyBlurFiles.length,
+  0,
+  `Disallowed heavy backdrop-blur-3xl/[36px] found in: ${heavyBlurFiles.join(', ')}`
+);
+console.log('[PASS] 7. 120fps Compositor & Anti-Lag Regression Guards passed');
+
+console.log('=== ALL WCAG REDUCED-MOTION, LOW-POWER & ANTI-LAG PERFORMANCE TESTS PASSED ===');

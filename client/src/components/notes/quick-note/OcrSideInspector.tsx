@@ -85,7 +85,7 @@ export const OcrSideInspector: React.FC<OcrSideInspectorProps> = React.memo(
         data-testid="ocr-extractor-panel"
         onClick={(e) => e.stopPropagation()}
         className={cn(
-          'absolute inset-x-2 bottom-2 lg:inset-x-auto lg:bottom-auto lg:top-2 lg:right-4 w-auto lg:w-[328px] max-h-[54vh] lg:max-h-[min(74vh,560px)] rounded-[20px] bg-[#18181e]/86 backdrop-blur-2xl border border-white/[0.15] shadow-[0_24px_64px_rgba(0,0,0,0.62),inset_0_1px_0_rgba(255,255,255,0.18)] text-white flex flex-col overflow-hidden z-30 pointer-events-auto antialiased will-change-[transform,opacity]',
+          'absolute inset-x-2 bottom-2 lg:inset-x-auto lg:bottom-auto lg:top-2 lg:right-4 w-auto lg:w-[328px] max-h-[54vh] lg:max-h-[min(74vh,560px)] rounded-[20px] bg-[#18181e]/86 backdrop-blur-md border border-white/[0.15] shadow-[0_24px_64px_rgba(0,0,0,0.62),inset_0_1px_0_rgba(255,255,255,0.18)] text-white flex flex-col overflow-hidden z-30 pointer-events-auto antialiased will-change-[transform,opacity]',
           isExiting ? 'apple-inspector-exit pointer-events-none' : 'apple-inspector-enter'
         )}
       >
