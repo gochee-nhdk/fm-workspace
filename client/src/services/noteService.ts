@@ -220,6 +220,15 @@ export const noteService = {
           (Array.isArray(n.images) && n.images.some((img) => Boolean(img.url && img.url.startsWith('blob:'))))
       );
 
+      const compactFlagKey = `fm_attachments_compacted_v1_${getActiveDbName()}`;
+      const alreadyCompacted =
+        typeof localStorage !== 'undefined' && localStorage.getItem(compactFlagKey) === 'true';
+
+      // Fast-path: avoid loading every attachment blob into RAM on startup when no blob: URLs exist and legacy compaction already ran
+      if (!hasNotesWithBlobUrls && alreadyCompacted) {
+        return { healedNotes: 0, healedAttachments: 0 };
+      }
+
       // 2. Scan STORES.ATTACHMENTS: deduplicate legacy blob+dataUrl bloat & build in-memory map for raster images only
       const attachments = await idbGetAll<any>(STORES.ATTACHMENTS);
       const attachmentMap = new Map<string, string>();
@@ -267,6 +276,12 @@ export const noteService = {
           if (att.id) attachmentMap.set(att.id, dataUrl);
           if (att.name) attachmentMap.set(att.name, dataUrl);
         }
+      }
+
+      if (typeof localStorage !== 'undefined') {
+        try {
+          localStorage.setItem(compactFlagKey, 'true');
+        } catch (_) {}
       }
 
       if (!hasNotesWithBlobUrls) {

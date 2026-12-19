@@ -1,7 +1,8 @@
 import React from 'react';
 import axios, { AxiosError } from 'axios';
 import { noteService } from './noteService';
-import { QuickNoteItem, TaskReminder, EmailProviderType } from '@/types/workspace';
+import { QuickNoteItem, TaskReminder, EmailProviderType, ProcurementIssueItem } from '@/types/workspace';
+import { STORES, idbGetAll, idbPut } from './storage/indexedDb';
 import { useNoteStore } from '@/stores/note-store';
 import { api, COLD_START_TIMEOUT_MS, formatApiErrorMessage, getApiBaseUrl } from '@/lib/api';
 import {
@@ -93,9 +94,9 @@ function getLocalSmtp(): StoredSmtpConfig | null {
   }
 }
 
-function saveLocalSmtp(config: StoredSmtpConfig): void {
+async function saveLocalSmtp(config: StoredSmtpConfig): Promise<void> {
   try {
-    void setCachedLocalSecret(LOCAL_SMTP_KEY, JSON.stringify(config));
+    await setCachedLocalSecret(LOCAL_SMTP_KEY, JSON.stringify(config));
   } catch (_) {}
 }
 
@@ -494,8 +495,8 @@ class ReminderService {
       };
     }
 
-    // 2. Verified successfully! Save into local browser storage
-    saveLocalSmtp({
+    // 2. Verified successfully! Await encrypted vault persistence before reporting success
+    await saveLocalSmtp({
       user: cleanUser,
       pass: cleanPass,
       host: cleanHost,
@@ -656,6 +657,20 @@ class ReminderService {
             console.warn(`Error processing reminder for note ${note.id}:`, noteErr);
           }
         }
+
+        // 3. Procurement open-issue & recurring SLA reminders
+        try {
+          const issues = await idbGetAll<ProcurementIssueItem>(STORES.ISSUES).catch(() => [] as ProcurementIssueItem[]);
+          for (const issue of issues) {
+            if (issue.status !== 'resolved' && issue.dueAt && !issue.reminderFiredAt) {
+              const dueMs = new Date(issue.dueAt).getTime();
+              if (!Number.isNaN(dueMs) && dueMs <= now) {
+                const isOverdue = now - dueMs > 4 * 60 * 60 * 1000;
+                await this.fireIssueReminder(issue, isOverdue);
+              }
+            }
+          }
+        } catch (_) {}
       });
     } catch (err) {
       console.warn('Reminder check error:', err);
@@ -753,6 +768,46 @@ class ReminderService {
         console.warn('Auto send note reminder email failed:', err);
       });
     }
+  }
+
+  /**
+   * Fire reminder for a due procurement issue / recurring SLA
+   */
+  async fireIssueReminder(issue: ProcurementIssueItem, isOverdue = false): Promise<void> {
+    const dedupeKey = `issue:${issue.id}:${issue.dueAt || ''}`;
+    if (this.hasRecentlyFired(dedupeKey)) {
+      return;
+    }
+    this.markReminderFired(dedupeKey, issue.id);
+
+    await idbPut<ProcurementIssueItem>(STORES.ISSUES, {
+      ...issue,
+      reminderFiredAt: new Date().toISOString(),
+    }).catch(() => {});
+
+    const titlePrefix = isOverdue ? '⚠️ Sự vụ quá hạn: ' : '⏰ Đến hạn sự vụ: ';
+    const storeTag = issue.storeCodes?.length ? ` [${issue.storeCodes.join(', ')}]` : '';
+    const summary = `${issue.title}${storeTag}`;
+
+    if ('Notification' in window && Notification.permission === 'granted') {
+      try {
+        const notif = new Notification(`${titlePrefix}${summary}`, {
+          body: issue.sourceSnippet ? issue.sourceSnippet.slice(0, 140) : 'Nhấn để mở sổ Sự vụ đang mở trong FM Workspace.',
+          icon: '/logo.png',
+        });
+        notif.onclick = () => {
+          window.focus();
+          window.location.hash = '';
+          window.history.pushState({}, '', '/?tab=issues');
+          window.dispatchEvent(new PopStateEvent('popstate'));
+        };
+      } catch (_) {}
+    }
+
+    toast(`${titlePrefix}${summary}`, {
+      id: `issue-reminder-${issue.id}`,
+      duration: 10000,
+    });
   }
 
   /**

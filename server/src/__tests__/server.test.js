@@ -341,17 +341,17 @@ async function runTests() {
     );
     assert.strictEqual(isVertexExpressKey('AQ.TestVertexKey123456'), true);
     assert.strictEqual(isVertexExpressKey('AIzaSyValidKey123456'), false);
-    const aqEndpoints = getGeminiGenerateContentEndpoints('AQ.TestVertexKey123456').map((fn) => fn('gemini-2.5-flash'));
+    const aqEndpoints = getGeminiGenerateContentEndpoints('AQ.TestVertexKey123456').map((fn) => fn('gemini-4-hydrogen'));
     assert.strictEqual(aqEndpoints.length, 2, 'AQ. keys must have Vertex AI Express primary + Gemini fallback');
     assert.strictEqual(
       aqEndpoints[0],
-      'https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent'
+      'https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-4-hydrogen:generateContent'
     );
     assert.strictEqual(
       aqEndpoints[1],
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent'
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent'
     );
-    const stdEndpoints = getGeminiGenerateContentEndpoints('AIzaSyValidKey123456').map((fn) => fn('gemini-2.5-flash'));
+    const stdEndpoints = getGeminiGenerateContentEndpoints('AIzaSyValidKey123456').map((fn) => fn('gemini-4-hydrogen'));
     assert.strictEqual(stdEndpoints.length, 1);
     assert.strictEqual(isSafeApiKey('AIzaSyValidKey123456'), true);
     assert.strictEqual(isSafeApiKey('AIzaSyBad\r\nX-Injected: 1'), false);

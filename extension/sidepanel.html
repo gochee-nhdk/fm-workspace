@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FM Zalo Sidekick</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f5f5f7;
+      --card: rgba(255, 255, 255, 0.9);
+      --border: rgba(0, 0, 0, 0.08);
+      --text: #1d1d1f;
+      --muted: #6e6e73;
+      --accent: #0071e3;
+      --accent-soft: rgba(0, 113, 227, 0.12);
+      --amber-soft: rgba(245, 158, 11, 0.14);
+      --amber-text: #92400e;
+      --rose-soft: rgba(244, 63, 94, 0.14);
+      --rose-text: #be123c;
+      --input-bg: rgba(0, 0, 0, 0.04);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #111114;
+        --card: rgba(28, 28, 32, 0.94);
+        --border: rgba(255, 255, 255, 0.11);
+        --text: #f5f5f7;
+        --muted: #a1a1a6;
+        --accent: #2997ff;
+        --accent-soft: rgba(41, 151, 255, 0.18);
+        --amber-soft: rgba(245, 158, 11, 0.18);
+        --amber-text: #fcd34d;
+        --rose-soft: rgba(244, 63, 94, 0.2);
+        --rose-text: #fda4af;
+        --input-bg: rgba(255, 255, 255, 0.07);
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 12px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      font-size: 13px;
+      line-height: 1.4;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .title { font-size: 14.5px; font-weight: 700; margin: 0; }
+    .sub { font-size: 11px; color: var(--muted); }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 11px;
+      margin-bottom: 10px;
+    }
+    .card-title {
+      font-size: 11.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      color: var(--muted);
+      margin: 0 0 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .btn {
+      border: 1px solid var(--border);
+      background: var(--input-bg);
+      color: var(--text);
+      border-radius: 9px;
+      padding: 5px 9px;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn:hover { opacity: 0.88; }
+    .btn-primary {
+      background: var(--accent);
+      color: #fff;
+      border-color: transparent;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .pill-amber { background: var(--amber-soft); color: var(--amber-text); }
+    .pill-rose { background: var(--rose-soft); color: var(--rose-text); }
+    .rule-box {
+      padding: 7px 9px;
+      border-radius: 10px;
+      background: var(--input-bg);
+      margin-top: 6px;
+      font-size: 12px;
+    }
+    .rule-box.amber {
+      background: var(--amber-soft);
+      color: var(--amber-text);
+    }
+    .rule-label { font-size: 10.5px; color: var(--muted); display: block; }
+    select, input, textarea {
+      width: 100%;
+      padding: 7px 9px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--input-bg);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 12.5px;
+      outline: none;
+    }
+    textarea { resize: vertical; }
+    .field { margin-bottom: 7px; }
+    .field label { display: block; font-size: 11px; font-weight: 600; color: var(--muted); margin-bottom: 3px; }
+    .issue-item, .snippet-item {
+      padding: 8px;
+      border-radius: 10px;
+      background: var(--input-bg);
+      margin-bottom: 6px;
+    }
+    .issue-title { font-weight: 600; font-size: 12.5px; margin: 2px 0; }
+    .snippet-text { font-size: 12px; margin: 0 0 6px; white-space: pre-wrap; }
+    .toast {
+      position: fixed;
+      bottom: 10px;
+      left: 12px;
+      right: 12px;
+      padding: 8px 11px;
+      border-radius: 10px;
+      background: #1d1d1f;
+      color: #fff;
+      font-size: 12px;
+      font-weight: 600;
+      text-align: center;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <h1 class="title">FM Zalo Sidekick</h1>
+      <div id="sync-status" class="sub">Đang tải dữ liệu...</div>
+    </div>
+    <div class="row">
+      <button id="btn-sync" class="btn" type="button" title="Đồng bộ lại từ tab FM Workspace">Đồng bộ</button>
+      <button id="btn-open-fm" class="btn btn-primary" type="button">Mở FM</button>
+    </div>
+  </div>
+
+  <!-- Section 1: Supplier Hard Rules -->
+  <section class="card">
+    <div class="card-title">
+      <span>Luật cứng Nhà cung cấp</span>
+      <span id="chat-badge" class="pill">Chưa mở Zalo</span>
+    </div>
+    <div class="field">
+      <select id="supplier-select" aria-label="Chọn nhà cung cấp"></select>
+    </div>
+    <div id="supplier-card"></div>
+  </section>
+
+  <!-- Section 2: Open Issues + Quick Pin -->
+  <section class="card">
+    <div class="card-title">
+      <span id="issues-heading">Sự vụ đang mở</span>
+      <button id="btn-toggle-pin" class="btn btn-primary" type="button">+ Ghim sự vụ</button>
+    </div>
+
+    <form id="pin-form" style="display:none; margin-bottom:10px; padding-bottom:10px; border-bottom:1px solid var(--border);">
+      <div class="row" style="margin-bottom:7px;">
+        <button id="btn-grab-zalo" class="btn" type="button">Lấy chữ đang bôi đen trên Zalo</button>
+      </div>
+      <div class="field">
+        <label for="pin-title">Tiêu đề sự vụ *</label>
+        <input id="pin-title" type="text" maxlength="180" placeholder="VD: Đổi 5 thùng cận date FM02" required />
+      </div>
+      <div class="row" style="gap:6px; flex-wrap:nowrap;">
+        <div class="field" style="flex:1;">
+          <label for="pin-category">Loại</label>
+          <select id="pin-category">
+            <option value="expiry_return">Cận date / Đổi trả</option>
+            <option value="slow_moving">Hàng đứng số</option>
+            <option value="short_delivery">Giao thiếu / Sai QC</option>
+            <option value="price_change">Giá / KM</option>
+            <option value="po_followup">Nhắc PO / Giao hàng</option>
+            <option value="recurring_sla">Lịch định kỳ</option>
+            <option value="other">Khác</option>
+          </select>
+        </div>
+        <div class="field" style="width:92px;">
+          <label for="pin-priority">Ưu tiên</label>
+          <select id="pin-priority">
+            <option value="normal">Bình thường</option>
+            <option value="high">Gấp</option>
+          </select>
+        </div>
+      </div>
+      <div class="row" style="gap:6px; flex-wrap:nowrap;">
+        <div class="field" style="flex:1;">
+          <label for="pin-stores">Mã CH (cách nhau dấu phẩy)</label>
+          <input id="pin-stores" type="text" placeholder="FM02, DC02" />
+        </div>
+        <div class="field" style="flex:1;">
+          <label for="pin-due">Hạn xử lý</label>
+          <input id="pin-due" type="datetime-local" />
+        </div>
+      </div>
+      <div class="field">
+        <label for="pin-snippet">Trích đoạn ngắn (tối đa 500 ký tự)</label>
+        <textarea id="pin-snippet" rows="2" maxlength="500" placeholder="Trích đoạn tin nhắn Zalo cần lưu..."></textarea>
+      </div>
+      <div class="row" style="justify-content:flex-end;">
+        <button id="btn-cancel-pin" class="btn" type="button">Hủy</button>
+        <button class="btn btn-primary" type="submit">Lưu về FM Workspace</button>
+      </div>
+    </form>
+
+    <div id="issues-list"></div>
+  </section>
+
+  <!-- Section 3: 1-Click Safe Zalo Snippets -->
+  <section class="card">
+    <div class="card-title">
+      <span>Mẫu câu Zalo 1-chạm</span>
+      <span class="sub">Chỉ chèn, không tự gửi</span>
+    </div>
+    <div id="snippets-list"></div>
+  </section>
+
+  <div id="toast" class="toast"></div>
+  <script src="sidepanel.js"></script>
+</body>
+</html>

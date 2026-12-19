@@ -36,11 +36,60 @@ export interface StoreItem {
   updatedAt: string;
 }
 
+export interface SupplierItem {
+  id: string;
+  vendorCode: string;
+  name: string;
+  aliases: string[];
+  contactName?: string;
+  phone?: string;
+  zaloUrl?: string;
+  cutOffTime?: string;
+  leadTimeDays?: number | null;
+  moqRule?: string;
+  expiryReturnRule?: string;
+  quickSnippets?: string[];
+  note?: string;
+  favorite?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type IssueCategory =
+  | 'expiry_return'
+  | 'slow_moving'
+  | 'short_delivery'
+  | 'price_change'
+  | 'po_followup'
+  | 'recurring_sla'
+  | 'other';
+
+export type IssueStatus = 'open' | 'waiting_supplier' | 'waiting_store' | 'resolved';
+
+export interface ProcurementIssueItem {
+  id: string;
+  externalId?: string;
+  title: string;
+  category: IssueCategory;
+  supplierId?: string;
+  storeCodes: string[];
+  status: IssueStatus;
+  priority: 'high' | 'normal';
+  dueAt?: string | null;
+  recurrence?: 'none' | 'weekly' | 'monthly';
+  sourceSnippet?: string;
+  zaloChatLabel?: string;
+  reminderFiredAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  resolvedAt?: string | null;
+}
+
 export interface ActivityLogItem {
   id: string;
   timestamp: string;
   action: 'create' | 'update' | 'delete' | 'import' | 'export';
-  dataset: 'LINK' | 'ACCOUNT' | 'STORE' | 'ALL';
+  dataset: 'LINK' | 'ACCOUNT' | 'STORE' | 'SUPPLIER' | 'ISSUE' | 'ALL';
   recordId: string;
   details: string; // Strictly NO credentials/passwords here!
 }
@@ -141,6 +190,8 @@ export interface FMBackupPayload {
   links: LinkItem[];
   accounts: AccountItem[];
   stores: StoreItem[];
+  suppliers?: SupplierItem[];
+  issues?: ProcurementIssueItem[];
   notes: QuickNoteItem[]; // images[] stay as base64 data URLs
   attachments: SerializedAttachment[];
   activities: ActivityLogItem[];
@@ -163,6 +214,8 @@ export interface FMBackupFile {
       links: number;
       accounts: number;
       stores: number;
+      suppliers?: number;
+      issues?: number;
       notes: number;
       todos?: number;
       attachments: number;
@@ -193,6 +246,8 @@ export interface BackupImportResult {
   links: number;
   accounts: number;
   stores: number;
+  suppliers?: number;
+  issues?: number;
   notes: number;
   todos: number;
   attachments: number;

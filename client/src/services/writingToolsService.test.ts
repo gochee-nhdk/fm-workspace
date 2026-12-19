@@ -264,11 +264,17 @@ Gửi báo cáo tồn kho cho nhà cung cấp.`;
     'gemini-2.5-flash-lite',
     'gemini-2.5-flash',
     'gemini-1.5-flash',
+    'gemini-3.1-flash-lite',
+    'gemini-3.5-flash-lite',
+    'gemini-4-hydrogen',
   ];
 
-  assert(isStableFlashGeminiModel('gemini-2.5-flash'), 'Accepts gemini-2.5-flash');
-  assert(isStableFlashGeminiModel('gemini-2.0-flash'), 'Accepts gemini-2.0-flash');
-  assert(isStableFlashGeminiModel('gemini-2.0-flash-lite'), 'Accepts gemini-2.0-flash-lite');
+  assert(isStableFlashGeminiModel('gemini-4-hydrogen'), 'Accepts gemini-4-hydrogen');
+  assert(isStableFlashGeminiModel('gemini-3.5-flash-lite'), 'Accepts gemini-3.5-flash-lite');
+  assert(isStableFlashGeminiModel('gemini-3.1-flash-lite'), 'Accepts gemini-3.1-flash-lite');
+  assert(!isStableFlashGeminiModel('gemini-2.5-flash'), 'Excludes deprecated gemini-2.5-flash');
+  assert(!isStableFlashGeminiModel('gemini-2.0-flash'), 'Excludes deprecated gemini-2.0-flash');
+  assert(!isStableFlashGeminiModel('gemini-1.5-flash'), 'Excludes deprecated gemini-1.5-flash');
   assert(!isStableFlashGeminiModel('gemini-2.5-flash-preview-05-20'), 'Excludes preview models');
   assert(!isStableFlashGeminiModel('gemini-2.0-flash-exp'), 'Excludes exp models');
   assert(!isStableFlashGeminiModel('gemini-2.0-flash-thinking-exp'), 'Excludes thinking models');
@@ -284,11 +290,9 @@ Gửi báo cáo tồn kho cho nhà cung cấp.`;
   assert(
     JSON.stringify(sortedStable) ===
       JSON.stringify([
-        'gemini-2.5-flash',
-        'gemini-2.5-flash-lite',
-        'gemini-2.0-flash',
-        'gemini-2.0-flash-lite',
-        'gemini-1.5-flash',
+        'gemini-4-hydrogen',
+        'gemini-3.5-flash-lite',
+        'gemini-3.1-flash-lite',
       ]),
     `sortGeminiModelsNewestFirst filters & orders stable Flash models correctly: ${JSON.stringify(sortedStable)}`
   );

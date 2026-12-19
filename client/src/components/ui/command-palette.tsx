@@ -29,7 +29,19 @@ import toast from 'react-hot-toast';
 import { formatStoreSummary } from '@/features/workspace/utils/storeFormat';
 import { dataService } from '@/services/dataService';
 import { noteService } from '@/services/noteService';
-import { LinkItem, AccountItem, StoreItem, QuickNoteItem } from '@/types/workspace';
+import {
+  procurementService,
+  ISSUE_CATEGORY_LABELS,
+  ISSUE_STATUS_LABELS,
+} from '@/services/procurementService';
+import {
+  LinkItem,
+  AccountItem,
+  StoreItem,
+  QuickNoteItem,
+  SupplierItem,
+  ProcurementIssueItem,
+} from '@/types/workspace';
 import { useUiStore, resolveTheme } from '@/stores/ui-store';
 import { useNoteStore } from '@/stores/note-store';
 import { cn, sanitizeUrl } from '@/lib/utils';
@@ -44,10 +56,10 @@ export interface CommandPaletteProps {
   onOpenImportModal?: () => void;
 }
 
-type FilterCategory = 'all' | 'note' | 'link' | 'account' | 'store' | 'setting' | 'action';
+type FilterCategory = 'all' | 'note' | 'link' | 'account' | 'store' | 'supplier' | 'issue' | 'setting' | 'action';
 
 interface PaletteItem {
-  type: 'note' | 'link' | 'account' | 'store' | 'setting' | 'action' | 'nav';
+  type: 'note' | 'link' | 'account' | 'store' | 'supplier' | 'issue' | 'setting' | 'action' | 'nav';
   id: string;
   label: string;
   sub?: string;
@@ -180,6 +192,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const [accounts, setAccounts] = useState<AccountItem[]>([]);
   const [stores, setStores] = useState<StoreItem[]>([]);
   const [notes, setNotes] = useState<QuickNoteItem[]>([]);
+  const [suppliers, setSuppliers] = useState<SupplierItem[]>([]);
+  const [issues, setIssues] = useState<ProcurementIssueItem[]>([]);
   const [selectedIndex, setSelectedIndex] = useState<number>(0);
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
   const [copiedItemId, setCopiedItemId] = useState<string | null>(null);
@@ -230,6 +244,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     dataService.getAccounts().then(setAccounts).catch(() => {});
     dataService.getStores().then(setStores).catch(() => {});
     noteService.getAllNotes().then(setNotes).catch(() => {});
+    procurementService.getSuppliers().then(setSuppliers).catch(() => {});
+    procurementService.getIssues().then(setIssues).catch(() => {});
 
     try {
       const saved = JSON.parse(localStorage.getItem('fm_spotlight_recent') || '[]');
@@ -392,6 +408,30 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         icon: <SFStorefront size={16} />,
         iconBg: 'bg-amber-500/12 dark:bg-amber-500/20',
         iconColor: 'text-amber-600 dark:text-amber-400',
+      },
+      {
+        type: 'nav',
+        id: 'nav-suppliers',
+        label: 'Nhà cung cấp (Luật cứng NCC)',
+        sub: 'Tra cứu mã SAP, giờ chốt PO, MOQ và quy định đổi date',
+        tag: 'Trang',
+        searchText: 'nha cung cap ncc vendor sap moq cut off doi date',
+        path: '/?tab=suppliers',
+        icon: <SFArchivebox size={16} />,
+        iconBg: 'bg-indigo-500/12 dark:bg-indigo-500/20',
+        iconColor: 'text-indigo-600 dark:text-indigo-400',
+      },
+      {
+        type: 'nav',
+        id: 'nav-issues',
+        label: 'Sự vụ đang mở & SLA định kỳ',
+        sub: 'Theo dõi cận date, hàng đứng số, giao thiếu và lịch nhắc lặp',
+        tag: 'Trang',
+        searchText: 'su vu issue sla can date dung so giao thieu',
+        path: '/?tab=issues',
+        icon: <SFClock size={16} />,
+        iconBg: 'bg-rose-500/12 dark:bg-rose-500/20',
+        iconColor: 'text-rose-600 dark:text-rose-400',
       },
       {
         type: 'nav',
@@ -633,6 +673,47 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       iconColor: 'text-amber-600 dark:text-amber-400',
     }));
 
+    const supplierMap = new Map(suppliers.map((s) => [s.id, s]));
+
+    const allSuppliers: PaletteItem[] = suppliers.map((s) => ({
+      type: 'supplier',
+      id: s.id,
+      label: s.vendorCode ? `[${s.vendorCode}] ${s.name}` : s.name,
+      sub: [s.cutOffTime ? `Chốt: ${s.cutOffTime}` : '', s.moqRule, s.expiryReturnRule]
+        .filter(Boolean)
+        .join(' • ') || s.contactName || 'Hồ sơ nhà cung cấp',
+      tag: s.vendorCode || 'NCC',
+      searchText: `${s.vendorCode || ''} ${s.name} ${(s.aliases || []).join(' ')} ${s.contactName || ''} ${s.phone || ''} ${s.moqRule || ''} ${s.expiryReturnRule || ''}`,
+      path: `/?tab=suppliers&q=${encodeURIComponent(s.vendorCode || s.name)}`,
+      copyText: s.vendorCode || s.phone || s.name,
+      copyLabel: s.vendorCode ? 'mã SAP NCC' : 'tên NCC',
+      icon: <SFArchivebox size={16} />,
+      iconBg: 'bg-indigo-500/12 dark:bg-indigo-500/20',
+      iconColor: 'text-indigo-600 dark:text-indigo-400',
+    }));
+
+    const allIssues: PaletteItem[] = issues
+      .filter((i) => i.status !== 'resolved')
+      .map((i) => {
+        const sup = i.supplierId ? supplierMap.get(i.supplierId) : undefined;
+        return {
+          type: 'issue',
+          id: i.id,
+          label: i.title,
+          sub: [ISSUE_STATUS_LABELS[i.status], sup?.name, i.storeCodes.join(', '), i.sourceSnippet]
+            .filter(Boolean)
+            .join(' • '),
+          tag: ISSUE_CATEGORY_LABELS[i.category],
+          searchText: `${i.title} ${i.sourceSnippet || ''} ${i.zaloChatLabel || ''} ${i.storeCodes.join(' ')} ${sup?.name || ''} ${sup?.vendorCode || ''}`,
+          path: `/?tab=issues&q=${encodeURIComponent(i.title)}`,
+          copyText: i.sourceSnippet || i.title,
+          copyLabel: 'nội dung sự vụ',
+          icon: <SFClock size={16} />,
+          iconBg: i.priority === 'high' ? 'bg-rose-500/15 dark:bg-rose-500/22' : 'bg-violet-500/12 dark:bg-violet-500/20',
+          iconColor: i.priority === 'high' ? 'text-rose-600 dark:text-rose-400' : 'text-violet-600 dark:text-violet-400',
+        };
+      });
+
     const filterAndSort = (items: PaletteItem[]) => {
       if (tokens.length === 0) return items;
       return items
@@ -646,6 +727,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     const matchedLinks = filterAndSort(allLinks);
     const matchedAccounts = filterAndSort(allAccounts);
     const matchedStores = filterAndSort(allStores);
+    const matchedSuppliers = filterAndSort(allSuppliers);
+    const matchedIssues = filterAndSort(allIssues);
     const matchedSettings = filterAndSort(settingItems);
     const matchedActions = filterAndSort([...systemActions, ...navItems]);
 
@@ -655,12 +738,16 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         matchedLinks.length +
         matchedAccounts.length +
         matchedStores.length +
+        matchedSuppliers.length +
+        matchedIssues.length +
         matchedSettings.length +
         matchedActions.length,
       note: matchedNotes.length,
       link: matchedLinks.length,
       account: matchedAccounts.length,
       store: matchedStores.length,
+      supplier: matchedSuppliers.length,
+      issue: matchedIssues.length,
       setting: matchedSettings.length,
       action: matchedActions.length,
     };
@@ -674,6 +761,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           ...matchedLinks,
           ...matchedAccounts,
           ...matchedStores,
+          ...matchedSuppliers,
+          ...matchedIssues,
           ...matchedSettings,
           ...matchedActions,
         ];
@@ -701,6 +790,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       list = matchedAccounts;
     } else if (activeCategory === 'store') {
       list = matchedStores;
+    } else if (activeCategory === 'supplier') {
+      list = matchedSuppliers;
+    } else if (activeCategory === 'issue') {
+      list = matchedIssues;
     } else if (activeCategory === 'setting') {
       list = matchedSettings;
     } else if (activeCategory === 'action') {
@@ -708,7 +801,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     }
 
     return { results: list, counts: countsObj };
-  }, [query, activeCategory, notes, links, accounts, stores, settingItems, systemActions, navItems]);
+  }, [query, activeCategory, notes, links, accounts, stores, suppliers, issues, settingItems, systemActions, navItems]);
 
   // Reset highlight & scroll on query/category change
   useEffect(() => {
@@ -759,7 +852,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         } else {
           navigate(`/?tab=stores&q=${encodeURIComponent(item.tag || item.label || '')}`);
         }
-      } else if ((item.type === 'nav' || item.type === 'setting') && item.path) {
+      } else if (
+        (item.type === 'nav' ||
+          item.type === 'setting' ||
+          item.type === 'supplier' ||
+          item.type === 'issue') &&
+        item.path
+      ) {
         navigate(item.path);
       }
       handleClose();
@@ -808,7 +907,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         handleClose();
       } else if (e.key === 'Tab') {
         e.preventDefault();
-        const catKeys: FilterCategory[] = ['all', 'note', 'link', 'account', 'store', 'setting', 'action'];
+        const catKeys: FilterCategory[] = ['all', 'note', 'link', 'account', 'store', 'supplier', 'issue', 'setting', 'action'];
         const currentIdx = catKeys.indexOf(activeCategory);
         const nextIdx = e.shiftKey
           ? (currentIdx - 1 + catKeys.length) % catKeys.length
@@ -877,6 +976,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     { id: 'link', label: 'Links', count: counts.link },
     { id: 'account', label: 'Tài khoản', count: counts.account },
     { id: 'store', label: 'Cửa hàng', count: counts.store },
+    { id: 'supplier', label: 'NCC', count: counts.supplier },
+    { id: 'issue', label: 'Sự vụ', count: counts.issue },
     { id: 'setting', label: 'Cài đặt', count: counts.setting },
     { id: 'action', label: 'Tác vụ', count: counts.action },
   ];

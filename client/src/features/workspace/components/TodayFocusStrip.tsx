@@ -20,7 +20,14 @@ interface PendingTodoItem {
   text: string;
 }
 
-export const TodayFocusStrip: React.FC = React.memo(() => {
+export interface TodayFocusStripProps {
+  openIssuesCount?: number;
+  overdueIssuesCount?: number;
+  onOpenIssues?: () => void;
+}
+
+export const TodayFocusStrip: React.FC<TodayFocusStripProps> = React.memo(
+  ({ openIssuesCount = 0, overdueIssuesCount = 0, onOpenIssues }) => {
     const notes = useNoteStore((state) => state.notes);
     const openNote = useNoteStore((state) => state.openNote);
     const toggleNote = useNoteStore((state) => state.toggleNote);
@@ -220,6 +227,26 @@ export const TodayFocusStrip: React.FC = React.memo(() => {
                 <SFBell size={11} className="text-amber-500" />
                 <span className="tabular-nums">{summary.dueReminders}</span>
                 <span>nhắc nhở</span>
+              </button>
+            )}
+
+            {openIssuesCount > 0 && onOpenIssues && (
+              <button
+                type="button"
+                onClick={onOpenIssues}
+                className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11.5px] font-semibold active:scale-95 transition-[transform,background-color] duration-150 ease-spring cursor-pointer ${
+                  overdueIssuesCount > 0
+                    ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300 hover:bg-rose-500/24'
+                    : 'bg-violet-500/14 text-violet-700 dark:text-violet-300 hover:bg-violet-500/22'
+                }`}
+                title={
+                  overdueIssuesCount > 0
+                    ? `Có ${overdueIssuesCount} sự vụ quá hạn cần xử lý ngay`
+                    : 'Mở danh sách Sự vụ đang mở'
+                }
+              >
+                <span className="tabular-nums">{openIssuesCount}</span>
+                <span>sự vụ{overdueIssuesCount > 0 ? ` (${overdueIssuesCount} trễ)` : ''}</span>
               </button>
             )}
           </div>

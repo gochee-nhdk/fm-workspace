@@ -1,0 +1,45 @@
+{
+  "manifest_version": 3,
+  "name": "FM Workspace — Zalo Web Sidekick",
+  "version": "1.0.0",
+  "description": "Tra cứu Luật cứng NCC, ghim Sự vụ đang mở và chèn mẫu câu Zalo 1-chạm (không tự gửi, không đọc token Zalo).",
+  "permissions": [
+    "storage",
+    "sidePanel"
+  ],
+  "host_permissions": [
+    "https://chat.zalo.me/*",
+    "https://fm-workspace.vercel.app/*",
+    "http://localhost:5173/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "action": {
+    "default_title": "Mở FM Zalo Sidekick"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://fm-workspace.vercel.app/*",
+        "http://localhost:5173/*"
+      ],
+      "js": [
+        "content-fm.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://chat.zalo.me/*"
+      ],
+      "js": [
+        "content-zalo.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

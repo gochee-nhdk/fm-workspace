@@ -25,7 +25,7 @@ try {
     if (String(url).endsWith('/models')) {
       return new Response(
         JSON.stringify({
-          models: [{ name: 'models/gemini-2.5-flash', supportedGenerationMethods: ['generateContent'] }],
+          models: [{ name: 'models/gemini-4-hydrogen', supportedGenerationMethods: ['generateContent'] }],
         }),
         { status: 200 }
       );
@@ -35,7 +35,7 @@ try {
 
   const r1 = await probeKeyRealtime('AIzaSyTEST_ACTIVE_KEY_123456789012345');
   assert.strictEqual(r1.status, 'active', 'Expected active status');
-  assert.strictEqual(r1.model, 'gemini-2.5-flash');
+  assert.strictEqual(r1.model, 'gemini-4-hydrogen');
   assert.ok(capturedUrls.every((u) => !u.includes('key=')), 'API key must NEVER appear in URL query string');
   assert.ok(
     capturedHeaders.every((h) => h['x-goog-api-key'] === 'AIzaSyTEST_ACTIVE_KEY_123456789012345'),
@@ -48,7 +48,7 @@ try {
     if (String(url).endsWith('/models')) {
       return new Response(
         JSON.stringify({
-          models: [{ name: 'models/gemini-2.5-flash', supportedGenerationMethods: ['generateContent'] }],
+          models: [{ name: 'models/gemini-4-hydrogen', supportedGenerationMethods: ['generateContent'] }],
         }),
         { status: 200 }
       );

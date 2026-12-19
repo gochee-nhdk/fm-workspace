@@ -1,4 +1,4 @@
-import { STORES, idbGetAll, idbGetById, idbPut, idbDelete } from './storage/indexedDb';
+import { STORES, idbGetById, idbGetByIndex, idbPut, idbDelete } from './storage/indexedDb';
 import { formatFileSize } from './noteImageService';
 import { autoBackupManager } from './autoBackupManager';
 
@@ -75,10 +75,9 @@ export const attachmentService = {
   async saveAttachment(file: File | Blob, name: string): Promise<{ id: string; size: number; sizeStr: string; url: string }> {
     const hash = await computeBlobSha256(file);
 
-    // BUG-012: Check if an identical attachment already exists in IndexedDB
+    // BUG-012: O(1) index lookup by SHA-256 hash instead of loading all blobs into RAM
     try {
-      const existingAttachments = await idbGetAll<StoredAttachment>(STORES.ATTACHMENTS);
-      const duplicate = existingAttachments.find((a) => Boolean(a.hash && a.hash === hash));
+      const duplicate = await idbGetByIndex<StoredAttachment>(STORES.ATTACHMENTS, 'hash', hash);
 
       if (duplicate) {
         // Reuse the existing attachment record to avoid duplicate blob storage

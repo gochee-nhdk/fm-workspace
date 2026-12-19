@@ -92,6 +92,18 @@ class DataService {
 
   // ==================== ACTIVITY LOG ====================
   // Note: NEVER pass password into details or log records!
+  private activityWritesSincePrune = 0;
+
+  private async pruneOldActivities(maxEntries = 400): Promise<void> {
+    try {
+      const items = await idbGetAll<ActivityLogItem>(STORES.ACTIVITIES);
+      if (items.length <= maxEntries) return;
+      const sorted = items.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+      const stale = sorted.slice(maxEntries);
+      await Promise.all(stale.map((item) => idbDelete(STORES.ACTIVITIES, item.id).catch(() => {})));
+    } catch (_) {}
+  }
+
   async logActivity(
     action: ActivityLogItem['action'],
     dataset: ActivityLogItem['dataset'],
@@ -108,6 +120,11 @@ class DataService {
         details,
       };
       await idbPut(STORES.ACTIVITIES, activity);
+      this.activityWritesSincePrune += 1;
+      if (this.activityWritesSincePrune === 1 || this.activityWritesSincePrune >= 25) {
+        this.activityWritesSincePrune = 2;
+        void this.pruneOldActivities();
+      }
       // Auto-sync workspace to server dual-storage
       autoBackupManager.scheduleSync();
     } catch (err) {

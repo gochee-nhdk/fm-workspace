@@ -161,6 +161,8 @@ function isStableFlashGeminiModel(name) {
   if (!SAFE_MODEL_NAME_RE.test(clean)) return false;
   const lower = clean.toLowerCase();
   if (!lower.startsWith('gemini-')) return false;
+  const verMatch = lower.match(/^gemini-(\d+(?:\.\d+)?)-/);
+  if (!verMatch || parseFloat(verMatch[1]) < 3.1) return false;
   const isGen4Fast = /^gemini-4(?:\.\d+)?-(?:hydrogen|neon|carbon)(?:-|$)/.test(lower);
   if (!isGen4Fast && !lower.includes('flash')) return false;
   for (const token of EXCLUDED_GEMINI_MODEL_TOKENS) {

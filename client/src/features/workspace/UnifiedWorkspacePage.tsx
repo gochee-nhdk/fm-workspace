@@ -8,10 +8,13 @@ import {
   SFArrowDownDocument,
   SFArrowUpDocument,
   SFDocumentOnClipboard,
+  SFArchivebox,
+  SFBell,
+  SFMagnifyingglass,
 } from 'sf-symbols-lib';
 import { Button } from '@/components/ui/button';
 import { dataService } from '@/services/dataService';
-import { LinkItem, AccountItem, StoreItem } from '@/types/workspace';
+import { LinkItem, AccountItem, StoreItem, SupplierItem, ProcurementIssueItem } from '@/types/workspace';
 import { LinkDrawerForm } from '@/components/forms/LinkDrawerForm';
 import { AccountDrawerForm } from '@/components/forms/AccountDrawerForm';
 import { StoreDrawerForm } from '@/components/forms/StoreDrawerForm';
@@ -27,6 +30,13 @@ import { WorkspaceSearchBar } from './components/WorkspaceSearchBar';
 import { WorkspaceTables } from './components/WorkspaceTables';
 import { BatchActionBar } from './components/BatchActionBar';
 import { TodayFocusStrip } from './components/TodayFocusStrip';
+import {
+  useProcurementData,
+  SuppliersView,
+  IssuesView,
+  SupplierFormModal,
+  IssueFormModal,
+} from './components/ProcurementViews';
 import { sortLinksWithFavorites } from './utils/linkSort';
 import { formatStoreSummary } from './utils/storeFormat';
 
@@ -34,24 +44,47 @@ const loadQuickPasteModal = () =>
   import('@/components/excel/QuickPasteModal').then((m) => ({ default: m.QuickPasteModal }));
 const QuickPasteModal = React.lazy(loadQuickPasteModal);
 
-const TAB_ORDER = ['accounts', 'links', 'stores'] as const;
+type UnifiedTabType = WorkspaceTabType | 'suppliers' | 'issues';
+const TAB_ORDER = ['accounts', 'links', 'stores', 'suppliers', 'issues'] as const;
+
+function resolveUnifiedTab(raw: string | null): UnifiedTabType {
+  if (raw === 'links' || raw === 'stores' || raw === 'suppliers' || raw === 'issues') {
+    return raw;
+  }
+  return 'accounts';
+}
 
 export const UnifiedWorkspacePage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
-  const tabFromUrl = searchParams.get('tab') as WorkspaceTabType | null;
+  const tabFromUrl = searchParams.get('tab');
 
-  const [activeTab, setActiveTab] = useState<WorkspaceTabType>(
-    tabFromUrl === 'links' || tabFromUrl === 'stores' ? tabFromUrl : 'accounts'
-  );
+  const [activeTab, setActiveTab] = useState<UnifiedTabType>(() => resolveUnifiedTab(tabFromUrl));
 
   // Keep activeTab in sync when URL query param changes (e.g. redirect or Back/Forward)
   useEffect(() => {
-    const resolved: WorkspaceTabType =
-      tabFromUrl === 'links' || tabFromUrl === 'stores' ? tabFromUrl : 'accounts';
+    const resolved = resolveUnifiedTab(tabFromUrl);
     setActiveTab((prev) => (prev !== resolved ? resolved : prev));
   }, [tabFromUrl]);
 
   const { animationClass } = useDirectionalTab(activeTab, TAB_ORDER);
+  const isProcurementTab = activeTab === 'suppliers' || activeTab === 'issues';
+  const tableTab: WorkspaceTabType = activeTab === 'links' || activeTab === 'stores' ? activeTab : 'accounts';
+
+  const { suppliers, issues, reloadProcurement } = useProcurementData();
+  const { openIssuesCount, overdueIssuesCount } = useMemo(() => {
+    const now = Date.now();
+    let openCount = 0;
+    let overdueCount = 0;
+    for (const iss of issues) {
+      if (iss.status === 'resolved') continue;
+      openCount += 1;
+      if (iss.dueAt) {
+        const t = new Date(iss.dueAt).getTime();
+        if (!Number.isNaN(t) && t < now) overdueCount += 1;
+      }
+    }
+    return { openIssuesCount: openCount, overdueIssuesCount: overdueCount };
+  }, [issues]);
 
   const {
     links,
@@ -83,7 +116,7 @@ export const UnifiedWorkspacePage: React.FC = () => {
     handlePointerDown,
     handleTouchStart,
     handleKeyboardReorder,
-  } = useTableDragAndDrop(activeTab, handleReorder);
+  } = useTableDragAndDrop(tableTab, handleReorder);
 
   // Search & Filter
   const [search, setSearch] = useState('');
@@ -121,6 +154,11 @@ export const UnifiedWorkspacePage: React.FC = () => {
   const [editingStore, setEditingStore] = useState<StoreItem | null>(null);
   const [previewMapStore, setPreviewMapStore] = useState<StoreItem | null>(null);
 
+  const [supplierModalOpen, setSupplierModalOpen] = useState(false);
+  const [editingSupplier, setEditingSupplier] = useState<SupplierItem | null>(null);
+  const [issueModalOpen, setIssueModalOpen] = useState(false);
+  const [editingIssue, setEditingIssue] = useState<ProcurementIssueItem | null>(null);
+
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
@@ -131,8 +169,7 @@ export const UnifiedWorkspacePage: React.FC = () => {
     const qFromUrl = searchParams.get('q');
     if (actionFromUrl !== 'add' && qFromUrl === null) return;
 
-    const resolvedTab: WorkspaceTabType =
-      tabFromUrl === 'links' || tabFromUrl === 'stores' ? tabFromUrl : 'accounts';
+    const resolvedTab = resolveUnifiedTab(tabFromUrl);
 
     if (actionFromUrl === 'add') {
       if (resolvedTab === 'links') {
@@ -144,6 +181,12 @@ export const UnifiedWorkspacePage: React.FC = () => {
       } else if (resolvedTab === 'stores') {
         setEditingStore(null);
         setStoreDrawerOpen(true);
+      } else if (resolvedTab === 'suppliers') {
+        setEditingSupplier(null);
+        setSupplierModalOpen(true);
+      } else if (resolvedTab === 'issues') {
+        setEditingIssue(null);
+        setIssueModalOpen(true);
       }
     }
 
@@ -173,6 +216,8 @@ export const UnifiedWorkspacePage: React.FC = () => {
         linkDrawerOpen ||
         accountDrawerOpen ||
         storeDrawerOpen ||
+        supplierModalOpen ||
+        issueModalOpen ||
         !!previewMapStore ||
         !!deleteTarget ||
         batchDeleteOpen;
@@ -192,6 +237,8 @@ export const UnifiedWorkspacePage: React.FC = () => {
     linkDrawerOpen,
     accountDrawerOpen,
     storeDrawerOpen,
+    supplierModalOpen,
+    issueModalOpen,
     previewMapStore,
     deleteTarget,
     batchDeleteOpen,
@@ -202,12 +249,12 @@ export const UnifiedWorkspacePage: React.FC = () => {
   }, []);
 
   const handleTabChange = useCallback(
-    (tab: WorkspaceTabType) => {
+    (tab: UnifiedTabType) => {
       setActiveTab(tab);
       setSearch('');
       setSelectedCategory('ALL');
       setSelectedStoreType('ALL');
-        setSelectedIds(new Set());
+      setSelectedIds(new Set());
       startTransition(() => {
         setSearchParams({ tab }, { replace: true });
       });
@@ -357,6 +404,10 @@ export const UnifiedWorkspacePage: React.FC = () => {
 
   // Prune selectedIds whenever visible list changes so hidden rows are never targeted
   useEffect(() => {
+    if (isProcurementTab) {
+      setSelectedIds((prev) => (prev.size === 0 ? prev : new Set()));
+      return;
+    }
     const visibleIds = new Set(
       (activeTab === 'links'
         ? filteredLinks
@@ -375,7 +426,7 @@ export const UnifiedWorkspacePage: React.FC = () => {
       });
       return changed ? next : prev;
     });
-  }, [activeTab, filteredLinks, filteredAccounts, filteredStores]);
+  }, [activeTab, isProcurementTab, filteredLinks, filteredAccounts, filteredStores]);
 
   const handleClearFilters = useCallback(() => {
     setSearch('');
@@ -462,16 +513,16 @@ export const UnifiedWorkspacePage: React.FC = () => {
   }, [selectedIds, activeTab, filteredStores, filteredLinks, filteredAccounts]);
 
   const handleConfirmBatchDelete = useCallback(async () => {
-    if (selectedIds.size === 0) return;
+    if (selectedIds.size === 0 || isProcurementTab) return;
     try {
-      await deleteBatchItems(activeTab, Array.from(selectedIds));
+      await deleteBatchItems(tableTab, Array.from(selectedIds));
       setSelectedIds(new Set());
       setBatchDeleteOpen(false);
     } catch (err) {
       console.error('Lỗi khi xóa hàng loạt:', err);
       toast.error('Lỗi khi xóa hàng loạt các mục');
     }
-  }, [selectedIds, activeTab, deleteBatchItems]);
+  }, [selectedIds, isProcurementTab, tableTab, deleteBatchItems]);
 
   const handleOpenAdd = useCallback(() => {
     if (activeTab === 'links') {
@@ -483,6 +534,12 @@ export const UnifiedWorkspacePage: React.FC = () => {
     } else if (activeTab === 'stores') {
       setEditingStore(null);
       setStoreDrawerOpen(true);
+    } else if (activeTab === 'suppliers') {
+      setEditingSupplier(null);
+      setSupplierModalOpen(true);
+    } else if (activeTab === 'issues') {
+      setEditingIssue(null);
+      setIssueModalOpen(true);
     }
   }, [activeTab]);
 
@@ -513,49 +570,59 @@ export const UnifiedWorkspacePage: React.FC = () => {
             <SegmentedNavigation
               label="Danh mục bảng tính"
               activeId={activeTab}
-              onChange={(tab) => handleTabChange(tab as WorkspaceTabType)}
+              onChange={(tab) => handleTabChange(tab as UnifiedTabType)}
               items={[
                 { id: 'accounts', label: 'Tài khoản', icon: <SFShieldFill size={16} /> },
                 { id: 'links', label: 'Links', icon: <SFLink size={16} /> },
                 { id: 'stores', label: 'DS Cửa hàng', icon: <SFStorefront size={16} /> },
+                { id: 'suppliers', label: 'NCC', icon: <SFArchivebox size={16} /> },
+                {
+                  id: 'issues',
+                  label: openIssuesCount > 0 ? `Sự vụ (${openIssuesCount})` : 'Sự vụ',
+                  icon: <SFBell size={16} />,
+                },
               ]}
             />
           </div>
 
           <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap shrink-0">
-            <Button
-              variant="liquiGlass"
-              size="sm"
-              className="h-[38px] px-3.5 sm:px-4 rounded-full text-[13px] leading-none font-medium whitespace-nowrap shrink-0"
-              onClick={handleExport}
-              icon={<SFArrowUpDocument size={14} className="text-[#0066cc] dark:text-[#2997ff]" />}
-              title="Xuất bảng tính hiện tại ra file Excel (.xlsx)"
-            >
-              Xuất
-            </Button>
+            {!isProcurementTab && (
+              <>
+                <Button
+                  variant="liquiGlass"
+                  size="sm"
+                  className="h-[38px] px-3.5 sm:px-4 rounded-full text-[13px] leading-none font-medium whitespace-nowrap shrink-0"
+                  onClick={handleExport}
+                  icon={<SFArrowUpDocument size={14} className="text-[#0066cc] dark:text-[#2997ff]" />}
+                  title="Xuất bảng tính hiện tại ra file Excel (.xlsx)"
+                >
+                  Xuất
+                </Button>
 
-            <Button
-              variant="liquiGlass"
-              size="sm"
-              className="h-[38px] px-3.5 sm:px-4 rounded-full text-[13px] leading-none font-medium whitespace-nowrap shrink-0"
-              onPointerEnter={() => void loadQuickPasteModal().catch(() => {})}
-              onClick={() => setQuickPasteOpen(true)}
-              icon={<SFDocumentOnClipboard size={14} className="text-amber-600 dark:text-amber-400" />}
-              title="Dán nhanh nhiều dòng từ Excel, Google Sheets hoặc Zalo"
-            >
-              Dán nhanh
-            </Button>
+                <Button
+                  variant="liquiGlass"
+                  size="sm"
+                  className="h-[38px] px-3.5 sm:px-4 rounded-full text-[13px] leading-none font-medium whitespace-nowrap shrink-0"
+                  onPointerEnter={() => void loadQuickPasteModal().catch(() => {})}
+                  onClick={() => setQuickPasteOpen(true)}
+                  icon={<SFDocumentOnClipboard size={14} className="text-amber-600 dark:text-amber-400" />}
+                  title="Dán nhanh nhiều dòng từ Excel, Google Sheets hoặc Zalo"
+                >
+                  Dán nhanh
+                </Button>
 
-            <Button
-              variant="liquiGlass"
-              size="sm"
-              className="h-[38px] px-3.5 sm:px-4 rounded-full text-[13px] leading-none font-medium whitespace-nowrap shrink-0"
-              onClick={() => window.dispatchEvent(new CustomEvent('fm:open-import'))}
-              icon={<SFArrowDownDocument size={14} className="text-emerald-600 dark:text-emerald-400" />}
-              title="Nhập file Excel vào hệ thống"
-            >
-              Nhập
-            </Button>
+                <Button
+                  variant="liquiGlass"
+                  size="sm"
+                  className="h-[38px] px-3.5 sm:px-4 rounded-full text-[13px] leading-none font-medium whitespace-nowrap shrink-0"
+                  onClick={() => window.dispatchEvent(new CustomEvent('fm:open-import'))}
+                  icon={<SFArrowDownDocument size={14} className="text-emerald-600 dark:text-emerald-400" />}
+                  title="Nhập file Excel vào hệ thống"
+                >
+                  Nhập
+                </Button>
+              </>
+            )}
 
             <Button
               variant="primary"
@@ -566,70 +633,138 @@ export const UnifiedWorkspacePage: React.FC = () => {
               {activeTab === 'accounts' && 'Thêm Tài khoản'}
               {activeTab === 'links' && 'Thêm Link'}
               {activeTab === 'stores' && 'Thêm Cửa hàng'}
+              {activeTab === 'suppliers' && 'Thêm NCC'}
+              {activeTab === 'issues' && 'Thêm Sự vụ'}
             </Button>
           </div>
         </div>
       </div>
 
       <div className="max-w-7xl mx-auto space-y-4 mt-4">
-        <TodayFocusStrip />
-
-        <WorkspaceSearchBar
-          activeTab={activeTab}
-          search={search}
-          onSearchChange={setSearch}
-          selectedCategory={selectedCategory}
-          onSelectCategory={setSelectedCategory}
-          categories={categories}
-          links={links}
-          selectedStoreType={selectedStoreType}
-          onSelectStoreType={setSelectedStoreType}
-          storeTypes={storeTypes}
-          storeTypeCounts={storeTypeCounts}
-          totalStoresCount={stores.length}
-          resultCount={resultCount}
+        <TodayFocusStrip
+          openIssuesCount={openIssuesCount}
+          overdueIssuesCount={overdueIssuesCount}
+          onOpenIssues={() => handleTabChange('issues')}
         />
 
-        <WorkspaceTables
-          activeTab={activeTab}
-          animationClass={animationClass}
-          loading={loading}
-          loadError={loadError}
-          onRetryLoad={loadData}
-          search={search}
-          selectedCategory={selectedCategory}
-          selectedStoreType={selectedStoreType}
-          onClearFilters={handleClearFilters}
-          onOpenAdd={handleOpenAdd}
-          filteredLinks={filteredLinks}
-          filteredAccounts={filteredAccounts}
-          filteredStores={filteredStores}
-          selectedIds={selectedIds}
-          onToggleSelect={handleToggleSelect}
-          onSelectAll={handleSelectAll}
-          draggedId={draggedId}
-          dragOverId={dragOverId}
-          dropPosition={dropPosition}
-          onDragStart={handleDragStart}
-          onDragOver={handleDragOver}
-          onDragLeave={handleDragLeave}
-          onDrop={handleDrop}
-          onDragEnd={handleDragEnd}
-          onPointerDownRow={handlePointerDown}
-          onTouchStartRow={handleTouchStart}
-          onKeyboardReorder={handleKeyboardReorder}
-          copiedKey={copiedKey}
-          onCopy={handleCopy}
-          showPasswordMap={showPasswordMap}
-          onTogglePassword={handleTogglePassword}
-          onEditLink={handleEditLink}
-          onDeleteLink={handleDeleteLink}
-          onEditAccount={handleEditAccount}
-          onDeleteAccount={handleDeleteAccount}
-          onPreviewMapStore={handlePreviewMapStore}
-          onEditStore={handleEditStore}
-          onDeleteStore={handleDeleteStore}
-        />
+        {isProcurementTab ? (
+          <div className={`space-y-4 ${animationClass}`}>
+            <div className="glass-material rounded-[18px] px-3.5 py-2 flex items-center gap-2.5">
+              <SFMagnifyingglass size={15} className="text-[#86868b] shrink-0" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={
+                  activeTab === 'suppliers'
+                    ? 'Tìm mã SAP, tên NCC, tên nhóm Zalo, MOQ, quy định đổi date...'
+                    : 'Tìm tiêu đề sự vụ, mã CH, NCC, trích đoạn Zalo...'
+                }
+                className="flex-1 bg-transparent border-0 outline-none text-[13.5px] text-[#1d1d1f] dark:text-[#f5f5f7] placeholder:text-[#86868b]"
+              />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch('')}
+                  className="text-[12px] font-medium text-[#0066cc] dark:text-[#4da6ff] cursor-pointer"
+                >
+                  Xóa lọc
+                </button>
+              )}
+            </div>
+
+            {activeTab === 'suppliers' ? (
+              <SuppliersView
+                suppliers={suppliers}
+                issues={issues}
+                search={debouncedSearch}
+                onEdit={(s) => {
+                  setEditingSupplier(s);
+                  setSupplierModalOpen(true);
+                }}
+                onAdd={() => {
+                  setEditingSupplier(null);
+                  setSupplierModalOpen(true);
+                }}
+                onReload={() => void reloadProcurement()}
+              />
+            ) : (
+              <IssuesView
+                issues={issues}
+                suppliers={suppliers}
+                search={debouncedSearch}
+                onEdit={(i) => {
+                  setEditingIssue(i);
+                  setIssueModalOpen(true);
+                }}
+                onAdd={() => {
+                  setEditingIssue(null);
+                  setIssueModalOpen(true);
+                }}
+                onReload={() => void reloadProcurement()}
+              />
+            )}
+          </div>
+        ) : (
+          <>
+            <WorkspaceSearchBar
+              activeTab={tableTab}
+              search={search}
+              onSearchChange={setSearch}
+              selectedCategory={selectedCategory}
+              onSelectCategory={setSelectedCategory}
+              categories={categories}
+              links={links}
+              selectedStoreType={selectedStoreType}
+              onSelectStoreType={setSelectedStoreType}
+              storeTypes={storeTypes}
+              storeTypeCounts={storeTypeCounts}
+              totalStoresCount={stores.length}
+              resultCount={resultCount}
+            />
+
+            <WorkspaceTables
+              activeTab={tableTab}
+              animationClass={animationClass}
+              loading={loading}
+              loadError={loadError}
+              onRetryLoad={loadData}
+              search={search}
+              selectedCategory={selectedCategory}
+              selectedStoreType={selectedStoreType}
+              onClearFilters={handleClearFilters}
+              onOpenAdd={handleOpenAdd}
+              filteredLinks={filteredLinks}
+              filteredAccounts={filteredAccounts}
+              filteredStores={filteredStores}
+              selectedIds={selectedIds}
+              onToggleSelect={handleToggleSelect}
+              onSelectAll={handleSelectAll}
+              draggedId={draggedId}
+              dragOverId={dragOverId}
+              dropPosition={dropPosition}
+              onDragStart={handleDragStart}
+              onDragOver={handleDragOver}
+              onDragLeave={handleDragLeave}
+              onDrop={handleDrop}
+              onDragEnd={handleDragEnd}
+              onPointerDownRow={handlePointerDown}
+              onTouchStartRow={handleTouchStart}
+              onKeyboardReorder={handleKeyboardReorder}
+              copiedKey={copiedKey}
+              onCopy={handleCopy}
+              showPasswordMap={showPasswordMap}
+              onTogglePassword={handleTogglePassword}
+              onEditLink={handleEditLink}
+              onDeleteLink={handleDeleteLink}
+              onEditAccount={handleEditAccount}
+              onDeleteAccount={handleDeleteAccount}
+              onPreviewMapStore={handlePreviewMapStore}
+              onEditStore={handleEditStore}
+              onDeleteStore={handleDeleteStore}
+            />
+          </>
+        )}
 
         <LinkDrawerForm
           isOpen={linkDrawerOpen}
@@ -710,11 +845,26 @@ export const UnifiedWorkspacePage: React.FC = () => {
           store={previewMapStore}
         />
 
+        <SupplierFormModal
+          open={supplierModalOpen}
+          initial={editingSupplier}
+          onClose={() => setSupplierModalOpen(false)}
+          onSaved={() => void reloadProcurement()}
+        />
+
+        <IssueFormModal
+          open={issueModalOpen}
+          initial={editingIssue}
+          suppliers={suppliers}
+          onClose={() => setIssueModalOpen(false)}
+          onSaved={() => void reloadProcurement()}
+        />
+
         {(quickPasteOpen || hasOpenedQuickPaste) && (
           <React.Suspense fallback={null}>
             <QuickPasteModal
               isOpen={quickPasteOpen}
-              activeTab={activeTab}
+              activeTab={tableTab}
               onClose={() => setQuickPasteOpen(false)}
               onImported={async () => {
                 await loadData({ silent: true });

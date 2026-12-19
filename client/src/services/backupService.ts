@@ -27,6 +27,8 @@ import {
   LinkItem,
   AccountItem,
   StoreItem,
+  SupplierItem,
+  ProcurementIssueItem,
   ActivityLogItem,
   QuickNoteItem,
   SerializedAttachment,
@@ -378,10 +380,12 @@ async function exportFullBackup(options: BackupExportOptions = {}): Promise<void
   }
 
   // 1. Collect all data from IndexedDB & noteService in parallel (guarantees both IDB + localStorage cache)
-  const [links, rawAccounts, stores, allNotes, rawActivities, rawAttachments] = await Promise.all([
+  const [links, rawAccounts, stores, suppliers, issues, allNotes, rawActivities, rawAttachments] = await Promise.all([
     idbGetAll<LinkItem>(STORES.LINKS),
     idbGetAll<AccountItem>(STORES.ACCOUNTS),
     idbGetAll<StoreItem>(STORES.STORES),
+    idbGetAll<SupplierItem>(STORES.SUPPLIERS).catch(() => [] as SupplierItem[]),
+    idbGetAll<ProcurementIssueItem>(STORES.ISSUES).catch(() => [] as ProcurementIssueItem[]),
     noteService.getAllNotes(),
     includeActivities ? idbGetAll<ActivityLogItem>(STORES.ACTIVITIES) : Promise.resolve([]),
     idbGetAll<StoredAttachment>(STORES.ATTACHMENTS),
@@ -445,11 +449,13 @@ async function exportFullBackup(options: BackupExportOptions = {}): Promise<void
   // 3. Collect full settings (non-sensitive)
   const settings = collectExportSettings();
 
-  // 4. Build payload without PO Tracker data
+  // 4. Build payload (includes lightweight Supplier Hard-Rules & Open Issues)
   const payload: FMBackupPayload = {
     links,
     accounts, // passwords included — user's own data on their machine
     stores,
+    suppliers,
+    issues,
     notes: remappedNotes,
     attachments,
     activities: rawActivities,
@@ -482,6 +488,8 @@ async function exportFullBackup(options: BackupExportOptions = {}): Promise<void
         links: links.length,
         accounts: accounts.length,
         stores: stores.length,
+        suppliers: suppliers.length,
+        issues: issues.length,
         notes: textNotes.length,
         todos: todoNotes.length,
         attachments: attachments.length,
@@ -587,6 +595,8 @@ interface WorkspaceRollbackSnapshot {
   links: LinkItem[];
   accounts: AccountItem[];
   stores: StoreItem[];
+  suppliers: SupplierItem[];
+  issues: ProcurementIssueItem[];
   notes: QuickNoteItem[];
   activities: ActivityLogItem[];
   attachments: StoredAttachment[];
@@ -605,6 +615,8 @@ async function restoreWorkspaceSnapshot(snapshot: WorkspaceRollbackSnapshot): Pr
   await restoreStore(STORES.LINKS, snapshot.links);
   await restoreStore(STORES.ACCOUNTS, snapshot.accounts);
   await restoreStore(STORES.STORES, snapshot.stores);
+  await restoreStore(STORES.SUPPLIERS, snapshot.suppliers);
+  await restoreStore(STORES.ISSUES, snapshot.issues);
   await restoreStore(STORES.NOTES, snapshot.notes);
   await restoreStore(STORES.ACTIVITIES, snapshot.activities);
   await restoreStore(STORES.ATTACHMENTS, snapshot.attachments);
@@ -712,6 +724,8 @@ async function importFullBackup(
     existingLinks,
     existingAccounts,
     existingStores,
+    existingSuppliers,
+    existingIssues,
     existingNotes,
     existingActivities,
     existingAttachments,
@@ -719,6 +733,8 @@ async function importFullBackup(
     idbGetAll<LinkItem>(STORES.LINKS),
     idbGetAll<AccountItem>(STORES.ACCOUNTS),
     idbGetAll<StoreItem>(STORES.STORES),
+    idbGetAll<SupplierItem>(STORES.SUPPLIERS).catch(() => [] as SupplierItem[]),
+    idbGetAll<ProcurementIssueItem>(STORES.ISSUES).catch(() => [] as ProcurementIssueItem[]),
     idbGetAll<QuickNoteItem>(STORES.NOTES),
     idbGetAll<ActivityLogItem>(STORES.ACTIVITIES),
     idbGetAll<StoredAttachment>(STORES.ATTACHMENTS),
@@ -740,6 +756,8 @@ async function importFullBackup(
     links: existingLinks.map((x) => ({ ...x })),
     accounts: existingAccounts.map((x) => ({ ...x })),
     stores: existingStores.map((x) => ({ ...x })),
+    suppliers: existingSuppliers.map((x) => ({ ...x })),
+    issues: existingIssues.map((x) => ({ ...x })),
     notes: existingNotes.map((x) => ({ ...x })),
     activities: existingActivities.map((x) => ({ ...x })),
     attachments: existingAttachments.map((x) => ({ ...x })),
@@ -981,6 +999,71 @@ async function importFullBackup(
       await idbPut<ActivityLogItem>(STORES.ACTIVITIES, { ...act, id: nextActId });
     }
 
+    // ── Step 9b: Import Suppliers & Procurement Issues (backward-compatible optional arrays)
+    const supplierIdMap = new Map<string, string>();
+    const incomingSuppliers = Array.isArray(payload.suppliers) ? payload.suppliers : [];
+    if (incomingSuppliers.length > 0) {
+      const existingSupById = new Map(existingSuppliers.map((s) => [s.id, s]));
+      let supImported = 0;
+      for (const sup of incomingSuppliers) {
+        if (!sup || typeof sup !== 'object' || !sup.name) continue;
+        const safeZaloUrl = sup.zaloUrl ? sanitizeUrl(sup.zaloUrl) || undefined : undefined;
+        const cleanSup: SupplierItem = { ...sup, zaloUrl: safeZaloUrl };
+        const dup = cleanSup.id ? existingSupById.get(cleanSup.id) : undefined;
+        if (dup) {
+          if (conflictStrategy === 'skip') {
+            supplierIdMap.set(cleanSup.id, dup.id);
+            result.skipped++;
+            continue;
+          }
+          const targetId = conflictStrategy === 'overwrite' ? dup.id : mintId('sup');
+          supplierIdMap.set(cleanSup.id, targetId);
+          await idbPut<SupplierItem>(STORES.SUPPLIERS, { ...cleanSup, id: targetId, updatedAt: now });
+          supImported++;
+          continue;
+        }
+        const targetId = cleanSup.id || mintId('sup');
+        if (cleanSup.id) supplierIdMap.set(cleanSup.id, targetId);
+        await idbPut<SupplierItem>(STORES.SUPPLIERS, { ...cleanSup, id: targetId, updatedAt: now });
+        supImported++;
+      }
+      result.suppliers = supImported;
+    }
+
+    const incomingIssues = Array.isArray(payload.issues) ? payload.issues : [];
+    if (incomingIssues.length > 0) {
+      const existingIssueById = new Map(existingIssues.map((i) => [i.id, i]));
+      let issueImported = 0;
+      for (const iss of incomingIssues) {
+        if (!iss || typeof iss !== 'object' || !iss.title) continue;
+        const remappedSupplierId =
+          iss.supplierId && supplierIdMap.has(iss.supplierId)
+            ? supplierIdMap.get(iss.supplierId)
+            : iss.supplierId;
+        const cleanIss: ProcurementIssueItem = {
+          ...iss,
+          supplierId: remappedSupplierId,
+          storeCodes: Array.isArray(iss.storeCodes) ? iss.storeCodes : [],
+          sourceSnippet: iss.sourceSnippet ? String(iss.sourceSnippet).slice(0, 500) : undefined,
+          zaloChatLabel: iss.zaloChatLabel ? String(iss.zaloChatLabel).slice(0, 120) : undefined,
+        };
+        const dup = cleanIss.id ? existingIssueById.get(cleanIss.id) : undefined;
+        if (dup) {
+          if (conflictStrategy === 'skip') {
+            result.skipped++;
+            continue;
+          }
+          const targetId = conflictStrategy === 'overwrite' ? dup.id : mintId('iss');
+          await idbPut<ProcurementIssueItem>(STORES.ISSUES, { ...cleanIss, id: targetId, updatedAt: now });
+          issueImported++;
+          continue;
+        }
+        await idbPut<ProcurementIssueItem>(STORES.ISSUES, { ...cleanIss, id: cleanIss.id || mintId('iss'), updatedAt: now });
+        issueImported++;
+      }
+      result.issues = issueImported;
+    }
+
     // Note: If an older backup has poOrders/poFolders, they are safely ignored
 
     // ── Step 10: Restore full settings (opt-in only, allowlisted theme + live Zustand sync)
@@ -1066,10 +1149,12 @@ async function generateBackupPayload(
 ): Promise<{ payloadStr: string; checksum: string; itemCounts: any }> {
   const includeAttachments = options.includeAttachments !== false;
 
-  const [links, rawAccounts, stores, allNotes, rawActivities, rawAttachments] = await Promise.all([
+  const [links, rawAccounts, stores, suppliers, issues, allNotes, rawActivities, rawAttachments] = await Promise.all([
     idbGetAll<LinkItem>(STORES.LINKS),
     idbGetAll<AccountItem>(STORES.ACCOUNTS),
     idbGetAll<StoreItem>(STORES.STORES),
+    idbGetAll<SupplierItem>(STORES.SUPPLIERS).catch(() => [] as SupplierItem[]),
+    idbGetAll<ProcurementIssueItem>(STORES.ISSUES).catch(() => [] as ProcurementIssueItem[]),
     noteService.getAllNotes(),
     idbGetAll<ActivityLogItem>(STORES.ACTIVITIES),
     includeAttachments ? idbGetAll<StoredAttachment>(STORES.ATTACHMENTS) : Promise.resolve([] as StoredAttachment[]),
@@ -1131,6 +1216,8 @@ async function generateBackupPayload(
     links,
     accounts,
     stores,
+    suppliers,
+    issues,
     notes: remappedNotes,
     attachments,
     activities: rawActivities,
@@ -1147,6 +1234,8 @@ async function generateBackupPayload(
       links: links.length,
       accounts: accounts.length,
       stores: stores.length,
+      suppliers: suppliers.length,
+      issues: issues.length,
       notes: textNotes.length,
       todos: todoNotes.length,
       attachments: attachments.length,

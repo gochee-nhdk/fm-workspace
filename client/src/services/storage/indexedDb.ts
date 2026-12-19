@@ -1,6 +1,6 @@
 // Native IndexedDB Engine with high-performance persistent storage
 const DB_NAME = 'FM_WORKSPACE_DB';
-const DB_VERSION = 4;
+const DB_VERSION = 5;
 const LEGACY_FAKE_TOKEN = 'cloud-web-session';
 
 const readPersistedUserId = (): string | null => {
@@ -68,6 +68,8 @@ export const STORES = {
   LINKS: 'links',
   ACCOUNTS: 'accounts',
   STORES: 'stores',
+  SUPPLIERS: 'suppliers',
+  ISSUES: 'issues',
   ACTIVITIES: 'activities',
   NOTES: 'notes',
   ATTACHMENTS: 'attachments',
@@ -143,6 +145,20 @@ export const getDB = (): Promise<IDBDatabase> => {
             attachStore.createIndex('hash', 'hash', { unique: false });
           }
         } catch (_) {}
+      }
+
+      if (!db.objectStoreNames.contains(STORES.SUPPLIERS)) {
+        const supStore = db.createObjectStore(STORES.SUPPLIERS, { keyPath: 'id' });
+        supStore.createIndex('vendorCode', 'vendorCode', { unique: false });
+        supStore.createIndex('name', 'name', { unique: false });
+        supStore.createIndex('favorite', 'favorite', { unique: false });
+      }
+
+      if (!db.objectStoreNames.contains(STORES.ISSUES)) {
+        const issueStore = db.createObjectStore(STORES.ISSUES, { keyPath: 'id' });
+        issueStore.createIndex('supplierId', 'supplierId', { unique: false });
+        issueStore.createIndex('status', 'status', { unique: false });
+        issueStore.createIndex('dueAt', 'dueAt', { unique: false });
       }
     };
 
@@ -237,6 +253,27 @@ export const idbGetById = async <T>(storeName: StoreName, id: string): Promise<T
   });
 };
 
+export const idbGetByIndex = async <T>(
+  storeName: StoreName,
+  indexName: string,
+  key: IDBValidKey
+): Promise<T | null> => {
+  const db = await getDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(storeName, 'readonly');
+    const store = tx.objectStore(storeName);
+    if (!store.indexNames.contains(indexName)) {
+      resolve(null);
+      return;
+    }
+    const request = store.index(indexName).get(key);
+
+    request.onsuccess = () => resolve((request.result as T) || null);
+    request.onerror = () => reject(request.error);
+    tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+  });
+};
+
 export const idbPut = async <T>(storeName: StoreName, item: T): Promise<T> => {
   const db = await getDB();
   return new Promise((resolve, reject) => {
@@ -300,6 +337,8 @@ export const idbClearAll = async (): Promise<void> => {
     idbClear(STORES.LINKS),
     idbClear(STORES.ACCOUNTS),
     idbClear(STORES.STORES),
+    idbClear(STORES.SUPPLIERS),
+    idbClear(STORES.ISSUES),
     idbClear(STORES.ACTIVITIES),
     idbClear(STORES.NOTES),
     idbClear(STORES.ATTACHMENTS),
